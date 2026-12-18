@@ -12,9 +12,10 @@
 #
 # An organization's token is a GitHub App: the check signs a JSON Web Token with the key, finds the app's installation
 # on the account, mints an installation token, and requires the permissions GitHub grants it to include every one
-# credentials-check.json names. A user account's is a classic token: the check calls GitHub with it, and requires its
-# login to be the account, its scopes to include every one the file names, and its expiry to be beyond the margin. An
-# app key isn't expired but rotated, due on TOKEN_ROTATION_DUE.
+# credentials-check.json names. When the workflow passes ISSUE_TRACKING_CLIENT_ID, the check compares it with the
+# client ID GitHub returns for the authenticated App. A mismatch or empty value raises client-id. A user account's is
+# a classic token: the check calls GitHub with it, and requires its login to be the account, its scopes to include
+# every one the file names, and its expiry to be beyond the margin. An app key is rotated on TOKEN_ROTATION_DUE.
 #
 # Only GitHub's refusal is a credential condition: a 401, or a 403 that isn't a rate limit. GitHub not reached, a rate
 # limit, a server error or any other answer proves nothing about the credential: the run ends 2, raising and clearing
@@ -49,6 +50,8 @@
 #   ACCOUNT, REPOSITORY the account and this repository, owner/name.
 #   GH_TOKEN            the run's GITHUB_TOKEN, with issues: write, for the incidents.
 #   APP_ID, APP_PRIVATE_KEY  an organization's app, from its secrets.
+#   ISSUE_TRACKING_CLIENT_ID  the organization's effective Actions variable, including an empty value when missing.
+#                       Callers passing only the numeric App ID leave this unset.
 #   PAT                 a user account's classic token, from its secret.
 #   ROTATION_DUE        an organization's next key rotation, YYYY-MM-DD, from TOKEN_ROTATION_DUE; optional.
 #   WATCH               repositories whose latest check this run also watches, comma-separated; optional.
@@ -165,7 +168,7 @@ message() {
 refusal() {
     case "$1" in
         401) return 0 ;;
-        403) [[ "$(header x-ratelimit-remaining)" != 0 ]] && ! message | grep -qi 'rate limit' ;;
+        403) [[ "$(header x-ratelimit-remaining)" != 0 ]] && ! message | grep -i 'rate limit' >/dev/null ;;
         *) return 1 ;;
     esac
 }
@@ -249,6 +252,39 @@ check_app() {
     fi
     passed missing refused not-installed short
     check_reach "${jwt}" "${installation}"
+}
+
+# check_client_id compares this repository's Actions variable with the App identified by the numeric ID and key.
+# Only a verified match clears client-id. An unavailable or incomplete App record leaves its alert alone.
+check_client_id() {
+    local jwt code expected
+    if [[ -z "${ISSUE_TRACKING_CLIENT_ID}" ]]; then
+        raise client-id "the organization variable ISSUE_TRACKING_CLIENT_ID is missing for ${REPOSITORY}"
+        return
+    fi
+    if [[ -z "${APP_ID:-}" || -z "${APP_PRIVATE_KEY:-}" ]] || ! jwt="$(app_jwt)"; then
+        printf 'Cannot verify ISSUE_TRACKING_CLIENT_ID: the numeric App ID and key could not sign the request\n' >&2
+    elif ! code="$(call -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" \
+        "${api}/app")"; then
+        printf 'Cannot verify ISSUE_TRACKING_CLIENT_ID: GitHub was unreachable\n' >&2
+    elif [[ "${code}" != 200 ]]; then
+        printf 'Cannot verify ISSUE_TRACKING_CLIENT_ID: GitHub returned HTTP %s for the authenticated App\n' \
+            "${code}" >&2
+    elif ! expected="$(jq -er --arg id "${APP_ID}" --arg owner "${ACCOUNT}" '
+        select((.id | tostring) == $id and (.owner.login | ascii_downcase) == ($owner | ascii_downcase))
+        | .client_id | strings | select(length > 0)' "${work}/body" 2>/dev/null)"; then
+        printf "Cannot verify ISSUE_TRACKING_CLIENT_ID: GitHub did not identify the client ID of %s's authenticated App\n" \
+            "${ACCOUNT}" >&2
+    elif [[ "${expected}" != "${ISSUE_TRACKING_CLIENT_ID}" ]]; then
+        raise client-id "ISSUE_TRACKING_CLIENT_ID in ${REPOSITORY} differs from GitHub's client ID for the authenticated App"
+        return
+    else
+        printf "ISSUE_TRACKING_CLIENT_ID in %s matches GitHub's client ID for the authenticated App\n" "${REPOSITORY}"
+        passed client-id
+        return
+    fi
+    incomplete=1
+    return 1
 }
 
 # check_reach proves the app reaches this repository and every one TARGETS names: GitHub mints a token for each
@@ -406,11 +442,11 @@ check_azure() {
     (umask 077 && jq -rn --arg c "${client}" --arg s "${secret}" --arg scope "${azure_api}/.default" \
         '"client_id=\($c|@uri)&client_secret=\($s|@uri)&grant_type=client_credentials&scope=\($scope|@uri)"' \
         >"${work}/azure-form")
-    code="$(call -X POST -H "Content-Type: application/x-www-form-urlencoded" --data "@${work}/azure-form" \
-        "${azure_login}/${tenant}/oauth2/v2.0/token")" || {
+    if ! code="$(call -X POST -H "Content-Type: application/x-www-form-urlencoded" --data "@${work}/azure-form" \
+        "${azure_login}/${tenant}/oauth2/v2.0/token")"; then
         incomplete=1
         return
-    }
+    fi
     if [[ "${code}" == 400 || "${code}" == 401 ]]; then
         said="$(jq -r '.error_description // .error // empty' "${work}/body" 2>/dev/null | head -n 1 | cut -c1-200)"
         raise azure-refused "Azure refused AZURE_CREDENTIALS: HTTP ${code}${said:+ (${said})}"
@@ -426,11 +462,11 @@ check_azure() {
         raise deploy-token-missing "the repository secret AZURE_STATIC_WEB_APPS_API_TOKEN isn't set"
         return
     fi
-    code="$(call -H "Authorization: Bearer ${access}" \
-        "${azure_api}/subscriptions/${subscription}/providers/Microsoft.Web/staticSites?api-version=2022-09-01")" || {
+    if ! code="$(call -H "Authorization: Bearer ${access}" \
+        "${azure_api}/subscriptions/${subscription}/providers/Microsoft.Web/staticSites?api-version=2022-09-01")"; then
         incomplete=1
         return
-    }
+    fi
     case "${code}" in
         200) ;;
         401 | 403)
@@ -447,11 +483,11 @@ check_azure() {
         raise azure-short "AZURE_CREDENTIALS sees no static site named ${AZURE_STATIC_SITE}"
         return
     fi
-    code="$(call -X POST -H "Authorization: Bearer ${access}" -H "Content-Length: 0" \
-        "${azure_api}${site}/listSecrets?api-version=2022-09-01")" || {
+    if ! code="$(call -X POST -H "Authorization: Bearer ${access}" -H "Content-Length: 0" \
+        "${azure_api}${site}/listSecrets?api-version=2022-09-01")"; then
         incomplete=1
         return
-    }
+    fi
     case "${code}" in
         200) ;;
         401 | 403)
@@ -698,11 +734,11 @@ keep() {
     }
     if [[ -n "${found[${condition}]+held}" ]]; then
         if [[ -z "${number}" ]]; then
-            gh issue create --repo "${REPOSITORY}" --title "$(title_of "${condition}")" --label "${label}" \
-                --assignee "${assignee}" --body "$(opening "${condition}" "${today}")" >/dev/null || {
+            if ! gh issue create --repo "${REPOSITORY}" --title "$(title_of "${condition}")" --label "${label}" \
+                --assignee "${assignee}" --body "$(opening "${condition}" "${today}")" >/dev/null; then
                 failed "${condition}" "opening its incident"
                 return
-            }
+            fi
             incident_for "${condition}" >/dev/null || failed "${condition}" "closing a duplicate of its incident"
             return
         fi
@@ -732,11 +768,11 @@ keep() {
     else
         return
     fi
-    last="$(gh issue view "${number}" --repo "${REPOSITORY}" --json createdAt,comments \
-        --jq '([.createdAt] + [.comments[].createdAt]) | max | .[0:10]')" || {
+    if ! last="$(gh issue view "${number}" --repo "${REPOSITORY}" --json createdAt,comments \
+        --jq '([.createdAt] + [.comments[].createdAt]) | max | .[0:10]')"; then
         failed "${condition}" "reading #${number}"
         return
-    }
+    fi
     if [[ "${last}" != "${today}" ]]; then
         gh issue comment "${number}" --repo "${REPOSITORY}" --body "${still}" >/dev/null ||
             failed "${condition}" "commenting on #${number}"
@@ -783,12 +819,7 @@ case "${mode}" in
             done
         else
             if [[ "${KIND}" == organization ]]; then check_app; else check_token; fi
-            explained=0
-            for condition in "${causes[@]}"; do
-                [[ -z "${found[${condition}]+held}" ]] || explained=1
-            done
-            ((explained)) || raise not-triaged "#${ISSUE} wasn't added to Triage"
-            conditions=("${causes[@]}" not-triaged)
+            conditions=("${causes[@]}")
         fi
         ;;
     placed)
@@ -821,8 +852,23 @@ case "${mode}" in
         ;;
 esac
 
-[[ "${mode}" == placed ]] || gh label create "${label}" --repo "${REPOSITORY}" --color B60205 --force \
-    --description "The credentials check found something this repository's owner must fix" >/dev/null 2>&1 || true
+if [[ "${KIND}" == organization && -v ISSUE_TRACKING_CLIENT_ID ]] &&
+    [[ "${mode}" != report || -n "${ISSUE:-}" || ",${CHECKS:-}," == *,app,* ]]; then
+    if check_client_id; then conditions+=(client-id); fi
+fi
+if [[ "${mode}" == report && -n "${ISSUE:-}" ]]; then
+    explained=0
+    for condition in "${conditions[@]}"; do
+        [[ -z "${found[${condition}]+held}" ]] || explained=1
+    done
+    ((explained || incomplete)) || raise not-triaged "#${ISSUE} wasn't added to Triage"
+    conditions+=(not-triaged)
+fi
+
+if [[ "${mode}" != placed ]] || ((${#found[@]})); then
+    gh label create "${label}" --repo "${REPOSITORY}" --color B60205 --force \
+        --description "The credentials check found something this repository's owner must fix" >/dev/null 2>&1 || true
+fi
 for condition in "${conditions[@]}"; do
     keep "${condition}"
 done

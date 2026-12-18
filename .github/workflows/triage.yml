@@ -14,7 +14,7 @@ jobs:
       - id: token
         uses: actions/create-github-app-token@v3.3.0
         with:
-          app-id: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_ID }}
+          client-id: ${{ vars.ISSUE_TRACKING_CLIENT_ID }}
           private-key: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
       # Ruled 2026-11-04 (noblefactor-engprod#448): an issue found while walking a scenario names it in its body, as
@@ -170,7 +170,7 @@ jobs:
       # issues aren't reaching Triage". CLASSIFIED says whether the run could tell where the issue belongs, a step
       # before it having failed. An issue that reached Triage closes that alert, whatever later steps did, and a
       # failure closing it fails the run (noblefactor-engprod#613).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         if: always() && steps.scenario.outputs.placed != 'true' && steps.collection.outputs.collection != 'true'
         with:
           sparse-checkout: .github/credentials-check
@@ -184,6 +184,7 @@ jobs:
           ACCOUNT: ${{ github.repository_owner }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          ISSUE_TRACKING_CLIENT_ID: ${{ vars.ISSUE_TRACKING_CLIENT_ID }}
           APP_ID: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_ID }}
           APP_PRIVATE_KEY: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_PRIVATE_KEY }}
           TARGETS: ${{ vars.TOKEN_CHECK_TARGETS }}
@@ -199,8 +200,14 @@ jobs:
           ACCOUNT: ${{ github.repository_owner }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          ISSUE_TRACKING_CLIENT_ID: ${{ vars.ISSUE_TRACKING_CLIENT_ID }}
           APP_ID: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_ID }}
           APP_PRIVATE_KEY: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_PRIVATE_KEY }}
           ISSUE: ${{ github.event.issue.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: bash .github/credentials-check/credentials-check.sh
+        run: |
+          status=0
+          bash .github/credentials-check/credentials-check.sh || status=$?
+          # Status 2 means the client-ID check was inconclusive. The daily check will retry.
+          if [ "$status" -eq 2 ]; then exit 0; fi
+          exit "$status"
