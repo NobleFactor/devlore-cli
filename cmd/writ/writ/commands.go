@@ -36,6 +36,11 @@ Platform-specific variants (e.g., project.Darwin) are selected automatically.
 If a project contains packages-manifest.yaml, the manifest is resolved through
 the lore Planner, adding package installation nodes to the execution graph.
 
+A deploy also removes each file writ placed that it no longer plans, such as one
+whose source left its layer. It archives the file to the recovery site, and removes
+each directory the removal leaves empty. A file you changed is left and reported. The
+files of a layer that isn't configured, and of a segment you leave unset, stay.
+
 Conflict handling (--conflict) — occupied targets (phase-8 step 49):
   stop     (default) Refuse foreign or locally-modified occupants, listing them;
            writ's own unmodified outputs are recognized and replaced, so

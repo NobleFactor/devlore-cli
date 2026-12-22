@@ -22,8 +22,10 @@ import (
 // A lifetime is one `writ deploy` invocation, across every scope it ran, together with the upgrades,
 // reconciliations and adoptions that follow it, until a later deploy replaces it or a decommission ends it
 // (ruled 2026-09-22 and 2026-09-23; devlore-cli#913, #922). The record a deployment leaves is the fold of the
-// current lifetime's runs and nothing else: deploy replaces the record, upgrade updates it, decommission removes
-// it, reconcile restores the system to it.
+// current lifetime and nothing else: the entries its deploy carried from the record it replaced, then its runs.
+// Deploy replaces the record and removes what it no longer plans, upgrade updates it, decommission removes it,
+// reconcile restores the system to it. An entry leaves the record when a run removes its file, or when the next deploy
+// finds the file changed or gone (#960).
 //
 // The lifetime is a document of its own under [LifetimesDir], `<id>.yaml`, and `current` names the current one.
 // The run index stays a detection hint; the lifetime document is the truth about membership, so a trace on disk
@@ -72,6 +74,51 @@ type LifetimeRun struct {
 	TraceFile string `json:"trace_file" yaml:"trace_file"`
 }
 
+// RecordEntry is one entry of the record: the deployed state of one absolute target path.
+type RecordEntry struct {
+
+	// Target is the absolute target path — the fold key.
+	Target string `json:"target" yaml:"target"`
+
+	// Source is the absolute source path the target was deployed from.
+	Source string `json:"source" yaml:"source"`
+
+	// Action is the target-producing action name (e.g. "file.link", "file.write_text").
+	Action string `json:"action" yaml:"action"`
+
+	// Scope is the graph origin's scope ("system" / "home", or "" for unscoped runs).
+	Scope string `json:"scope,omitempty" yaml:"scope,omitempty"`
+
+	// Project is the owning project recorded at plan time.
+	Project string `json:"project,omitempty" yaml:"project,omitempty"`
+
+	// Layer is the contributing layer recorded at plan time, or "" in single-source mode.
+	Layer string `json:"layer,omitempty" yaml:"layer,omitempty"`
+
+	// TargetRoot is the scope's target root from the run's origin annotations (e.g. $HOME for home) — the
+	// confinement root and prune boundary for removal consumers.
+	TargetRoot string `json:"target_root" yaml:"target_root"`
+
+	// RecordedEtag is the target's cheap change-detection token captured in the run's ledger snapshot
+	// (phase-8 step 48), or "" for runs traced before the capture existed.
+	RecordedEtag string `json:"recorded_etag,omitempty" yaml:"recorded_etag,omitempty"`
+
+	// RecordedDigest is the target's as-deployed content identity ("<algo>:<hex>") captured in the run's
+	// ledger snapshot (phase-8 step 48) — what drift attribution compares against; "" for pre-capture runs.
+	RecordedDigest string `json:"recorded_digest,omitempty" yaml:"recorded_digest,omitempty"`
+
+	// RecordedSourceDigest is the SOURCE file's content identity from the same snapshot, when the run
+	// cataloged the source (encrypted chains use it: the encrypted source's bytes are hashable without
+	// decrypting); "" when the source was not cataloged or the run predates the capture.
+	RecordedSourceDigest string `json:"recorded_source_digest,omitempty" yaml:"recorded_source_digest,omitempty"`
+
+	// GraphChecksum identifies the graph whose run last touched this target.
+	GraphChecksum string `json:"graph_checksum" yaml:"graph_checksum"`
+
+	// At is the trace timestamp of the run that last touched this target.
+	At time.Time `json:"at" yaml:"at"`
+}
+
 // Lifetime is the document of one lifetime.
 type Lifetime struct {
 
@@ -83,10 +130,15 @@ type Lifetime struct {
 	Opened time.Time `json:"opened" yaml:"opened"`
 
 	// Closed is the UTC moment the lifetime stopped being current: replaced or ended. Zero while current.
-	Closed time.Time `json:"closed,omitempty" yaml:"closed,omitempty"`
+	Closed time.Time `json:"closed,omitzero" yaml:"closed,omitempty"`
 
 	// State is [LifetimeCurrent], [LifetimeReplaced] or [LifetimeEnded].
 	State string `json:"state" yaml:"state"`
+
+	// Carried is what the opening deploy took over from the record it replaced (#960): each entry whose file stood as
+	// writ made it, and each entry from a directory the deploy didn't read. The fold starts from these entries, and a
+	// run's receipt replaces or removes one.
+	Carried []RecordEntry `json:"carried,omitempty" yaml:"carried,omitempty"`
 
 	// Runs is every run the lifetime owns, in write order.
 	Runs []LifetimeRun `json:"runs" yaml:"runs"`

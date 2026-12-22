@@ -73,10 +73,11 @@ type Config struct {
 // Execute runs the full deploy operation: pin layers, build the per-scope graphs, and execute them.
 //
 // Multi-source mode pins every layer source to a git-worktree snapshot before planning (refusing dirty layers
-// unless `AllowDirty`); the pin's commit hashes ride the graphs' origin annotations. Dry-run serializes the
-// planned graphs to stdout and stops. Execution is fail-forward across scopes — System first, then Home — with
-// each graph persisted via [cli.WriteGraph] before its run and each run's trace persisted via [cli.WriteTrace]
-// win or lose.
+// unless `AllowDirty`); the pin's commit hashes ride the graphs' origin annotations. The record this deploy
+// replaces is read under every policy: the plan removes what it no longer names, if it stands as writ made it, and
+// the new lifetime starts from [BuildResult.Carried] (#960). Dry-run serializes the planned graphs to stdout and
+// stops. Execution is fail-forward across scopes — System first, then Home — with each graph persisted via
+// [cli.WriteGraph] before its run and each run's trace persisted via [cli.WriteTrace] win or lose.
 //
 // Parameters:
 //   - `ctx`: the cancellation context for planning and execution.
@@ -98,14 +99,14 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 		defer cleanup()
 	}
 
-	build, err := BuildGraphs(ctx, cfg, pin)
+	record, err := replacedRecord(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(build.Graphs) == 0 {
-		cli.Note("No files to deploy")
-		return nil, nil
+	build, err := BuildGraphs(ctx, cfg, pin, record)
+	if err != nil {
+		return nil, err
 	}
 
 	if cfg.Verbose {
@@ -117,6 +118,12 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 	if len(build.Duplicates) > 0 || len(build.Deferred) > 0 {
 		reportManifests(build.Duplicates, build.Deferred)
 	}
+	reportDepartures(build.Departures)
+
+	if len(build.Graphs) == 0 {
+		cli.Note("No files to deploy")
+		return nil, nil
+	}
 
 	if cfg.DryRun {
 		return build.Graphs, nil
@@ -124,14 +131,18 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 
 	sortGraphsByScope(build.Graphs)
 
-	runPolicy, err := preflightConflicts(ctx, cfg, build.Graphs)
+	runPolicy, err := preflightConflicts(cfg, build, record)
 	if err != nil {
 		return nil, err
 	}
 
 	// Deploy replaces the record (#913): this invocation is one lifetime across every scope it runs (#922), minted
-	// after pre-flight -- which read the lifetime being replaced -- and reaching the store with its first trace.
-	return nil, runAll(ctx, cfg, build.Graphs, runPolicy, cli.NewLifetime())
+	// after pre-flight and reaching the store with its first trace. It starts from the replaced record's carried
+	// entries, so a scope that fails drops none of its files from the record (#960).
+	lifetime := cli.NewLifetime()
+	lifetime.Carried = build.Carried
+
+	return nil, runAll(ctx, cfg, build.Graphs, runPolicy, lifetime)
 }
 
 // runAll executes every graph under the run policy, collecting per-scope failures.
@@ -166,6 +177,23 @@ func runAll(
 }
 
 // region HELPER FUNCTIONS
+
+// replacedRecord folds the record this deploy replaces: the current lifetime's.
+//
+// Parameters:
+//   - `ctx`: the context for the readback fold.
+//
+// Returns:
+//   - `*readback.Inventory`: the record; empty on a machine never deployed, or decommissioned.
+//   - `error`: a fold failure other than not-found.
+func replacedRecord(ctx context.Context) (*readback.Inventory, error) {
+
+	record, err := readback.Fold(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return &readback.Inventory{Entries: map[string]readback.Entry{}}, nil
+	}
+	return record, err
+}
 
 // pinLayers checks the layer sources for uncommitted changes and pins each to a git-worktree snapshot.
 //
@@ -264,44 +292,37 @@ func runGraph(
 // writ's own unmodified outputs — an occupant that is what the record wrote, [readback.Entry.AsRecorded]: a
 // symlink whose literal endpoint is the recorded source, resolved or dangling, or a file whose digest is the
 // recorded as-deployed identity — are cleared for replacement (redeploys flow, and a file that moved between
-// layers is re-pointed, #883); anything foreign or locally modified is a violation, and the deploy refuses listing them and naming the flag. A cleared run (or an
-// explicit `skip` / `replace`) hands the resolved policy to the file provider's write seam, which enforces it
-// per target. A missing run index reads as zero knowledge (every occupant is foreign) — first deploys onto a
-// clean machine have no occupants, so nothing refuses.
+// layers is re-pointed, #883); anything foreign or locally modified is a violation, and the deploy refuses listing
+// them and naming the flag. A cleared run (or an explicit `skip` / `replace`) hands the resolved policy to the file
+// provider's write seam, which enforces it per target. An empty record is zero knowledge (every occupant is foreign)
+// — first deploys onto a clean machine have no occupants, so nothing refuses. A planned removal's target stands as
+// writ made it, so it clears, and so does a target below one: what stands there is seen through the link the deploy
+// removes first (#960).
 //
 // Parameters:
-//   - `ctx`: the context for the readback fold.
 //   - `cfg`: the deploy configuration (the flag policy).
-//   - `graphs`: the planned scope graphs.
+//   - `build`: the planned scope graphs and the departures.
+//   - `record`: the record this deploy replaces.
 //
 // Returns:
 //   - `op.ConflictPolicy`: the policy the runs execute under (`replace` for a cleared default-stop run).
-//   - `error`: the refusal when default-stop finds foreign or modified occupants, or a fold failure.
-func preflightConflicts(ctx context.Context, cfg *Config, graphs []*op.Graph) (op.ConflictPolicy, error) {
+//   - `error`: the refusal when default-stop finds foreign or modified occupants.
+func preflightConflicts(cfg *Config, build *BuildResult, record *readback.Inventory) (op.ConflictPolicy, error) {
 
 	if cfg.Conflict != op.ConflictStop {
 		return cfg.Conflict, nil
 	}
 
-	inventory, err := readback.Fold(ctx)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			inventory = &readback.Inventory{Entries: map[string]readback.Entry{}}
-		} else {
-			return op.ConflictStop, err
-		}
-	}
-
 	var violations []string
 
-	for _, graph := range graphs {
+	for _, graph := range build.Graphs {
 		for target := range plannedTargets(graph) {
 
-			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) || isBelowRemoval(target, build.Departures) {
 				continue
 			}
 
-			if entry, known := inventory.Entries[target]; known && entry.AsRecorded() {
+			if entry, known := record.Entries[target]; known && entry.AsRecorded() {
 				continue
 			}
 

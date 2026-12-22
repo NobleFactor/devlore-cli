@@ -41,7 +41,8 @@ func NewProvider(runtimeEnvironment *op.RuntimeEnvironment) *Provider {
 
 // DecryptSopsFile reads an encrypted SOPS file and writes the decrypted content to destinationPath.
 //
-// Identity for the destination is constructed by [file.DiscoverRegular].
+// The destination is claimed as this unit's product by [file.NewRegular], so a run's trace records its digest, as it
+// records a written file's. writ tells the secret it wrote from one the user changed by that digest (#960).
 //
 // `mode` is floored: the decrypted product is plaintext whose sensitivity was already declared by the act of
 // encrypting it, so a mode carrying group or other bits is refused rather than honored. 0o600 and 0o400 are the
@@ -67,7 +68,7 @@ func (p *Provider) DecryptSopsFile(activationRecord *op.ActivationRecord, source
 		return nil, nil, err
 	}
 
-	result, err := file.DiscoverRegular(p.RuntimeEnvironment(), destinationPath)
+	result, err := file.NewRegular(p.RuntimeEnvironment(), activationRecord.CallerID, destinationPath)
 
 	if err != nil {
 		return nil, nil, err

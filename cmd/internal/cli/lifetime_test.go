@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,46 @@ func TestLifetime_RoundTrip(t *testing.T) {
 	}
 	if loaded.ID != current.ID || len(loaded.Runs) != len(current.Runs) {
 		t.Errorf("LoadLifetime = %+v, want what CurrentLifetime returned", loaded)
+	}
+}
+
+// TestLifetime_KeepsTheCarriedEntries proves that the document holds each carried entry whole (#960).
+//
+// A lifetime that carries none writes no `carried` key, which is the shape of a record written before they existed.
+func TestLifetime_KeepsTheCarriedEntries(t *testing.T) {
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	entry := RecordEntry{
+		Target: "/home/u/.zshrc", Source: "/layers/personal/Home/u/.zshrc", Action: "file.link", Scope: "home",
+		Project: "u", Layer: "personal", TargetRoot: "/home/u", RecordedEtag: "etag", RecordedDigest: "sha256:aa",
+		RecordedSourceDigest: "sha256:bb", GraphChecksum: "sha256:cc",
+		At: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
+	}
+
+	for _, carried := range [][]RecordEntry{nil, {entry}} {
+		lifetime := NewLifetime()
+		lifetime.Carried = carried
+		run := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"}
+		if err := lifetime.AppendRun(run); err != nil {
+			t.Fatalf("AppendRun: %v", err)
+		}
+
+		loaded, err := LoadLifetime(lifetime.ID)
+		if err != nil {
+			t.Fatalf("LoadLifetime: %v", err)
+		}
+		if !slices.Equal(loaded.Carried, carried) {
+			t.Errorf("Carried = %+v, want %+v", loaded.Carried, carried)
+		}
+
+		document, err := os.ReadFile(filepath.Join(LifetimesDir(), lifetime.ID+".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := strings.Contains(string(document), "carried"); held != (len(carried) > 0) {
+			t.Errorf("the document of a lifetime carrying %d entries has a carried key: %t\n%s", len(carried), held, document)
+		}
 	}
 }
 

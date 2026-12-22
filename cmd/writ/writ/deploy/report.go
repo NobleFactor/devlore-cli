@@ -80,6 +80,48 @@ func reportManifests(duplicates []Duplicate, deferred []Deferred) {
 	}
 }
 
+// reportDepartures narrates what the deploy does with each file its plan no longer names (#960).
+//
+// It says one count line per fate, then one line per file.
+//
+// Parameters:
+//   - `departures`: the departures, in target order.
+func reportDepartures(departures []Departure) {
+
+	byFate := make(map[DepartureFate][]string)
+	for i := range departures {
+		byFate[departures[i].Fate] = append(byFate[departures[i].Fate], departures[i].Entry.Target)
+	}
+
+	reportTargets(cli.Note, byFate[DepartureRemoved],
+		"%d file(s) writ placed and no longer deploys, planned for removal and archived to the recovery site:")
+	reportTargets(cli.Warn, byFate[DepartureChanged],
+		"%d file(s) writ no longer deploys aren't as writ made them: leaving them, no longer recorded:")
+	reportTargets(cli.Note, byFate[DepartureGone],
+		"%d file(s) writ no longer deploys are already gone, no longer recorded:")
+	reportTargets(cli.Note, byFate[DepartureKept],
+		"%d file(s) writ no longer deploys keep their sources in a layer with uncommitted changes (--allow-dirty): "+
+			"keeping them:")
+}
+
+// reportTargets says a count line, then one line per target; no targets says nothing.
+//
+// Parameters:
+//   - `say`: [cli.Note] or [cli.Warn].
+//   - `targets`: the targets to name.
+//   - `heading`: the count line's format, with one %d for the count.
+func reportTargets(say func(format string, args ...any), targets []string, heading string) {
+
+	if len(targets) == 0 {
+		return
+	}
+
+	say(heading, len(targets))
+	for _, target := range targets {
+		say("  %s", target)
+	}
+}
+
 // formatSummary renders a human-readable deployment summary from a trace's per-action tally.
 //
 // Parameters:
@@ -103,11 +145,15 @@ func formatSummary(s op.Summary) string {
 	secrets := completed(encryption.DecryptSopsFile)
 	copies := completed(file.Copy)
 	totalFiles := links + templates + secrets + copies
+	removed := completed(file.Remove)
 
 	packages := completed(pkg.Install) + completed(pkg.Upgrade) + completed(pkg.Remove)
 
 	if packages > 0 {
 		result := fmt.Sprintf("%d packages", packages)
+		if removed > 0 {
+			result += fmt.Sprintf(", %d files removed", removed)
+		}
 		if s.Skipped() > 0 {
 			result += fmt.Sprintf(", %d skipped", s.Skipped())
 		}
@@ -130,6 +176,9 @@ func formatSummary(s op.Summary) string {
 			result += fmt.Sprintf(", %d copies", copies)
 		}
 		result += ")"
+	}
+	if removed > 0 {
+		result += fmt.Sprintf(", %d removed", removed)
 	}
 	if s.Skipped() > 0 {
 		result += fmt.Sprintf(", %d skipped", s.Skipped())

@@ -230,7 +230,7 @@ func TestBuildGraphs_MatrixA_TheUnionOnThisPlatform(t *testing.T) {
 		t.Skipf("Matrix A has no row for %s", runtime.GOOS)
 	}
 
-	build, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers), &deploy.PinInfo{})
+	build, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers), &deploy.PinInfo{}, nil)
 	if err != nil {
 		t.Fatalf("BuildGraphs: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestBuildGraphs_TwoDifferentPinsRefuseTheDeploy(t *testing.T) {
 		{"base", map[string]string{"common": "packages:\n  - name: jq@1.6\n", osDir: "packages:\n  - name: jq@1.7\n"}},
 	}
 
-	_, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers), &deploy.PinInfo{})
+	_, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers), &deploy.PinInfo{}, nil)
 	if err == nil {
 		t.Fatal("BuildGraphs planned two different pins of jq; want a refusal")
 	}
@@ -285,7 +285,7 @@ func TestBuildGraphs_ANilRegistryRefusesTheDeploy(t *testing.T) {
 	cfg := matrixConfig(t, layers)
 	cfg.Registry = nil
 
-	build, err := deploy.BuildGraphs(context.Background(), cfg, &deploy.PinInfo{})
+	build, err := deploy.BuildGraphs(context.Background(), cfg, &deploy.PinInfo{}, nil)
 	if err == nil {
 		t.Fatalf("BuildGraphs planned %d graph(s) without a registry; want a refusal", len(build.Graphs))
 	}
@@ -303,7 +303,7 @@ func TestBuildGraphs_AManifestOnlyDirectoryPlansAScope(t *testing.T) {
 		{"base", map[string]string{"common": "packages:\n  - name: docker\n  - name: jq\n"}},
 	}
 
-	build, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers, "docker"), &deploy.PinInfo{})
+	build, err := deploy.BuildGraphs(context.Background(), matrixConfig(t, layers, "docker"), &deploy.PinInfo{}, nil)
 	if err != nil {
 		t.Fatalf("BuildGraphs: %v", err)
 	}

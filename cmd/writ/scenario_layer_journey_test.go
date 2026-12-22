@@ -1122,21 +1122,10 @@ func TestWritLayerJourneyScenario_Part3_Move(t *testing.T) {
 			}
 			j.assertHelp(t, filepath.Join(home, ".local", "bin", "git-a"))
 
-			// the old links under ~/local remain as orphans (#845)
+			// the redeploy removes the old links under ~/local, which it no longer plans (#960)
 			orphans := dangling(j.deployedLinks(t))
-			for _, orphan := range orphans {
-				if !strings.HasPrefix(orphan, filepath.Join(home, "local")+string(os.PathSeparator)) {
-					t.Fatalf("an orphan outside ~/local after the redeploy: %s", orphan)
-				}
-			}
-			var oldTree int
-			for _, path := range expected {
-				if strings.HasPrefix(path, filepath.Join(home, "local")+string(os.PathSeparator)) {
-					oldTree++
-				}
-			}
-			if len(orphans) != oldTree {
-				t.Fatalf("expected the %d old ~/local links to remain as orphans (#%d); found %d: %v", oldTree, issueOrphans, len(orphans), orphans)
+			if len(orphans) != 0 {
+				t.Fatalf("the redeploy left %d dangling link(s) (#960): %v", len(orphans), orphans)
 			}
 
 			// 3.4 / 3.5 the redeploy replaced the record (#922): the moved-away targets, the orphans, belong to the

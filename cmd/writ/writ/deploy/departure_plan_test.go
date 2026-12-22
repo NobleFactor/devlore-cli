@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Noble Factor. All rights reserved.
+
+package deploy_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/NobleFactor/devlore-cli/cmd/internal/lorepackage"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/deploy"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/readback"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/segment"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
+	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
+)
+
+// The tests in this file are the rows of #960's test plan that read the plan alone: a deploy from the personal layer
+// over a record made by hand, so no layer needs a git repository.
+
+// recordedLink places a link as a deploy of myproj would have.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `root`: the sandbox root; the link is at <root>/<scope>/<name>.
+//   - `layer`: the layer the entry records.
+//   - `scope`: the scope the entry records.
+//   - `name`: the link's name.
+//   - `source`: the link's endpoint.
+//
+// Returns:
+//   - `readback.Entry`: the link's entry.
+func recordedLink(t *testing.T, root, layer, scope, name, source string) readback.Entry {
+
+	t.Helper()
+
+	targetRoot := filepath.Join(root, scope)
+	target := filepath.Join(targetRoot, name)
+	if err := os.MkdirAll(targetRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source, target); err != nil {
+		t.Fatal(err)
+	}
+	return readback.Entry{
+		Target: target, Source: source, Action: string(file.Link), Scope: scope, Project: "myproj", Layer: layer,
+		TargetRoot: targetRoot,
+	}
+}
+
+// planPersonal plans a deploy of myproj from the personal layer's Home, over a record that holds one entry.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `root`: the sandbox root; the layer's working tree is at <root>/personal.
+//   - `read`: the Home directory the deploy reads, a pinned snapshot's or the working tree's own.
+//   - `role`: the value of the segment ROLE; empty leaves it unset.
+//   - `pin`: the layer-pinning results.
+//   - `entry`: the entry the replaced record holds.
+//
+// Returns:
+//   - `*deploy.BuildResult`: the plan.
+func planPersonal(
+	t *testing.T, root, read, role string, pin *deploy.PinInfo, entry readback.Entry,
+) *deploy.BuildResult {
+
+	t.Helper()
+
+	layer := filepath.Join(root, "personal")
+	home := filepath.Join(root, "home")
+	cfg := &deploy.Config{
+		Registry:   lorepackage.New("test", nil, t.TempDir()),
+		SourceRoot: root,
+		TargetRoot: home,
+		LayerSources: []tree.LayerSource{{
+			Layer: "personal", Path: layer, SourceRoot: read, OriginRoot: filepath.Join(layer, "Home"),
+			TargetRoot: home, TargetName: "Home",
+		}},
+		Projects: []string{"myproj"},
+		Segments: segment.Segments{
+			{Name: "OS", Value: "Darwin"},
+			{Name: "ROLE", Values: []string{"desktop", "server"}, Value: role},
+		},
+	}
+	record := &readback.Inventory{Entries: map[string]readback.Entry{entry.Target: entry}}
+
+	build, err := deploy.BuildGraphs(context.Background(), cfg, pin, record)
+	if err != nil {
+		t.Fatalf("BuildGraphs: %v", err)
+	}
+	return build
+}
+
+// assertPlanned fails the test unless the plan removes an entry's file exactly when it should, and carries the entry.
+//
+// The new lifetime carries the entry either way: it leaves the record when the removal runs.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `build`: the plan.
+//   - `entry`: the entry the replaced record holds.
+//   - `removed`: whether the plan should remove its file.
+func assertPlanned(t *testing.T, build *deploy.BuildResult, entry *readback.Entry, removed bool) {
+
+	t.Helper()
+
+	if got := plansRemoval(build.Graphs, entry.Target); got != removed {
+		t.Errorf("the plan removes %s: %t, want %t", entry.Target, got, removed)
+	}
+	for i := range build.Carried {
+		if build.Carried[i].Target == entry.Target {
+			return
+		}
+	}
+	t.Errorf("the build doesn't carry %s", entry.Target)
+}
+
+// --- BuildGraphs ---
+
+// TestBuildGraphs_KeepsAnUncommittedAdoption proves that a dirty layer keeps the link of an adopted file.
+//
+// Under --allow-dirty the plan comes from the pinned commit, so a file adopted into the working tree and not yet
+// committed looks dropped. The deploy keeps its link while the layer is dirty and the source is a file there. It
+// removes the link when the layer is clean, and when the source is now a directory, because adopt leaves a file.
+func TestBuildGraphs_KeepsAnUncommittedAdoption(t *testing.T) {
+
+	cases := []struct {
+		name    string
+		source  string
+		dirty   []string
+		removed bool
+	}{
+		{name: "adopted, in a dirty layer", source: ".vimrc", dirty: []string{"personal"}},
+		{name: "adopted, in a clean layer", source: ".vimrc", removed: true},
+		{name: "now a directory, in a dirty layer", source: ".tool", dirty: []string{"personal"}, removed: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			root := sandboxRoot(t)
+			snapshot := filepath.Join(root, "snapshot", "Home")
+			project := filepath.Join(root, "personal", "Home", "myproj")
+			writeFile(t, filepath.Join(snapshot, "myproj", ".zshrc"), "committed")
+			writeFile(t, filepath.Join(project, ".vimrc"), "adopted, not committed")
+			writeFile(t, filepath.Join(project, ".tool", "config"), "in a directory")
+
+			entry := recordedLink(t, root, "personal", "home", c.source, filepath.Join(project, c.source))
+			build := planPersonal(t, root, snapshot, "", &deploy.PinInfo{DirtyLayers: c.dirty}, entry)
+
+			assertPlanned(t, build, &entry, c.removed)
+			if kept := build.Departures[0].Fate == deploy.DepartureKept; kept == c.removed {
+				t.Errorf("the deploy reports the file kept: %t, want %t", kept, !c.removed)
+			}
+		})
+	}
+}
+
+// TestBuildGraphs_JudgesOnlyWhatItReads proves that a deploy leaves what it doesn't read.
+//
+// It leaves the files of a layer it doesn't read, and of a segment it leaves unset, and carries their entries. It
+// judges every file of the layers it reads, one whose whole scope left its layer included.
+func TestBuildGraphs_JudgesOnlyWhatItReads(t *testing.T) {
+
+	cases := []struct {
+		name    string
+		source  string
+		layer   string
+		scope   string
+		role    string
+		removed bool
+	}{
+		{name: "a layer it doesn't read", source: "base/Home/myproj/.rc", layer: "base", scope: "home"},
+		{name: "a segment left unset", source: "personal/Home/myproj.desktop/.rc", layer: "personal", scope: "home"},
+		{name: "a segment set to another value", source: "personal/Home/myproj.desktop/.rc", layer: "personal",
+			scope: "home", role: "server", removed: true},
+		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "home", removed: true},
+		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "system",
+			removed: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			root := sandboxRoot(t)
+			home := filepath.Join(root, "personal", "Home")
+			writeFile(t, filepath.Join(home, "myproj", ".zshrc"), "zsh")
+
+			entry := recordedLink(t, root, c.layer, c.scope, ".rc", filepath.Join(root, filepath.FromSlash(c.source)))
+			build := planPersonal(t, root, home, c.role, &deploy.PinInfo{}, entry)
+
+			assertPlanned(t, build, &entry, c.removed)
+		})
+	}
+}
