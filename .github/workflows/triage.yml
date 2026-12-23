@@ -169,11 +169,15 @@ jobs:
       # doesn't depend on the token that may have failed: the token's own alert when the token is bad, otherwise "New
       # issues aren't reaching Triage". CLASSIFIED says whether the run could tell where the issue belongs, a step
       # before it having failed. An issue that reached Triage closes that alert, whatever later steps did, and a
-      # failure closing it fails the run (noblefactor-engprod#613).
+      # failure closing it fails the run (noblefactor-engprod#613). The check comes from noblefactor-engprod, checked
+      # out at develop into a folder of its own, so the repository keeps no copy of it (#712).
       - uses: actions/checkout@v6
         if: always() && steps.scenario.outputs.placed != 'true' && steps.collection.outputs.collection != 'true'
         with:
-          sparse-checkout: .github/credentials-check
+          repository: NobleFactor/noblefactor-engprod
+          ref: develop
+          sparse-checkout: workflow-templates
+          path: .credentials-check
       - name: Report an issue that didn't reach Triage
         if: >-
           failure() && steps.triage.outcome != 'success'
@@ -191,7 +195,7 @@ jobs:
           ISSUE: ${{ github.event.issue.number }}
           CLASSIFIED: ${{ steps.scenario.outcome == 'success' && steps.collection.outcome == 'success' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: bash .github/credentials-check/credentials-check.sh || true
+        run: bash .credentials-check/workflow-templates/credentials-check.sh || true
       - name: Close the Triage alert, the issue having reached Triage
         if: ${{ always() && steps.triage.outcome == 'success' }}
         env:
@@ -207,7 +211,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           status=0
-          bash .github/credentials-check/credentials-check.sh || status=$?
+          bash .credentials-check/workflow-templates/credentials-check.sh || status=$?
           # Status 2 means the client-ID check was inconclusive. The daily check will retry.
           if [ "$status" -eq 2 ]; then exit 0; fi
           exit "$status"
