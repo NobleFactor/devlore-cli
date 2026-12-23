@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
@@ -252,52 +251,5 @@ func TestFold_UpgradeStacksOnTheDeploy(t *testing.T) {
 	}
 	if _, ok := inventory.Entries[filepath.Join(targetRoot, ".gitconfig")]; !ok {
 		t.Errorf("the regenerated .gitconfig left the record: %v", inventory.Entries)
-	}
-}
-
-// TestFold_StartsFromTheCarriedEntries proves that the fold starts from the entries a lifetime carries (#960).
-//
-// A deploy carries the entries of the record it replaces that stand as writ made them. With the new lifetime's traces
-// gone, the record still holds each of them, and each missing trace is a finding.
-func TestFold_StartsFromTheCarriedEntries(t *testing.T) {
-
-	sourceRoot, targetRoot := deployFixture(t)
-
-	cfg := &deploy.Config{
-		Registry:   lorepackage.New("test", nil, t.TempDir()),
-		SourceRoot: sourceRoot,
-		TargetRoot: targetRoot,
-		Projects:   []string{"myproj"},
-		Segments:   segment.Segments{{Name: "OS", Value: "Darwin"}},
-	}
-	if _, err := deploy.Execute(context.Background(), cfg); err != nil {
-		t.Fatalf("second deploy: %v", err)
-	}
-
-	lifetime, err := cli.CurrentLifetime()
-	if err != nil {
-		t.Fatalf("CurrentLifetime: %v", err)
-	}
-	if len(lifetime.Carried) != 2 {
-		t.Fatalf("the second lifetime carries %d entries (%v), want 2", len(lifetime.Carried), lifetime.Carried)
-	}
-	for _, run := range lifetime.Runs {
-		path := filepath.Join(cli.TracesDir(), strings.ReplaceAll(run.GraphChecksum, ":", "-"), run.TraceFile)
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	inventory, err := readback.Fold(context.Background())
-	if err != nil {
-		t.Fatalf("Fold: %v", err)
-	}
-	for _, name := range []string{".zshrc", ".gitconfig"} {
-		if _, ok := inventory.Entries[filepath.Join(targetRoot, name)]; !ok {
-			t.Errorf("the record lost the carried %s: %v", name, inventory.Entries)
-		}
-	}
-	if len(inventory.Findings) == 0 {
-		t.Error("no finding for the missing traces")
 	}
 }

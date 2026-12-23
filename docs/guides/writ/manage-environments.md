@@ -63,14 +63,16 @@ writ deploy --conflict=skip noblefactor
 
 ### Files a deploy stops placing
 
-When a file leaves a layer, the next deploy removes the link or the copy writ placed for it, and each directory the removal leaves empty. Writ removes a file only while it stands as writ made it, and archives it to the recovery site first. The deploy lists what it removes, and `--dry-run` shows it beforehand.
+When a file leaves a layer, the next deploy removes the link or the copy writ placed for it, and each directory the removal leaves empty. The same goes for the files of a layer you unset, and of a custom segment you leave out of this deploy. Writ removes a file only while it stands as writ made it, and archives it to the recovery site, `~/.devlore/recovery`, first. The deploy lists what it removes, and `--dry-run` shows it beforehand.
 
 A deploy doesn't remove these files:
 
 - A file you changed: a link you re-pointed or replaced, or a copy you edited. The deploy lists it, and writ stops tracking it.
 - With `--allow-dirty`, a file whose source is still in the layer's working tree, such as one you adopted and haven't committed.
-- The files of a layer that isn't configured, and of a custom segment you leave unset for this deploy. Writ keeps tracking them.
-- A file it can't move to the recovery site: the deploy can't write there, as with a Mac's system files, or the file is on another filesystem. The deploy lists it for you to delete, and writ keeps tracking it until then.
+
+Deploy refuses to run while it can't read a registered layer, because its folder moved, for example. It names the layer. Bring the folder back, or [unset the layer](/guides/writ/repositories/#registering-repositories).
+
+On a Mac, writ can't archive a system file. When one leaves its layer, the deploy of the system files fails and names the file, while the files under your home still deploy. Delete the file yourself, and deploy again.
 
 ### Uncommitted changes
 

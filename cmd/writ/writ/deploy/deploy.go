@@ -75,10 +75,10 @@ type Config struct {
 //
 // Multi-source mode pins every layer source to a git-worktree snapshot before planning (refusing dirty layers
 // unless `AllowDirty`); the pin's commit hashes ride the graphs' origin annotations. The record this deploy
-// replaces is read under every policy: the plan removes what it no longer names, if it stands as writ made it, and
-// the new lifetime starts from [BuildResult.Carried] (#960). Dry-run serializes the planned graphs to stdout and
-// stops. Execution is fail-forward across scopes — System first, then Home — with each graph persisted via
-// [cli.WriteGraph] before its run and each run's trace persisted via [cli.WriteTrace] win or lose.
+// replaces is read under every policy: the plan removes what it no longer names, if it stands as writ made it (#960).
+// Dry-run serializes the planned graphs to stdout and stops. Execution is fail-forward across scopes — System first,
+// then Home — with each graph persisted via [cli.WriteGraph] before its run and each run's trace persisted via
+// [cli.WriteTrace] win or lose.
 //
 // Parameters:
 //   - `ctx`: the cancellation context for planning and execution.
@@ -100,7 +100,7 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 		defer cleanup()
 	}
 
-	record, err := replacedRecord(ctx)
+	current, record, err := replacedRecord(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -138,10 +138,8 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 	}
 
 	// Deploy replaces the record (#913): this invocation is one lifetime across every scope it runs (#922), minted
-	// after pre-flight and reaching the store with its first trace. It starts from the replaced record's carried
-	// entries, so a scope that fails drops none of its files from the record (#960).
-	lifetime := cli.NewLifetime()
-	lifetime.Carried = build.Carried
+	// after pre-flight and reaching the store with its first trace. It refers to the runs that made the files it keeps.
+	lifetime := cli.NextLifetime(current, keptRuns(build.Departures)...)
 
 	return nil, runAll(ctx, cfg, build.Graphs, runPolicy, lifetime)
 }
@@ -153,6 +151,7 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 //   - `cfg`: the deploy configuration.
 //   - `graphs`: the assembled graphs, in run order.
 //   - `runPolicy`: the conflict policy resolved by the preflight pass.
+//   - `lifetime`: the lifetime this deploy writes, which records each run.
 //
 // Returns:
 //   - `error`: the joined per-scope failures, or nil when every scope succeeds.
@@ -166,6 +165,7 @@ func runAll(
 		if runErr := runGraph(ctx, cfg, graph, runPolicy, lifetime); runErr != nil {
 			scope := scopeLabel(graph)
 			cli.Warn("scope %s failed: %v", scope, runErr)
+			reportStanding(graph)
 			failures = append(failures, fmt.Errorf("scope %s: %w", scope, runErr))
 		}
 	}
@@ -179,21 +179,27 @@ func runAll(
 
 // region HELPER FUNCTIONS
 
-// replacedRecord folds the record this deploy replaces: the current lifetime's.
+// replacedRecord reads the lifetime this deploy replaces, and the record it holds.
 //
 // Parameters:
 //   - `ctx`: the context for the readback fold.
 //
 // Returns:
-//   - `*readback.Inventory`: the record; empty on a machine never deployed, or decommissioned.
-//   - `error`: a fold failure other than not-found.
-func replacedRecord(ctx context.Context) (*readback.Inventory, error) {
+//   - `*cli.Lifetime`: the current lifetime; nil on a machine never deployed, or decommissioned.
+//   - `*readback.Inventory`: its record; empty when there is no current lifetime.
+//   - `error`: a read or fold failure other than not-found.
+func replacedRecord(ctx context.Context) (*cli.Lifetime, *readback.Inventory, error) {
+
+	current, err := cli.CurrentLifetime()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, &readback.Inventory{Entries: map[string]readback.Entry{}}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 
 	record, err := readback.Fold(ctx)
-	if errors.Is(err, os.ErrNotExist) {
-		return &readback.Inventory{Entries: map[string]readback.Entry{}}, nil
-	}
-	return record, err
+	return current, record, err
 }
 
 // pinLayers checks the layer sources for uncommitted changes and pins each to a git-worktree snapshot.
@@ -248,6 +254,7 @@ func pinLayers(cfg *Config) (*PinInfo, func(), error) {
 //   - `cfg`: the deploy configuration (dry-run flag, verbosity).
 //   - `graph`: the scope graph to execute.
 //   - `runPolicy`: the write-seam conflict policy the pre-flight resolved for this run.
+//   - `lifetime`: the lifetime this deploy writes, which records the run.
 //
 // Returns:
 //   - `error`: non-nil when the spec cannot be configured, the plan cannot persist, or the run fails.
@@ -268,7 +275,8 @@ func runGraph(
 	_, runErr := executor.Run(ctx, nil)
 
 	if trace := executor.Trace(); trace != nil {
-		if receiptPath, writeErr := cli.WriteLifetimeTrace(lifetime, cli.RunOperationDeploy, trace); writeErr != nil {
+		receiptPath, writeErr := cli.WriteLifetimeTrace(lifetime, cli.RunOperationDeploy, graph.Origin().Scope(), trace)
+		if writeErr != nil {
 			cli.Warn("failed to write receipt: %v", writeErr)
 		} else if cfg.Verbose {
 			cli.Note("Receipt: %s", receiptPath)

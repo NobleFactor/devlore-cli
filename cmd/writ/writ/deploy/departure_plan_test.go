@@ -71,6 +71,9 @@ func planPersonal(
 
 	layer := filepath.Join(root, "personal")
 	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cfg := &deploy.Config{
 		Registry:   lorepackage.New("test", nil, t.TempDir()),
 		SourceRoot: root,
@@ -101,13 +104,14 @@ func planPersonal(
 			t.Errorf("two graphs share the root %v, so a removal can run after a file placed below it", targetRoot)
 		}
 		roots[targetRoot] = true
+		if runRoot, _ := graph.Origin().Annotations().Get("run_root"); runRoot != targetRoot {
+			t.Errorf("a graph of links runs under %v, want its target root %v: the layer lies outside it", runRoot, targetRoot)
+		}
 	}
 	return build
 }
 
-// assertPlanned fails the test unless the plan removes an entry's file exactly when it should, and carries the entry.
-//
-// The new lifetime carries the entry either way: it leaves the record when the removal runs.
+// assertPlanned fails the test unless the plan removes an entry's file exactly when it should.
 //
 // Parameters:
 //   - `t`: the test.
@@ -121,12 +125,6 @@ func assertPlanned(t *testing.T, build *deploy.BuildResult, entry *readback.Entr
 	if got := plansRemoval(build.Graphs, entry.Target); got != removed {
 		t.Errorf("the plan removes %s: %t, want %t", entry.Target, got, removed)
 	}
-	for i := range build.Carried {
-		if build.Carried[i].Target == entry.Target {
-			return
-		}
-	}
-	t.Errorf("the build doesn't carry %s", entry.Target)
 }
 
 // --- BuildGraphs ---
@@ -169,29 +167,20 @@ func TestBuildGraphs_KeepsAnUncommittedAdoption(t *testing.T) {
 	}
 }
 
-// TestBuildGraphs_JudgesOnlyWhatItReads proves that a deploy leaves what it doesn't read.
+// TestBuildGraphs_RemovesWhatTheNewDeploymentLacks proves that a deploy removes every recorded file its plan lacks.
 //
-// It leaves the files of a layer it doesn't read, and of a segment it leaves unset, and carries their entries. It
-// judges every file of the layers it reads, one whose whole scope left its layer included.
-func TestBuildGraphs_JudgesOnlyWhatItReads(t *testing.T) {
+// The new deployment is the record (#913), so it doesn't matter why the plan lacks the file.
+func TestBuildGraphs_RemovesWhatTheNewDeploymentLacks(t *testing.T) {
 
-	cases := []struct {
-		name    string
-		source  string
-		layer   string
-		scope   string
-		role    string
-		removed bool
-	}{
-		{name: "a layer it doesn't read", source: "base/Home/myproj/.rc", layer: "base", scope: "Home"},
-		{name: "a segment left unset", source: "personal/Home/myproj.desktop/.rc", layer: "personal", scope: "Home"},
-		{name: "a segment set to another value", source: "personal/Home/myproj.desktop/.rc", layer: "personal",
-			scope: "Home", role: "server", removed: true},
-		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "Home", removed: true},
+	cases := []struct{ name, source, layer, scope, role string }{
+		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "Home"},
 		{name: "a file that left, its scope named otherwise", source: "personal/Home/myproj/.rc", layer: "personal",
-			scope: "home", removed: true},
-		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "System",
-			removed: true},
+			scope: "home"},
+		{name: "a layer the user unset", source: "team/Home/myproj/.rc", layer: "team", scope: "Home"},
+		{name: "a segment left out", source: "personal/Home/myproj.desktop/.rc", layer: "personal", scope: "Home"},
+		{name: "a segment set to another value", source: "personal/Home/myproj.desktop/.rc", layer: "personal",
+			scope: "Home", role: "server"},
+		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "System"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,7 +192,7 @@ func TestBuildGraphs_JudgesOnlyWhatItReads(t *testing.T) {
 			entry := recordedLink(t, root, c.layer, c.scope, ".rc", filepath.Join(root, filepath.FromSlash(c.source)))
 			build := planPersonal(t, root, home, c.role, &deploy.PinInfo{}, entry)
 
-			assertPlanned(t, build, &entry, c.removed)
+			assertPlanned(t, build, &entry, true)
 		})
 	}
 }

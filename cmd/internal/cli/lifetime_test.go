@@ -32,9 +32,9 @@ func TestLifetime_RoundTrip(t *testing.T) {
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
-	lifetime := NewLifetime()
+	lifetime := NextLifetime(nil)
 	if lifetime.State != LifetimeCurrent || lifetime.ID == "" || len(lifetime.Runs) != 0 {
-		t.Fatalf("NewLifetime = %+v, want current, an id, no runs", lifetime)
+		t.Fatalf("NextLifetime = %+v, want current, an id, no runs", lifetime)
 	}
 	if _, err := CurrentLifetime(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a minted lifetime reached the store before its first run: err = %v", err)
@@ -71,53 +71,13 @@ func TestLifetime_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestLifetime_KeepsTheCarriedEntries proves that the document holds each carried entry whole (#960).
-//
-// A lifetime that carries none writes no `carried` key, which is the shape of a record written before they existed.
-func TestLifetime_KeepsTheCarriedEntries(t *testing.T) {
-
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-
-	entry := RecordEntry{
-		Target: "/home/u/.zshrc", Source: "/layers/personal/Home/u/.zshrc", Action: "file.link", Scope: "Home",
-		Project: "u", Layer: "personal", TargetRoot: "/home/u", RecordedEtag: "etag", RecordedDigest: "sha256:aa",
-		RecordedSourceDigest: "sha256:bb", GraphChecksum: "sha256:cc",
-		At: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
-	}
-
-	for _, carried := range [][]RecordEntry{nil, {entry}} {
-		lifetime := NewLifetime()
-		lifetime.Carried = carried
-		run := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"}
-		if err := lifetime.AppendRun(run); err != nil {
-			t.Fatalf("AppendRun: %v", err)
-		}
-
-		loaded, err := LoadLifetime(lifetime.ID)
-		if err != nil {
-			t.Fatalf("LoadLifetime: %v", err)
-		}
-		if !slices.Equal(loaded.Carried, carried) {
-			t.Errorf("Carried = %+v, want %+v", loaded.Carried, carried)
-		}
-
-		document, err := os.ReadFile(filepath.Join(LifetimesDir(), lifetime.ID+".yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if held := strings.Contains(string(document), "carried"); held != (len(carried) > 0) {
-			t.Errorf("the document of a lifetime carrying %d entries has a carried key: %t\n%s", len(carried), held, document)
-		}
-	}
-}
-
 // TestLifetime_DeployReplacesTheCurrent pins the replacement: a later lifetime's first run makes it current and
 // marks the previous one replaced, closed now, its runs kept; the previous one then refuses runs.
 func TestLifetime_DeployReplacesTheCurrent(t *testing.T) {
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
-	older := NewLifetime()
+	older := NextLifetime(nil)
 	deploy := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"}
 	upgrade := LifetimeRun{Operation: RunOperationUpgrade, GraphChecksum: "sha256:aa11", TraceFile: "b.yaml"}
 	for _, run := range []LifetimeRun{deploy, upgrade} {
@@ -126,7 +86,7 @@ func TestLifetime_DeployReplacesTheCurrent(t *testing.T) {
 		}
 	}
 
-	newer := NewLifetime()
+	newer := NextLifetime(nil)
 	before := time.Now().UTC()
 	third := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:cc33", TraceFile: "c.yaml"}
 	if err := newer.AppendRun(third); err != nil {
@@ -164,7 +124,7 @@ func TestLifetime_NoTornDocument(t *testing.T) {
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
-	lifetime := NewLifetime()
+	lifetime := NextLifetime(nil)
 	run := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"}
 	if err := lifetime.AppendRun(run); err != nil {
 		t.Fatalf("AppendRun: %v", err)
@@ -201,7 +161,7 @@ func TestRequireCurrentLifetime_NotFoundIs66(t *testing.T) {
 		t.Errorf("error %q does not name the operation", err)
 	}
 
-	lifetime := NewLifetime()
+	lifetime := NextLifetime(nil)
 	deployed := LifetimeRun{Operation: RunOperationDeploy, GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"}
 	if err := lifetime.AppendRun(deployed); err != nil {
 		t.Fatalf("AppendRun: %v", err)
@@ -219,9 +179,9 @@ func TestWriteLifetimeTrace_RecordsTheRun(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
 	const checksum = "sha256:5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5"
-	lifetime := NewLifetime()
+	lifetime := NextLifetime(nil)
 
-	path, err := WriteLifetimeTrace(lifetime, RunOperationDeploy, &op.Trace{GraphChecksum: checksum})
+	path, err := WriteLifetimeTrace(lifetime, RunOperationDeploy, "Home", &op.Trace{GraphChecksum: checksum})
 	if err != nil {
 		t.Fatalf("WriteLifetimeTrace: %v", err)
 	}
@@ -240,7 +200,82 @@ func TestWriteLifetimeTrace_RecordsTheRun(t *testing.T) {
 	if run.Operation != RunOperationDeploy || run.GraphChecksum != checksum || run.TraceFile != filepath.Base(path) {
 		t.Errorf("run = %+v, want deploy, %s, %s", run, checksum, filepath.Base(path))
 	}
+	if run.Scope != "Home" {
+		t.Errorf("the run records the scope %q, want Home", run.Scope)
+	}
 	if filepath.Join(TracesDir(), safeChecksum(checksum), run.TraceFile) != path {
 		t.Errorf("the lifetime's run does not locate the trace: %s", path)
+	}
+}
+
+// TestNextLifetime_RefersToTheRunsItKeeps proves that a deploy's lifetime starts from the runs it keeps, and no others.
+func TestNextLifetime_RefersToTheRunsItKeeps(t *testing.T) {
+
+	deployed := LifetimeRun{
+		Operation: RunOperationDeploy, Scope: "Home", GraphChecksum: "sha256:aa11", TraceFile: "a.yaml",
+	}
+	adopted := LifetimeRun{
+		Operation: RunOperationAdopt, Scope: "Home", GraphChecksum: "sha256:bb22", TraceFile: "b.yaml",
+	}
+	current := &Lifetime{ID: "current", State: LifetimeCurrent, Runs: []LifetimeRun{deployed, adopted}}
+
+	if next := NextLifetime(current); len(next.Runs) != 0 {
+		t.Errorf("a deploy that keeps nothing refers to %+v, want no previous run", next.Runs)
+	}
+
+	next := NextLifetime(current, adopted.GraphChecksum)
+	if want := []LifetimeRun{adopted}; !slices.Equal(next.Runs, want) {
+		t.Errorf("runs = %+v, want %+v", next.Runs, want)
+	}
+	if next.ID == current.ID || next.State != LifetimeCurrent {
+		t.Errorf("next = {id %s, state %s}, want a new current lifetime", next.ID, next.State)
+	}
+}
+
+// TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns proves what a lifetime holds when one scope fails.
+//
+// The failed scope keeps its previous runs, in write order, ahead of the failed one. A scope that succeeds holds its new
+// run alone. The lifetime still replaces the current one.
+func TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns(t *testing.T) {
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	current := NextLifetime(nil)
+	for _, run := range []LifetimeRun{
+		{Operation: RunOperationDeploy, Scope: "System", GraphChecksum: "sha256:aa11", TraceFile: "a.yaml"},
+		{Operation: RunOperationDeploy, Scope: "Home", GraphChecksum: "sha256:bb22", TraceFile: "b.yaml"},
+		{Operation: RunOperationAdopt, Scope: "Home", GraphChecksum: "sha256:cc33", TraceFile: "c.yaml"},
+	} {
+		if err := current.AppendRun(run); err != nil {
+			t.Fatalf("AppendRun(%s): %v", run.GraphChecksum, err)
+		}
+	}
+
+	const succeeded = "sha256:5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5eaf00d5"
+	const failed = "sha256:fa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11"
+	failure := &op.Trace{GraphChecksum: failed, RunStatus: op.RunStatus{Condition: op.ConditionExecutionFailed}}
+
+	next := NextLifetime(current, "sha256:cc33")
+	if _, err := WriteLifetimeTrace(next, RunOperationDeploy, "System", &op.Trace{GraphChecksum: succeeded}); err != nil {
+		t.Fatalf("WriteLifetimeTrace(System): %v", err)
+	}
+	if _, err := WriteLifetimeTrace(next, RunOperationDeploy, "Home", failure); err != nil {
+		t.Fatalf("WriteLifetimeTrace(Home): %v", err)
+	}
+
+	loaded, err := CurrentLifetime()
+	if err != nil {
+		t.Fatalf("CurrentLifetime: %v", err)
+	}
+	if loaded.ID != next.ID {
+		t.Errorf("current = %s, want the deploy's lifetime %s", loaded.ID, next.ID)
+	}
+	var checksums []string
+	for _, run := range loaded.Runs {
+		checksums = append(checksums, run.GraphChecksum)
+	}
+	if want := []string{"sha256:bb22", "sha256:cc33", succeeded, failed}; !slices.Equal(checksums, want) {
+		t.Errorf("runs = %v, want Home's previous runs in write order, System's new run, then the failed one: %v",
+			checksums, want)
 	}
 }

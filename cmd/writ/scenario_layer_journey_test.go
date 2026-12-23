@@ -379,15 +379,20 @@ func (j *journey) reconcile(t *testing.T) map[string][]string {
 }
 
 // deployedLinks walks the sandbox home and returns every symlink with the source it points at (resolved
-// lexically against the link's directory), and whether that source exists.
+// lexically against the link's directory), and whether that source exists. It leaves out the home's recovery site alone,
+// where writ archives each link it removes or replaces (#960).
 func (j *journey) deployedLinks(t *testing.T) map[string]linkState {
 
 	t.Helper()
 
+	recovery := filepath.Join(j.sandbox.Home, ".devlore", "recovery")
 	links := map[string]linkState{}
 	err := filepath.WalkDir(j.sandbox.Home, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if path == recovery {
+			return filepath.SkipDir
 		}
 		if entry.Type()&os.ModeSymlink == 0 {
 			return nil

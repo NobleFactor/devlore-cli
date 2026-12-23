@@ -4,9 +4,10 @@
 package deploy
 
 import (
-	"strings"
-
 	"fmt"
+	"os"
+	"slices"
+	"strings"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
@@ -102,9 +103,28 @@ func reportDepartures(departures []Departure) {
 	reportTargets(cli.Note, byFate[DepartureKept],
 		"%d file(s) writ no longer deploys keep their sources in a layer with uncommitted changes (--allow-dirty): "+
 			"keeping them:")
-	reportTargets(cli.Warn, byFate[DepartureUnarchivable],
-		"%d file(s) writ no longer deploys can't be moved to the recovery site: leaving them, still recorded, for you to "+
-			"delete:")
+}
+
+// reportStanding names each file that a failed scope no longer deploys and didn't remove.
+//
+// A scope that fails unwinds, so it removes nothing, and its error may not name the file. Nothing can be archived under a
+// Mac's `/`, for one.
+//
+// Parameters:
+//   - `graph`: the failed scope's graph.
+func reportStanding(graph *op.Graph) {
+
+	var standing []string
+	for target, removed := range plannedTargets(graph) {
+		if _, err := os.Lstat(target); removed && err == nil {
+			standing = append(standing, target)
+		}
+	}
+	slices.Sort(standing)
+
+	reportTargets(cli.Warn, standing,
+		"%d file(s) writ no longer deploys are still in place, because the scope failed: fix the error and deploy again, "+
+			"or delete them yourself:")
 }
 
 // reportTargets says a count line, then one line per target; no targets says nothing.

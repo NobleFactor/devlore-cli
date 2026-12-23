@@ -19,6 +19,7 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
 	"github.com/NobleFactor/devlore-cli/pkg/application"
 	"github.com/NobleFactor/devlore-cli/pkg/assert"
+	"github.com/NobleFactor/devlore-cli/pkg/fsroot"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/encryption"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
@@ -58,10 +59,6 @@ type BuildResult struct {
 	// Departures are the replaced record's entries whose targets the plan no longer names, each with its fate
 	// (#960).
 	Departures []Departure
-
-	// Carried are the replaced record's entries whose files stand as writ made them, and those from a directory this
-	// deploy doesn't read: the record the new lifetime starts from.
-	Carried []cli.RecordEntry
 }
 
 // BuildGraphs walks the source tree and plans one immutable graph per populated target scope.
@@ -72,10 +69,9 @@ type BuildResult struct {
 // and target roots, projects, segments, layers, the pin's commit hashes and dirty layers, the run root, and the
 // per-unit file inventory (`files`) the readback package folds.
 //
-// The record being replaced is read against the plan (#960). A file it holds from a directory this deploy reads, that
-// the plan no longer names and that stands as writ made it, is removed in the graph of its recorded target root,
-// whatever name the record gives the scope, before that graph's directories and links; a target root left with removals
-// alone gets a graph of its own. A file its run can't archive is left ([leaveUnarchivable]).
+// The record being replaced is read against the plan (#960). A file it holds that the plan doesn't name, and that stands
+// as writ made it, is removed in the graph of its recorded target root, whatever name the record gives the scope,
+// before that graph's directories and links; a target root left with removals alone gets a graph of its own.
 //
 // Parameters:
 //   - `ctx`: the planning context.
@@ -84,7 +80,7 @@ type BuildResult struct {
 //   - `record`: the record this deploy replaces; nil when nothing is deployed.
 //
 // Returns:
-//   - `*BuildResult`: the per-scope graphs, the collision report, the departures and the carried entries.
+//   - `*BuildResult`: the per-scope graphs, the collision report and the departures.
 //   - `error`: non-nil when `cfg.Registry` is nil, or when the tree build or any scope's planning fails.
 func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readback.Inventory) (*BuildResult, error) {
 
@@ -104,8 +100,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	}
 
 	build := &BuildResult{Collisions: result.Collisions}
-	build.Departures, build.Carried = classifyRecord(cfg, pin, record, result.Files)
-	leaveUnarchivable(cfg, build.Departures, result.Files)
+	build.Departures = classifyRecord(pin, record, result.Files)
 	removals := removalsByRoot(build.Departures)
 
 	if len(cfg.LayerSources) == 0 {
@@ -191,20 +186,15 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 //   - `error`: non-nil when the pipeline is unknown or a planning call fails.
 func PlanFileChain(provider *plan.Provider, f *tree.FileEntry, data map[string]any) (*op.Invocation, string, error) {
 
-	// The plan carries rels (#584 phase 2): every path the chain authors renders in plan space against the
-	// planning environment's root — writ chose that root (the common ancestor of sources and targets), and
-	// a graph of rels relocates with it. The origin is converted only when the entry carries one.
-	source, err := PlanSpacePath(provider.RuntimeEnvironment(), f.Source)
-	if err != nil {
-		return nil, "", err
-	}
+	// The plan carries rels (#584 phase 2): a path under the planning environment's root renders in plan space against
+	// it, and a graph of rels relocates with it.
 	target, err := PlanSpacePath(provider.RuntimeEnvironment(), f.Target)
 	if err != nil {
 		return nil, "", err
 	}
-	origin := ""
-	if f.Origin != "" {
-		if origin, err = PlanSpacePath(provider.RuntimeEnvironment(), f.Origin); err != nil {
+	source := ""
+	if runReads(f) {
+		if source, err = PlanSpacePath(provider.RuntimeEnvironment(), f.Source); err != nil {
 			return nil, "", err
 		}
 	}
@@ -213,9 +203,14 @@ func PlanFileChain(provider *plan.Provider, f *tree.FileEntry, data map[string]a
 
 	switch pipeline {
 
-	case "file.link":
+	case string(file.Link):
 		// The link targets the ORIGIN path: the snapshot this entry was read from is removed when the
-		// run ends, so a durable link must point at the layer repo itself (ruled 2026-08-08).
+		// run ends, so a durable link must point at the layer repo itself (ruled 2026-08-08). The run never reads the
+		// origin, so one outside the root keeps its absolute path (2.4, "Confinement and Source Reachability").
+		origin := f.Origin
+		if rel, within := fsroot.RelWithin(provider.RuntimeEnvironment().Root().Name(), f.Origin); within {
+			origin = rel
+		}
 		invocation, err := provider.Plan(file.Link, nil, map[string]any{
 			"source_path": origin,
 			"target_path": target,
@@ -288,8 +283,8 @@ func PlanFileChain(provider *plan.Provider, f *tree.FileEntry, data map[string]a
 // PlanSpacePath renders the machine-absolute `abs` in plan space: the slash-canonical rel against the
 // planning environment's root.
 //
-// writ's planners choose their run root as the common ancestor of every involved path ([runRootFor] and the
-// per-command equivalents), so a path outside the root is a planning defect, not an input case.
+// writ's planners choose a run root that holds every path the run reads or writes ([runRootFor] and the per-command
+// equivalents), so a path outside the root is a planning defect, not an input case.
 //
 // Parameters:
 //   - `runtimeEnvironment`: the planning environment; its root is the run root the rel binds to.
@@ -369,7 +364,7 @@ func buildScopeGraph(
 	scope, targetRoot string, layers []string, files, manifests []*tree.FileEntry, removals []readback.Entry,
 ) (*op.Graph, []Duplicate, []Deferred, error) {
 
-	runRoot := runRootFor(cfg, targetRoot, files)
+	runRoot := runRootFor(targetRoot, files)
 
 	spec := deploySpec(runRoot, cfg.DryRun, cfg.Conflict)
 
@@ -609,32 +604,40 @@ func planRemovalScopes(
 	return graphs, nil
 }
 
-// runRootFor computes the confinement root for one scope: the deepest common ancestor of the scope's target
-// root and every entry's source (the run reads sources and writes targets, so the root must span both;
-// typically $HOME, degrading toward "/" only when the trees genuinely span that far).
+// runReads reports whether a run reads an entry's source.
+//
+// It renders a template and decrypts a secret from the source. A link stores its origin's name, and reads nothing.
 //
 // Parameters:
-//   - `cfg`: the deploy configuration (single-source fallback root).
+//   - `f`: the tree entry.
+//
+// Returns:
+//   - `bool`: true for every pipeline but a link's.
+func runReads(f *tree.FileEntry) bool {
+	return !slices.Equal(f.Operations, []string{string(file.Link)})
+}
+
+// runRootFor returns the root that one scope's run is confined to: the scope's target root.
+//
+// The run writes there, and archives there what it removes or replaces, so its recovery site is on the target's side
+// (2.4, 4.5 §5). A layer may lie anywhere, because the run reads no link's origin. It renders and decrypts from a
+// layer's snapshot, which is in writ's cache. A cache outside the target root widens the root to hold it, until the
+// snapshots move (#846) and a run can name more than one root (#597).
+//
+// Parameters:
 //   - `targetRoot`: the scope's target root.
 //   - `files`: the scope's tree entries.
 //
 // Returns:
-//   - `string`: the deepest directory containing the target root and every source.
-func runRootFor(cfg *Config, targetRoot string, files []*tree.FileEntry) string {
+//   - `string`: the target root, or the deepest directory that also holds each source the run reads.
+func runRootFor(targetRoot string, files []*tree.FileEntry) string {
 
 	root := filepath.Clean(targetRoot)
-
-	if len(cfg.LayerSources) == 0 && cfg.SourceRoot != "" {
-		root = CommonAncestor(root, filepath.Clean(cfg.SourceRoot))
-	}
 	for _, f := range files {
-		root = CommonAncestor(root, filepath.Dir(f.Source))
-		// Links stat and target the origin path, so the root must span it too (ruled 2026-08-08).
-		if f.Origin != "" && f.Origin != f.Source {
-			root = CommonAncestor(root, filepath.Dir(f.Origin))
+		if runReads(f) {
+			root = CommonAncestor(root, filepath.Dir(f.Source))
 		}
 	}
-
 	return root
 }
 

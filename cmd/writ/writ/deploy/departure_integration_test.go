@@ -7,24 +7,28 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/internal/lorepackage"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/adopt"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/deploy"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/readback"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/segment"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
+	"github.com/NobleFactor/devlore-cli/pkg/sink"
+	"github.com/NobleFactor/devlore-cli/pkg/status"
 )
 
-// The tests in this file are the rows of #960's test plan that deploy twice: each deploys a project, changes its
-// sources or its targets, and deploys again. departure_plan_test.go holds the rows that read the plan alone.
+// The tests in this file are the rows of #960's test plan that deploy twice: each deploys a project from a layer,
+// changes its sources or its targets, and deploys again. departure_plan_test.go holds the rows that read the plan alone.
 
 // copyCase is a file deploy places as a copy.
 type copyCase struct {
@@ -34,22 +38,48 @@ type copyCase struct {
 	target  string // the target, relative to the home
 }
 
-// sandboxRoot makes a temporary root and points writ's homes into it.
+// sandboxRoot makes a temporary root for a home and its layers, and points writ's own directories into that home.
+//
+// Git reads no configuration of the user's or the system's.
 //
 // Parameters:
 //   - `t`: the test.
 //
 // Returns:
-//   - `string`: the root.
+//   - `string`: the root; the home is at <root>/home.
 func sandboxRoot(t *testing.T) string {
 
 	t.Helper()
 
-	root := t.TempDir()
-	for _, name := range []string{"state", "config", "data", "cache"} {
-		t.Setenv("XDG_"+strings.ToUpper(name)+"_HOME", filepath.Join(root, name))
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, name := range []string{"state", "config", "data", "cache"} {
+		t.Setenv("XDG_"+strings.ToUpper(name)+"_HOME", filepath.Join(root, "home", ".xdg", name))
+	}
+
+	empty := filepath.Join(root, "gitconfig")
+	writeFile(t, empty, "")
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_SYSTEM", empty)
 	return root
+}
+
+// runGit runs git in a directory, with an identity to commit with.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `dir`: the directory.
+//   - `args`: git's arguments.
+func runGit(t *testing.T, dir string, args ...string) {
+
+	t.Helper()
+
+	full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid"}, args...)
+	if output, err := exec.CommandContext(t.Context(), "git", full...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
 }
 
 // writeFile writes a file, making its directory.
@@ -84,7 +114,41 @@ func removeFile(t *testing.T, path string) {
 	}
 }
 
-// mustDeploy deploys, and fails the test when the deploy fails.
+// commitLayer commits every change in the layer, since a deploy plans from the commit.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `cfg`: the deploy configuration, whose first source is in the layer.
+func commitLayer(t *testing.T, cfg *deploy.Config) {
+
+	t.Helper()
+
+	layer := cfg.LayerSources[0].Path
+	runGit(t, layer, "add", "--all")
+	runGit(t, layer, "commit", "--quiet", "--allow-empty", "--message", "a change")
+}
+
+// deployOnce deploys the layer as it's committed.
+//
+// A deploy pins its layers by rewriting their sources, so each one gets its own copy of the configuration.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `cfg`: the deploy configuration.
+//
+// Returns:
+//   - `[]*op.Graph`: the plan, under a dry run.
+//   - `error`: the deploy's error.
+func deployOnce(t *testing.T, cfg *deploy.Config) ([]*op.Graph, error) {
+
+	t.Helper()
+
+	once := *cfg
+	once.LayerSources = slices.Clone(cfg.LayerSources)
+	return deploy.Execute(context.Background(), &once)
+}
+
+// mustDeploy commits the layer and deploys, and fails the test when the deploy fails.
 //
 // Parameters:
 //   - `t`: the test.
@@ -93,12 +157,16 @@ func mustDeploy(t *testing.T, cfg *deploy.Config) {
 
 	t.Helper()
 
-	if _, err := deploy.Execute(context.Background(), cfg); err != nil {
+	commitLayer(t, cfg)
+	if _, err := deployOnce(t, cfg); err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
 }
 
-// departureFixture lays out a single-source project and deploys it once.
+// departureFixture lays out a personal layer beside a home, with one project in it, and deploys the project once.
+//
+// The layer holds a file of another project too, so its Home directory stays in the commit when the project's last file
+// leaves (#819).
 //
 // Parameters:
 //   - `t`: the test.
@@ -106,62 +174,57 @@ func mustDeploy(t *testing.T, cfg *deploy.Config) {
 //
 // Returns:
 //   - `cfg`: the configuration that deployed the project.
-//   - `project`: the project's directory.
+//   - `project`: the project's directory in the layer.
 //   - `home`: the target root.
 func departureFixture(t *testing.T, files map[string]string) (cfg *deploy.Config, project, home string) {
 
 	t.Helper()
 
+	return departureFixtureAt(t, "personal", files)
+}
+
+// departureFixtureAt is [departureFixture] with the layer at a path the test names.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `at`: the layer's path, relative to the sandbox root; the home is at home.
+//   - `files`: the project's files, content by path relative to the project.
+//
+// Returns:
+//   - `cfg`: the configuration that deployed the project.
+//   - `project`: the project's directory in the layer.
+//   - `home`: the target root.
+func departureFixtureAt(
+	t *testing.T, at string, files map[string]string,
+) (cfg *deploy.Config, project, home string) {
+
+	t.Helper()
+
 	root := sandboxRoot(t)
-	project = filepath.Join(root, "src", "myproj")
+	layer := filepath.Join(root, filepath.FromSlash(at))
+	sources := filepath.Join(layer, "Home")
+	project = filepath.Join(sources, "myproj")
 	home = filepath.Join(root, "home")
 
+	writeFile(t, filepath.Join(sources, "other", ".other"), "another project's")
 	for name, content := range files {
 		writeFile(t, filepath.Join(project, filepath.FromSlash(name)), content)
 	}
+	runGit(t, layer, "init", "--quiet")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	cfg = &deploy.Config{
-		Registry:   lorepackage.New("test", nil, t.TempDir()),
-		SourceRoot: filepath.Dir(project),
-		TargetRoot: home,
-		Projects:   []string{"myproj"},
-		Segments:   segment.Segments{{Name: "OS", Value: "Darwin"}},
+		Registry: lorepackage.New("test", nil, t.TempDir()),
+		LayerSources: []tree.LayerSource{{
+			Layer: "personal", Path: layer, SourceRoot: sources, OriginRoot: sources, TargetRoot: home, TargetName: "Home",
+		}},
+		Projects: []string{"myproj"},
+		Segments: segment.Segments{{Name: "OS", Value: "Darwin"}},
 	}
 	mustDeploy(t, cfg)
 	return cfg, project, home
-}
-
-// nameRecordedScope rewrites the current lifetime to carry its record under another scope name.
-//
-// Parameters:
-//   - `t`: the test.
-//   - `scope`: the name each entry gets.
-func nameRecordedScope(t *testing.T, scope string) {
-
-	t.Helper()
-
-	record, err := readback.Fold(context.Background())
-	if err != nil {
-		t.Fatalf("Fold: %v", err)
-	}
-	lifetime, err := cli.CurrentLifetime()
-	if err != nil {
-		t.Fatalf("CurrentLifetime: %v", err)
-	}
-	lifetime.Runs = nil
-	for target := range record.Entries {
-		entry := cli.RecordEntry(record.Entries[target])
-		entry.Scope = scope
-		lifetime.Carried = append(lifetime.Carried, entry)
-	}
-	document, err := yaml.Marshal(lifetime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(cli.LifetimesDir(), lifetime.ID+".yaml"), string(document))
 }
 
 // recordHolds reports whether the current record holds an entry for a target.
@@ -464,8 +527,9 @@ func TestExecute_DryRunShowsRemovals(t *testing.T) {
 		t.Fatalf("CurrentLifetime: %v", err)
 	}
 
+	commitLayer(t, cfg)
 	cfg.DryRun = true
-	graphs, err := deploy.Execute(context.Background(), cfg)
+	graphs, err := deployOnce(t, cfg)
 	if err != nil {
 		t.Fatalf("Execute --dry-run: %v", err)
 	}
@@ -501,7 +565,8 @@ func TestExecute_AFailedScopeKeepsItsRecord(t *testing.T) {
 	writeFile(t, filepath.Join(project, ".config", "app", "config.tmpl"), "os={{ .Segments.OS }} v2")
 	restore := makeReadOnly(t, filepath.Join(home, ".config", "app"))
 
-	if _, err := deploy.Execute(context.Background(), cfg); err == nil {
+	commitLayer(t, cfg)
+	if _, err := deployOnce(t, cfg); err == nil {
 		t.Fatal("the deploy rendered into a read-only directory; want the scope to fail")
 	}
 
@@ -538,8 +603,8 @@ func TestExecute_RemovesAScopesLastFile(t *testing.T) {
 
 // TestExecute_AFailedRemovalKeepsTheRecord proves that a removal that fails drops nothing from the record.
 //
-// The scope fails and unwinds. Once the directory is writable, the next deploy removes the file, and the directories
-// the removal empties.
+// The scope fails and unwinds, and the deploy names the file that still stands. Once the directory is writable, the next
+// deploy removes the file, and the directories the removal empties.
 func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 
 	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".config/app/app.conf": "app"})
@@ -547,11 +612,19 @@ func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 	removeFile(t, source)
 	restore := makeReadOnly(t, filepath.Join(home, ".config", "app"))
 
-	if _, err := deploy.Execute(context.Background(), cfg); err == nil {
+	captured, narration := sink.Capture()
+	previous := cli.UI()
+	cli.SetUI(status.NewNarrator("writ", captured))
+	t.Cleanup(func() { cli.SetUI(previous) })
+	commitLayer(t, cfg)
+	if _, err := deployOnce(t, cfg); err == nil {
 		t.Fatal("the deploy removed a link from a read-only directory; want the scope to fail")
 	}
 
 	departed := filepath.Join(home, ".config", "app", "app.conf")
+	if _, standing, _ := strings.Cut(narration.String(), "still in place"); !strings.Contains(standing, departed) {
+		t.Errorf("the failed deploy doesn't say that %s is still in place:\n%s", departed, narration.String())
+	}
 	assertLinksTo(t, departed, source)
 	for _, target := range []string{filepath.Join(home, ".zshrc"), departed} {
 		if !recordHolds(t, target) {
@@ -568,98 +641,66 @@ func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 	}
 }
 
-// TestExecute_LeavesAFileItCannotArchive proves that a departed file the deploy can't archive doesn't fail the deploy.
+// TestExecute_ArchivesUnderTheHome proves that a deploy writes nowhere but under its target root (2.4, 4.5).
 //
-// The recovery site would go in a directory nobody can write to. The deploy places the new file, leaves the departed one
-// and keeps its entry. Once the directory is writable, the next deploy removes the file.
-func TestExecute_LeavesAFileItCannotArchive(t *testing.T) {
+// The layer lies outside the home, as a sandbox's base layer does, and nobody can write to the directory above both. One
+// deploy removes a link and a copy, re-points a link whose source moved, and renders a changed template. It archives each
+// of the four under the home.
+func TestExecute_ArchivesUnderTheHome(t *testing.T) {
 
-	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".profile": "profile"})
-	source, arrival := filepath.Join(project, ".profile"), filepath.Join(project, ".vimrc")
-	removeFile(t, source)
-	writeFile(t, arrival, "vim")
-	restore := makeReadOnly(t, filepath.Dir(home)) // the run's root, above the home and the sources
-	mustDeploy(t, cfg)
-
-	departed := filepath.Join(home, ".profile")
-	assertLinksTo(t, departed, source)
-	assertLinksTo(t, filepath.Join(home, ".vimrc"), arrival)
-	if !recordHolds(t, departed) {
-		t.Errorf("the deploy left %s and dropped it from the record", departed)
-	}
-
-	restore()
-	mustDeploy(t, cfg)
-
-	assertGone(t, departed)
-	if recordHolds(t, departed) {
-		t.Errorf("the record still holds %s", departed)
-	}
-}
-
-// TestExecute_FailsWhenAFileItCannotArchiveIsInTheWay proves that a deploy never writes below a link it can't archive.
-//
-// The departed file became a directory, so its old link leads into the layer. Under every policy the scope fails, the
-// link stands, and the layer keeps its own file.
-func TestExecute_FailsWhenAFileItCannotArchiveIsInTheWay(t *testing.T) {
-
-	for _, policy := range []op.ConflictPolicy{op.ConflictStop, op.ConflictSkip, op.ConflictReplace} {
-		t.Run(policy.String(), func(t *testing.T) {
-
-			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".tool": "a file"})
-			removeFile(t, filepath.Join(project, ".tool"))
-			source := filepath.Join(project, ".tool", "config")
-			writeFile(t, source, "now in a directory")
-			cfg.Conflict = policy
-			makeReadOnly(t, filepath.Dir(home))
-
-			if _, err := deploy.Execute(context.Background(), cfg); err == nil {
-				t.Error("the deploy succeeded with the old link in the way; want its scope to fail")
-			}
-			assertLinksTo(t, filepath.Join(home, ".tool"), filepath.Join(project, ".tool"))
-			if content, err := os.ReadFile(source); err != nil || string(content) != "now in a directory" {
-				t.Errorf("the deploy changed the layer's own file: %q (err %v)", content, err)
-			}
-		})
-	}
-}
-
-// TestExecute_ReadsARecordWithNoCarriedEntries proves that a deploy reads a record with no `carried` key.
-//
-// Develop's build before #960 wrote such a record, and a first deploy still writes one. The next deploy, under the
-// default policy, refuses nothing writ placed and removes nothing the plan still names. #864 was the failure: every
-// link refused.
-func TestExecute_ReadsARecordWithNoCarriedEntries(t *testing.T) {
-
-	cfg, _, home := departureFixture(t, map[string]string{
-		".zshrc": "zsh", ".gitconfig.tmpl": "os={{ .Segments.OS }}", ".config/app/app.conf": "app",
+	cfg, project, home := departureFixture(t, map[string]string{
+		".zshrc": "zsh", ".link": "a link", ".copy.tmpl": "a copy", ".moves": "a link", ".changes.tmpl": "v1",
 	})
-	lifetime, err := cli.CurrentLifetime()
-	if err != nil {
-		t.Fatalf("CurrentLifetime: %v", err)
-	}
-	document, err := os.ReadFile(filepath.Join(cli.LifetimesDir(), lifetime.ID+".yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(document), "carried") {
-		t.Fatalf("a first deploy wrote carried entries:\n%s", document)
-	}
-
+	removeFile(t, filepath.Join(project, ".link"))
+	removeFile(t, filepath.Join(project, ".copy.tmpl"))
+	removeFile(t, filepath.Join(project, ".moves"))
+	moved := filepath.Join(project+".Darwin", ".moves")
+	writeFile(t, moved, "a link")
+	writeFile(t, filepath.Join(project, ".changes.tmpl"), "v2")
+	makeReadOnly(t, filepath.Dir(home))
 	mustDeploy(t, cfg)
 
-	if got := removalUnits(t); got != 0 {
-		t.Errorf("the next deploy removed %d file(s), want none", got)
+	assertGone(t, filepath.Join(home, ".link"))
+	assertGone(t, filepath.Join(home, ".copy"))
+	assertLinksTo(t, filepath.Join(home, ".moves"), moved)
+	if content, err := os.ReadFile(filepath.Join(home, ".changes")); err != nil || string(content) != "v2" {
+		t.Errorf("the deploy rendered %q (err %v), want v2", content, err)
 	}
-	for _, name := range []string{".zshrc", ".gitconfig", ".config/app/app.conf"} {
-		target := filepath.Join(home, filepath.FromSlash(name))
-		if _, err := os.Stat(target); err != nil {
-			t.Errorf("%s is gone after the next deploy: %v", name, err)
-		}
-		if !recordHolds(t, target) {
-			t.Errorf("the record lost %s", name)
-		}
+	if archived, err := os.ReadDir(filepath.Join(home, ".devlore", "recovery")); err != nil || len(archived) != 4 {
+		t.Errorf("the home's recovery site holds %d file(s) (err %v), want the 4 the deploy removed or replaced",
+			len(archived), err)
 	}
+}
+
+// TestExecute_KeepsAnUncommittedAdoption proves that a deploy leaves an adopted file's link alone until it's committed.
+//
+// Under --allow-dirty the plan comes from the commit, which doesn't hold the file. The lifetime refers to the adoption's
+// run, so the deploy after the commit still accepts the link as writ's own, under the default policy. The layer is inside
+// the home, because an adoption writes to it under the home's root (#597).
+func TestExecute_KeepsAnUncommittedAdoption(t *testing.T) {
+
+	cfg, project, home := departureFixtureAt(t, "home/personal", map[string]string{".zshrc": "zsh"})
+	link := filepath.Join(home, ".vimrc")
+	writeFile(t, link, "vim")
+	adoption := &adopt.Config{
+		Files: []string{link}, TargetRoot: home, Layer: "personal", LayerPath: cfg.LayerSources[0].Path, Project: "myproj",
+	}
+	if adopted, err := adopt.RunBatches(t.Context(), adoption, adopt.Collect(adoption)); err != nil || adopted != 1 {
+		t.Fatalf("adopt: %d file(s), err %v", adopted, err)
+	}
+
+	cfg.AllowDirty = true
+	if _, err := deployOnce(t, cfg); err != nil {
+		t.Fatalf("deploy --allow-dirty: %v", err)
+	}
+	assertLinksTo(t, link, filepath.Join(project, ".vimrc"))
+	if !recordHolds(t, link) {
+		t.Errorf("the record lost %s, whose adoption isn't committed", link)
+	}
+
+	cfg.AllowDirty = false
+	mustDeploy(t, cfg)
+	assertLinksTo(t, link, filepath.Join(project, ".vimrc"))
 }
 
 // TestExecute_KeepsADirectoryThePlanNeeds proves that a removal leaves the directory a new file goes into.
@@ -696,21 +737,17 @@ func TestExecute_KeepsADirectoryThePlanNeeds(t *testing.T) {
 //
 // Pre-flight sees the new file through the old link, and doesn't take it for an occupant. The deploy removes the link
 // before it makes the directory, so the new link lands in the target, and not, through the old link, in the layer. That
-// holds at any depth, and whatever name the record gives the scope: a removal joins the graph of its target root.
+// holds at any depth.
 func TestExecute_ADepartedLinkGivesWayToADirectory(t *testing.T) {
 
-	cases := []struct{ name, source, recordedScope string }{
+	cases := []struct{ name, source string }{
 		{name: "a file in it", source: ".tool/config"},
 		{name: "a file deeper in it", source: ".tool/sub/config"},
-		{name: "a record that names the scope otherwise", source: ".tool/sub/config", recordedScope: "other"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 
 			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".tool": "a file"})
-			if c.recordedScope != "" {
-				nameRecordedScope(t, c.recordedScope)
-			}
 			removeFile(t, filepath.Join(project, ".tool"))
 			source := filepath.Join(project, filepath.FromSlash(c.source))
 			writeFile(t, source, "now in a directory")

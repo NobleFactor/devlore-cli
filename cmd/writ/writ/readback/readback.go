@@ -5,12 +5,12 @@
 // slice 1).
 //
 // The deployed state is not a file of its own — it is a time-ordered, best-effort fold over the writ-tool runs
-// recorded in the store, starting from the entries the current lifetime carried: a run's successful deploying units
-// (link / copy / write / decrypt) mark their targets deployed; successful removing units (unlink / remove) mark them
-// gone; failed and undispatched units count for nothing. Per-unit file metadata comes from the graph origin's `files`
-// annotation (stamped at plan time by the deploy package); per-unit outcomes come from the trace's receipt stack. The
-// store is user territory — deleted documents fold as missing pieces (reported, never fatal), but a missing run index
-// is an error per the settled design: `writ reconcile` refuses to report from silence.
+// recorded in the store: a run's successful deploying units (link / copy / write / decrypt) mark their targets
+// deployed; successful removing units (unlink / remove) mark them gone; failed and undispatched units count for
+// nothing. Per-unit file metadata comes from the graph origin's `files` annotation (stamped at plan time by the
+// deploy package); per-unit outcomes come from the trace's receipt stack. The store is user territory — deleted
+// documents fold as missing pieces (reported, never fatal), but a missing run index is an error per the settled
+// design: `writ reconcile` refuses to report from silence.
 package readback
 
 import (
@@ -34,9 +34,49 @@ import (
 )
 
 // Entry is one folded target: the deployed state of one absolute target path.
-//
-// Its fields are [cli.RecordEntry]'s, so a lifetime can carry it (#960).
-type Entry cli.RecordEntry
+type Entry struct {
+
+	// Target is the absolute target path — the fold key.
+	Target string
+
+	// Source is the absolute source path the target was deployed from.
+	Source string
+
+	// Action is the target-producing action name (e.g. "file.link", "file.write_text").
+	Action string
+
+	// Scope is the graph origin's scope ("system" / "home", or "" for unscoped runs).
+	Scope string
+
+	// Project is the owning project recorded at plan time.
+	Project string
+
+	// Layer is the contributing layer recorded at plan time, or "" in single-source mode.
+	Layer string
+
+	// TargetRoot is the scope's target root from the run's origin annotations (e.g. $HOME for home) — the
+	// confinement root and prune boundary for removal consumers.
+	TargetRoot string
+
+	// RecordedEtag is the target's cheap change-detection token captured in the run's ledger snapshot
+	// (phase-8 step 48), or "" for runs traced before the capture existed.
+	RecordedEtag string
+
+	// RecordedDigest is the target's as-deployed content identity ("<algo>:<hex>") captured in the run's
+	// ledger snapshot (phase-8 step 48) — what drift attribution compares against; "" for pre-capture runs.
+	RecordedDigest string
+
+	// RecordedSourceDigest is the SOURCE file's content identity from the same snapshot, when the run
+	// cataloged the source (encrypted chains use it: the encrypted source's bytes are hashable without
+	// decrypting); "" when the source was not cataloged or the run predates the capture.
+	RecordedSourceDigest string
+
+	// GraphChecksum identifies the graph whose run last touched this target.
+	GraphChecksum string
+
+	// At is the trace timestamp of the run that last touched this target.
+	At time.Time
+}
 
 // AsRecorded reports whether the occupant at the entry's target is what the record wrote (#883, ruled 2026-09-23).
 //
@@ -127,12 +167,10 @@ var (
 // Fold derives the deployed-state inventory from the store: the record.
 //
 // The record is the current lifetime (#922): one `writ deploy` invocation across every scope it ran, and the
-// upgrades, reconciliations and adoptions written into it since. Fold reads [cli.CurrentLifetime], starts from the
-// entries it carried from the record its deploy replaced (#960), then folds that lifetime's runs in write order,
-// each run's per-unit outcomes over its graph's `files` annotation, so a run's receipt replaces or removes a carried
-// entry and an entry no receipt touches stays. Nothing else is read: the run index is a detection hint and not
-// consulted, and a trace on disk that the lifetime does not name belongs to none. A trace the lifetime names that is
-// gone folds as a finding.
+// upgrades, reconciliations and adoptions written into it since. Fold reads [cli.CurrentLifetime], then that
+// lifetime's runs in write order, and folds each run's per-unit outcomes over its graph's `files` annotation.
+// Nothing else is read: the run index is a detection hint and not consulted, and a trace on disk that the
+// lifetime does not name belongs to none. A trace the lifetime names that is gone folds as a finding.
 //
 // Parameters:
 //   - `ctx`: the context for the document-loading runtime environment.
@@ -162,12 +200,7 @@ func Fold(ctx context.Context) (inventory *Inventory, err error) {
 
 	defer iox.Close(&err, environment)
 
-	inventory = &Inventory{Entries: make(map[string]Entry, len(lifetime.Carried))}
-
-	for i := range lifetime.Carried {
-		carried := &lifetime.Carried[i]
-		inventory.Entries[carried.Target] = Entry(*carried)
-	}
+	inventory = &Inventory{Entries: make(map[string]Entry)}
 
 	for _, owned := range lifetime.Runs {
 
