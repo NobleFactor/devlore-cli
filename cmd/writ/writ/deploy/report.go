@@ -97,18 +97,17 @@ func reportDepartures(departures []Departure) {
 	reportTargets(cli.Note, byFate[DepartureRemoved],
 		"%d file(s) writ placed and no longer deploys, planned for removal and archived to the recovery site:")
 	reportTargets(cli.Warn, byFate[DepartureChanged],
-		"%d file(s) writ no longer deploys aren't as writ made them: leaving them, no longer recorded:")
+		"%d file(s) writ no longer deploys aren't as writ made them: this deploy leaves them, and stops recording them:")
 	reportTargets(cli.Note, byFate[DepartureGone],
-		"%d file(s) writ no longer deploys are already gone, no longer recorded:")
+		"%d file(s) writ no longer deploys are already gone: this deploy stops recording them:")
 	reportTargets(cli.Note, byFate[DepartureKept],
-		"%d file(s) writ no longer deploys keep their sources in a layer with uncommitted changes (--allow-dirty): "+
-			"keeping them:")
+		"%d file(s) writ placed have sources that aren't committed yet (--allow-dirty): leaving them alone until they are:")
 }
 
 // reportStanding names each file that a failed scope no longer deploys and didn't remove.
 //
-// A scope that fails unwinds, so it removes nothing, and its error may not name the file. Nothing can be archived under a
-// Mac's `/`, for one.
+// A scope that fails unwinds, so it removes nothing, and its error may not name the file. For one, writ can't archive
+// anything under a Mac's `/`.
 //
 // Parameters:
 //   - `graph`: the failed scope's graph.

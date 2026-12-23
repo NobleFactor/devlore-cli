@@ -103,6 +103,9 @@ no other git operations on the repository.`,
 //
 // No alias. `rm` and `ls` went with the rename: this is a greenfield product, and a second spelling of a verb
 // is a second thing to learn and to document.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled unset command.
 func newRepoUnsetCmd() *cobra.Command {
 
 	return &cobra.Command{

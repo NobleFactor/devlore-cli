@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -223,8 +224,9 @@ func TestNextLifetime_RefersToTheRunsItKeeps(t *testing.T) {
 		t.Errorf("a deploy that keeps nothing refers to %+v, want no previous run", next.Runs)
 	}
 
-	next := NextLifetime(current, adopted.GraphChecksum)
-	if want := []LifetimeRun{adopted}; !slices.Equal(next.Runs, want) {
+	adopted.Targets = []string{"/home/.vimrc"}
+	next := NextLifetime(current, adopted)
+	if want := []LifetimeRun{adopted}; !reflect.DeepEqual(next.Runs, want) {
 		t.Errorf("runs = %+v, want %+v", next.Runs, want)
 	}
 	if next.ID == current.ID || next.State != LifetimeCurrent {
@@ -234,8 +236,9 @@ func TestNextLifetime_RefersToTheRunsItKeeps(t *testing.T) {
 
 // TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns proves what a lifetime holds when one scope fails.
 //
-// The failed scope keeps its previous runs, in write order, ahead of the failed one. A scope that succeeds holds its new
-// run alone. The lifetime still replaces the current one.
+// The failed scope keeps its previous runs whole, in write order, ahead of the failed one, though the deploy meant to
+// take one file alone from its adoption. A scope that succeeds holds its new run alone. The lifetime still replaces the
+// current one.
 func TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns(t *testing.T) {
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -255,7 +258,9 @@ func TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns(t *testing.T) {
 	const failed = "sha256:fa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11edfa11"
 	failure := &op.Trace{GraphChecksum: failed, RunStatus: op.RunStatus{Condition: op.ConditionExecutionFailed}}
 
-	next := NextLifetime(current, "sha256:cc33")
+	kept := current.Runs[2]
+	kept.Targets = []string{"/home/.vimrc"}
+	next := NextLifetime(current, kept)
 	if _, err := WriteLifetimeTrace(next, RunOperationDeploy, "System", &op.Trace{GraphChecksum: succeeded}); err != nil {
 		t.Fatalf("WriteLifetimeTrace(System): %v", err)
 	}
@@ -273,6 +278,9 @@ func TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns(t *testing.T) {
 	var checksums []string
 	for _, run := range loaded.Runs {
 		checksums = append(checksums, run.GraphChecksum)
+		if len(run.Targets) > 0 {
+			t.Errorf("the lifetime takes %v alone from run %s, want the whole run", run.Targets, run.GraphChecksum)
+		}
 	}
 	if want := []string{"sha256:bb22", "sha256:cc33", succeeded, failed}; !slices.Equal(checksums, want) {
 		t.Errorf("runs = %v, want Home's previous runs in write order, System's new run, then the failed one: %v",

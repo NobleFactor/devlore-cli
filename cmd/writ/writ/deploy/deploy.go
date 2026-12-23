@@ -139,7 +139,7 @@ func Execute(ctx context.Context, cfg *Config) (graphs []*op.Graph, err error) {
 
 	// Deploy replaces the record (#913): this invocation is one lifetime across every scope it runs (#922), minted
 	// after pre-flight and reaching the store with its first trace. It refers to the runs that made the files it keeps.
-	lifetime := cli.NextLifetime(current, keptRuns(build.Departures)...)
+	lifetime := cli.NextLifetime(current, keptRuns(current, build.Departures)...)
 
 	return nil, runAll(ctx, cfg, build.Graphs, runPolicy, lifetime)
 }

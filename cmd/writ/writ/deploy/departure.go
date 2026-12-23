@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/readback"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
+	"github.com/NobleFactor/devlore-cli/pkg/fsroot"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/plan"
@@ -45,8 +47,8 @@ const (
 	DepartureGone
 
 	// DepartureKept means the deploy leaves the file alone, and its lifetime still refers to the run that made it,
-	// because under --allow-dirty the source is a file in its layer's working tree. The plan comes from the pinned
-	// commit, so a file adopted and not yet committed would otherwise look departed (ruled 2026-12-22).
+	// because under --allow-dirty the source is in its layer's working tree and not in the pinned commit. The plan comes
+	// from that commit, so a file adopted and not yet committed would otherwise look departed (ruled 2026-12-22).
 	DepartureKept
 )
 
@@ -83,13 +85,16 @@ func claimDeployed(environment *op.RuntimeEnvironment, deployedAction, rel strin
 // fate: one whose source left its layer, and one from a layer the user unset or a segment this deploy leaves out.
 //
 // Parameters:
-//   - `pin`: the layer-pinning results; their dirty layers decide which departures are kept.
+//   - `sources`: the layer sources, each rewritten onto its layer's pinned commit.
+//   - `pin`: the layer-pinning results; with the sources, their dirty layers decide which departures are kept.
 //   - `record`: the record this deploy replaces; nil when nothing is deployed.
 //   - `files`: the plan's tree entries, across every scope.
 //
 // Returns:
 //   - `[]Departure`: the departures, in target order.
-func classifyRecord(pin *PinInfo, record *readback.Inventory, files []*tree.FileEntry) []Departure {
+func classifyRecord(
+	sources []tree.LayerSource, pin *PinInfo, record *readback.Inventory, files []*tree.FileEntry,
+) []Departure {
 
 	if record == nil {
 		return nil
@@ -104,7 +109,7 @@ func classifyRecord(pin *PinInfo, record *readback.Inventory, files []*tree.File
 	for _, target := range slices.Sorted(maps.Keys(record.Entries)) {
 		if !planned[target] {
 			entry := record.Entries[target]
-			departures = append(departures, Departure{Entry: entry, Fate: departureFate(pin, &entry)})
+			departures = append(departures, Departure{Entry: entry, Fate: departureFate(sources, pin, &entry)})
 		}
 	}
 	return departures
@@ -113,12 +118,13 @@ func classifyRecord(pin *PinInfo, record *readback.Inventory, files []*tree.File
 // departureFate decides what the deploy does with one departed file.
 //
 // Parameters:
+//   - `sources`: the layer sources, each rewritten onto its layer's pinned commit.
 //   - `pin`: the layer-pinning results.
 //   - `entry`: the departed entry.
 //
 // Returns:
 //   - `DepartureFate`: the fate.
-func departureFate(pin *PinInfo, entry *readback.Entry) DepartureFate {
+func departureFate(sources []tree.LayerSource, pin *PinInfo, entry *readback.Entry) DepartureFate {
 
 	if !entry.AsRecorded() {
 		if _, err := os.Lstat(entry.Target); errors.Is(err, os.ErrNotExist) {
@@ -127,10 +133,8 @@ func departureFate(pin *PinInfo, entry *readback.Entry) DepartureFate {
 		return DepartureChanged
 	}
 
-	if slices.Contains(pin.DirtyLayers, entry.Layer) {
-		if info, err := os.Lstat(entry.Source); err == nil && !info.IsDir() {
-			return DepartureKept
-		}
+	if slices.Contains(pin.DirtyLayers, entry.Layer) && isUncommitted(sources, entry) {
+		return DepartureKept
 	}
 
 	return DepartureRemoved
@@ -157,22 +161,64 @@ func isBelowRemoval(path string, targets map[string]bool) bool {
 	return false
 }
 
-// keptRuns names the runs that made the files the deploy keeps, so that its lifetime refers to them.
+// isUncommitted reports whether an entry's source is a file in its layer's working tree and not in the pinned commit.
+//
+// A source that the commit holds left the plan for another reason, such as a segment this deploy leaves out.
 //
 // Parameters:
-//   - `departures`: the departures.
+//   - `sources`: the layer sources, each rewritten onto its layer's pinned commit.
+//   - `entry`: the entry to judge.
 //
 // Returns:
-//   - `[]string`: the graph checksum of each such run.
-func keptRuns(departures []Departure) []string {
+//   - `bool`: true when only the working tree holds the source.
+func isUncommitted(sources []tree.LayerSource, entry *readback.Entry) bool {
 
-	var kept []string
-	for i := range departures {
-		if departures[i].Fate == DepartureKept {
-			kept = append(kept, departures[i].Entry.GraphChecksum)
+	if info, err := os.Lstat(entry.Source); err != nil || info.IsDir() {
+		return false
+	}
+	for i := range sources {
+		rel, within := fsroot.RelWithin(sources[i].OriginRoot, entry.Source)
+		if within && sources[i].Layer == entry.Layer {
+			_, err := os.Lstat(filepath.Join(sources[i].SourceRoot, filepath.FromSlash(rel)))
+			return err != nil
 		}
 	}
-	return kept
+
+	// No directory this deploy reads holds the source, so nothing says that the commit does. The file stays.
+	return true
+}
+
+// keptRuns refers to the runs that made the files the deploy keeps, each for those files alone.
+//
+// Another file of such a run may have left the record since, and must not come back with it.
+//
+// Parameters:
+//   - `current`: the lifetime this deploy replaces; nil when there is none.
+//   - `departures`: the departures, in target order.
+//
+// Returns:
+//   - `[]cli.LifetimeRun`: the references, in the write order of the runs.
+func keptRuns(current *cli.Lifetime, departures []Departure) []cli.LifetimeRun {
+
+	if current == nil {
+		return nil
+	}
+
+	kept := make(map[string][]string)
+	for i := range departures {
+		if entry := &departures[i].Entry; departures[i].Fate == DepartureKept {
+			kept[entry.GraphChecksum] = append(kept[entry.GraphChecksum], entry.Target)
+		}
+	}
+
+	var references []cli.LifetimeRun
+	for _, run := range current.Runs {
+		if targets := kept[run.GraphChecksum]; len(targets) > 0 {
+			run.Targets = targets
+			references = append(references, run)
+		}
+	}
+	return references
 }
 
 // planRemoval plans the removal of one recorded file.

@@ -28,7 +28,7 @@ import (
 //
 // A lifetime is a complete set of references to runs, and it copies nothing (ruled 2026-10-02: lifetimes are
 // generations). A deploy's lifetime refers to the previous runs of a scope that failed, and to each run that made a
-// file the deploy left in place (#960).
+// file the deploy left in place, for that file alone (#960).
 //
 // The lifetime is a document of its own under [LifetimesDir], `<id>.yaml`, and `current` names the current one.
 // The run index stays a detection hint; the lifetime document is the truth about membership, so a trace on disk
@@ -79,6 +79,10 @@ type LifetimeRun struct {
 
 	// TraceFile is the trace's filename within its per-graph traces subdirectory.
 	TraceFile string `json:"trace_file" yaml:"trace_file"`
+
+	// Targets names the files the lifetime takes from the run; empty means all of them. A deploy that leaves some files of
+	// a previous run in place refers to that run for them alone, so nothing else it made comes back (#960).
+	Targets []string `json:"targets,omitempty" yaml:"targets,omitempty"`
 }
 
 // Lifetime is the document of one lifetime.
@@ -105,6 +109,9 @@ type Lifetime struct {
 
 	// previous is the replaced lifetime's runs, from which a scope that a deploy ran and failed keeps its own.
 	previous []LifetimeRun
+
+	// references counts the previous runs at the head of Runs; the lifetime's own runs follow them.
+	references int
 }
 
 // LifetimesDir returns the lifetimes directory under the store root.
@@ -118,8 +125,8 @@ func LifetimesDir() string {
 // NextLifetime mints the lifetime a deploy writes, not yet on disk.
 //
 // A deploy runs every scope, so its own runs replace the current lifetime's. It refers to the previous runs that made a
-// file it leaves in place, and it remembers the others: a scope that fails keeps its previous runs
-// ([WriteLifetimeTrace]).
+// file it leaves in place, each for those files alone, and it remembers the others: a scope that fails keeps its
+// previous runs ([WriteLifetimeTrace]).
 //
 // A deploy mints after its pre-flight passes and before its first scope runs; the lifetime reaches the store,
 // and replaces the current one, when its first run is appended -- so a deploy that fails before it writes any
@@ -127,23 +134,19 @@ func LifetimesDir() string {
 //
 // Parameters:
 //   - `current`: the current lifetime; nil when the store has none.
-//   - `kept`: the graph checksums of the runs that made a file the deploy leaves in place.
+//   - `kept`: the current lifetime's runs that made a file the deploy leaves in place, each with those files as its
+//     `Targets`.
 //
 // Returns:
 //   - `*Lifetime`: the minted lifetime, state [LifetimeCurrent], not persisted.
-func NextLifetime(current *Lifetime, kept ...string) *Lifetime {
+func NextLifetime(current *Lifetime, kept ...LifetimeRun) *Lifetime {
 
-	now := time.Now().UTC()
-	next := &Lifetime{ID: uuid.Must(uuid.NewV7()).String(), Opened: now, State: LifetimeCurrent}
-	if current == nil {
-		return next
+	next := &Lifetime{
+		ID: uuid.Must(uuid.NewV7()).String(), Opened: time.Now().UTC(), State: LifetimeCurrent,
+		Runs: slices.Clone(kept), references: len(kept),
 	}
-
-	next.previous = slices.Clone(current.Runs)
-	for _, run := range current.Runs {
-		if slices.Contains(kept, run.GraphChecksum) {
-			next.Runs = append(next.Runs, run)
-		}
+	if current != nil {
+		next.previous = slices.Clone(current.Runs)
 	}
 	return next
 }
@@ -262,8 +265,8 @@ func RequireCurrentLifetime(operation string) (*Lifetime, error) {
 //
 // [WriteTrace] then [Lifetime.AppendRun]: the trace is in the store before the lifetime names it, so a crash
 // between the two leaves a trace no lifetime owns -- which the fold does not read -- rather than a lifetime naming
-// a trace that is not there. A deploy's run that failed keeps its scope's previous runs ahead of it: the run was undone,
-// so the replaced runs still say what the scope holds (ruled 2026-10-02).
+// a trace that is not there. A deploy's run that failed keeps its scope's previous runs ahead of it: the run was
+// undone, so the replaced runs still say what the scope holds (ruled 2026-10-02).
 //
 // Parameters:
 //   - `lifetime`: the lifetime the run belongs to; for a deploy, the one it minted, for the others, the current.
@@ -297,24 +300,26 @@ func WriteLifetimeTrace(lifetime *Lifetime, operation, scope string, trace *op.T
 
 // keepPrevious puts the previous runs of one scope, which a deploy ran and failed, ahead of the deploy's own runs.
 //
-// The previous runs keep their write order, because the newest run that touched a file says what it holds.
+// The previous runs keep their write order, because the newest run that touched a file says what it holds. They take
+// the place of any reference to one of them for some of its files, which they cover.
 //
 // Parameters:
 //   - `scope`: the scope that failed.
 func (l *Lifetime) keepPrevious(scope string) {
 
-	var kept, own []LifetimeRun
+	var kept []LifetimeRun
 	for _, run := range l.previous {
-		if run.Scope == scope || slices.Contains(l.Runs, run) {
+		if run.Scope == scope {
 			kept = append(kept, run)
 		}
 	}
-	for _, run := range l.Runs {
-		if !slices.Contains(l.previous, run) {
-			own = append(own, run)
+	for _, run := range l.Runs[:l.references] {
+		if run.Scope != scope {
+			kept = append(kept, run)
 		}
 	}
-	l.Runs = slices.Concat(kept, own)
+	l.Runs = slices.Concat(kept, l.Runs[l.references:])
+	l.references = len(kept)
 }
 
 // replacePrevious marks the current lifetime replaced when `l` is about to take its place -- once, before `l`'s first

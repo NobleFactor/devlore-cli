@@ -69,9 +69,9 @@ type BuildResult struct {
 // and target roots, projects, segments, layers, the pin's commit hashes and dirty layers, the run root, and the
 // per-unit file inventory (`files`) the readback package folds.
 //
-// The record being replaced is read against the plan (#960). A file it holds that the plan doesn't name, and that stands
-// as writ made it, is removed in the graph of its recorded target root, whatever name the record gives the scope,
-// before that graph's directories and links; a target root left with removals alone gets a graph of its own.
+// The record being replaced is read against the plan (#960). A file it holds that the plan doesn't name, and that
+// stands as writ made it, is removed in the graph of its recorded target root, whatever name the record gives the
+// scope, before that graph's directories and links; a target root left with removals alone gets a graph of its own.
 //
 // Parameters:
 //   - `ctx`: the planning context.
@@ -100,7 +100,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	}
 
 	build := &BuildResult{Collisions: result.Collisions}
-	build.Departures = classifyRecord(pin, record, result.Files)
+	build.Departures = classifyRecord(cfg.LayerSources, pin, record, result.Files)
 	removals := removalsByRoot(build.Departures)
 
 	if len(cfg.LayerSources) == 0 {

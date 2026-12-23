@@ -45,7 +45,7 @@ type Entry struct {
 	// Action is the target-producing action name (e.g. "file.link", "file.write_text").
 	Action string
 
-	// Scope is the graph origin's scope ("system" / "home", or "" for unscoped runs).
+	// Scope is the graph origin's scope ("System" / "Home", or "" for unscoped runs).
 	Scope string
 
 	// Project is the owning project recorded at plan time.
@@ -213,7 +213,12 @@ func Fold(ctx context.Context) (inventory *Inventory, err error) {
 			continue
 		}
 
-		foldRun(environment, run{checksum: owned.GraphChecksum, tracePath: tracePath, at: owned.At}, inventory)
+		located := run{checksum: owned.GraphChecksum, tracePath: tracePath, at: owned.At}
+		if len(owned.Targets) > 0 {
+			foldTargets(environment, located, owned.Targets, inventory)
+			continue
+		}
+		foldRun(environment, located, inventory)
 	}
 
 	return inventory, nil
@@ -328,6 +333,29 @@ func foldRun(environment *op.RuntimeEnvironment, r run, inventory *Inventory) {
 	inventory.Runs++
 }
 
+// foldTargets applies one run's outcomes to the inventory for some of its files alone (#960).
+//
+// The run may have made other files, which left the record since, and packages. Neither comes back with it.
+//
+// Parameters:
+//   - `environment`: the document-loading runtime environment.
+//   - `r`: the run to fold.
+//   - `targets`: the files the lifetime takes from the run.
+//   - `inventory`: the inventory to fold into.
+func foldTargets(environment *op.RuntimeEnvironment, r run, targets []string, inventory *Inventory) {
+
+	whole := &Inventory{Entries: make(map[string]Entry)}
+	foldRun(environment, r, whole)
+
+	inventory.Runs += whole.Runs
+	inventory.Findings = append(inventory.Findings, whole.Findings...)
+	for _, target := range targets {
+		if entry, held := whole.Entries[target]; held {
+			inventory.Entries[target] = entry
+		}
+	}
+}
+
 // fileMeta is one unit's plan-time file metadata from the graph origin's `files` annotation.
 type fileMeta struct {
 	target   string
@@ -421,7 +449,9 @@ func recordedIdentity(catalog *op.ResourceLedgerSnapshot) map[string]contentIden
 		if !ok {
 			continue
 		}
-		recorded[filepath.Join(catalog.Root, filepath.FromSlash(rel))] = contentIdentity{etag: entry.Etag, digest: entry.Digest}
+		recorded[filepath.Join(catalog.Root, filepath.FromSlash(rel))] = contentIdentity{
+			etag: entry.Etag, digest: entry.Digest,
+		}
 	}
 
 	return recorded
@@ -508,5 +538,3 @@ func loadingEnvironment(ctx context.Context) (*op.RuntimeEnvironment, error) {
 func safeChecksum(checksum string) string {
 	return strings.ReplaceAll(checksum, ":", "-")
 }
-
-// endregion

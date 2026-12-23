@@ -3,7 +3,14 @@ title: "Deploy removes what it stops planning, and the record keeps what writ pl
 issue: https://github.com/NobleFactor/devlore-cli/issues/960
 status: active
 created: 2026-12-20
-updated: 2026-12-22
+updated: 2026-12-23
+documents:
+  - kind: Design
+    path: docs/architecture/5.1-reconciliation.md
+  - kind: Design of the root
+    path: docs/architecture/4.5-fsroot-variants.md
+  - kind: Design of the scopes
+    path: docs/architecture/2.4-hermeticity-guarantees.md
 ---
 
 # Plan: deploy removes what it stops planning
@@ -22,18 +29,41 @@ The change is in deploy, and in the lifetime that deploy writes. The other comma
 
 Issue #960 is a bug. #971, the kept-snapshot work, absorbed it on 2026-09-28. On 2026-12-20 the Owner directed the Developer to build it on links into the layer clones, before #971, and a comment on #971 records the move. The change follows these rulings of the Owner:
 
-1. **2026-09-22, [#913](https://github.com/NobleFactor/devlore-cli/issues/913):** deploy replaces the record, and "what the previous record held and this one does not is gone from it."
-2. **2026-10-02, a comment on [#971](https://github.com/NobleFactor/devlore-cli/issues/971):** "When deploy replaces a scope, it removes what the replaced runs held and the new ones do not, if still as recorded, and keeps and reports what was changed: home-manager's cleanup, which is #960's question."
-3. **2026-10-02, [#916](https://github.com/NobleFactor/devlore-cli/issues/916):** lifetimes are generations. A lifetime refers to runs and copies nothing, and a scope that a deploy ran and failed keeps its previous runs.
-4. **2026-12-22:** "I accept your recommendations here," on two cases: "a registered layer that deploy can't read (I'd have deploy refuse and name it), and an uncommitted adopted file under --allow-dirty (I'd leave its link alone until it's committed)."
-5. **2026-12-22:** "The right name is Home, btw."
+1. **[#913](https://github.com/NobleFactor/devlore-cli/issues/913), 2026-09-22.** Deploy replaces the record. An entry that the new deployment doesn't hold leaves the record.
+2. **A comment on [#971](https://github.com/NobleFactor/devlore-cli/issues/971), 2026-10-02.** Deploy removes what the replaced runs held and the new ones don't, if it's still as recorded, and reports what the user changed.
+3. **[#916](https://github.com/NobleFactor/devlore-cli/issues/916), 2026-10-02.** Lifetimes are generations. A lifetime refers to runs and copies nothing, and a scope that a deploy ran and failed keeps its previous runs.
+4. **In chat, 2026-12-22.** Deploy refuses while it can't read a registered layer. Under `--allow-dirty`, it leaves the link of an uncommitted adopted file alone.
+5. **In chat, 2026-12-22.** The name of the scope is `Home`.
 
-[#851](https://github.com/NobleFactor/devlore-cli/issues/851) names `writ repo unset` as the verb that retires what a layer contributes, so ruling 1 covers the files of an unset layer. On 2026-12-22 the Owner also approved four choices:
+The Owner's words, for rulings 1, 2, 4 and 5:
+
+```text
+1. the new deployment is the record; what the previous record held and this one
+   does not is gone from it
+2. When deploy replaces a scope, it removes what the replaced runs held and
+   the new ones do not, if still as recorded, and keeps and reports what was
+   changed: home-manager's cleanup, which is #960's question.
+4. I accept your recommendations here: [...] Two cases need your call: a
+   registered layer that deploy can't read (I'd have deploy refuse and name
+   it), and an uncommitted adopted file under --allow-dirty (I'd leave its
+   link alone until it's committed).
+5. The right name is Home, btw.
+```
+
+On 2026-12-22 the Owner also approved four choices:
 
 1. A rendered template and a decrypted secret follow the same rule as a link: writ removes one only if it's still as writ wrote it.
 2. Writ also removes a directory that a removal leaves empty.
 3. A one-time survey finds the links the record no longer lists (phase 7). No code scans the store on each deploy.
 4. [#1253](https://github.com/NobleFactor/devlore-cli/issues/1253) follows #960. It covers the four system files writ refused, `/etc/paths` among them. This change doesn't clear them.
+
+## Issue 1256
+
+Issue #1256 is a bug that the technical review of this change raised on 2026-12-22. After `writ repo unset`, deploy left the files of the layer in place, and it couldn't tell that layer from one whose folder is missing. [#851](https://github.com/NobleFactor/devlore-cli/issues/851) names `writ repo unset` as the verb that retires what a layer contributes, so ruling 1 covers the files of an unset layer. Ruling 4 covers the missing folder. Requirements 1 and 6 fix the bug, and rows 8 and 10 of the test plan cover it.
+
+## Issue 1257
+
+Issue #1257 is a bug that the technical review and the standards audit both found on 2026-12-22. Deploy recorded a scope as `home` or `system`, where `adopt` records `Home` or `System`, so one record could name a scope in two ways. By ruling 5, deploy records `Home` and `System` too. Row 16 of the test plan covers it.
 
 ## 2. Goals
 
@@ -70,7 +100,7 @@ Read on develop at `cada9bd0`, on 2026-12-20 and 2026-12-22.
 
 A removal joins the graph of its recorded target root, whatever name the record gives the scope. A target root with departures and no files gets a graph of removals alone. Pre-flight ignores a file that it reaches only through a link the same graph removes.
 
-Deploy leaves a departure that isn't as writ made it, and reports it. Under `--allow-dirty`, it also leaves one whose source is still a file in its layer's working tree, because the plan comes from the pinned commit. A failed removal fails its scope, which unwinds as it does for a failed link.
+Deploy leaves a departure that isn't as writ made it, and reports it. Under `--allow-dirty`, it also leaves one whose source is in its layer's working tree and not in the pinned commit, because the plan comes from that commit. A failed removal fails its scope, which unwinds as it does for a failed link.
 
 ### Requirement 2: a lifetime refers to the runs that made what stands
 
@@ -78,9 +108,9 @@ Each run in `cli.Lifetime` records its scope. The lifetime that a deploy writes 
 
 1. The runs of the deploy itself.
 2. The previous runs of a scope that the deploy ran and failed, ahead of the failed run.
-3. The previous run that made a file the deploy leaves until the user commits its source.
+3. The previous run that made a file the deploy leaves until the user commits its source. The reference names the file.
 
-`readback.Fold` works as it does on develop.
+`readback.Fold` takes from a run the files that its reference names, or the whole run when it names none.
 
 ### Requirement 3: deploy says what it does
 
@@ -100,7 +130,7 @@ When the folder that a registration names is missing or unreadable, deploy refus
 
 ### Requirement 7: the root of a run is its target root
 
-`deploy.runRootFor` returns the scope's target root. Writ then archives what it removes or replaces under the home, wherever the layers lie. Design 2.4 confines the Home graph to `$HOME`, and says that a link to a source outside it works ("[Confinement and Source Reachability](../../architecture/2.4-hermeticity-guarantees.md#confinement-and-source-reachability)"). Design 4.5 says "the graph's root is anchored at the *target* and used only for writes" ([section 5](../../architecture/4.5-fsroot-variants.md#5-why-the-unsandboxed-variants-go)). Two other texts name a wider root, and neither governs deploy:
+`deploy.runRootFor` returns the scope's target root. Writ then archives what it removes or replaces under the home, wherever the layers lie. Design 2.4 confines the Home graph to `$HOME`, and says that a link to a source outside it works ("[Confinement and Source Reachability](../../architecture/2.4-hermeticity-guarantees.md#confinement-and-source-reachability)"). Design 4.5 anchors the root of the graph at the target, and uses it for writes alone ([section 5](../../architecture/4.5-fsroot-variants.md#5-why-the-unsandboxed-variants-go)). Two other texts name a wider root, and neither governs deploy:
 
 1. A note in the scenario plan, [writ-deploy-scenario.md](../writ-deploy-scenario.md), has the root span the layers too. The note is of 2026-08-08, older than 4.5, and this change corrects it.
 2. The ruling of 2026-10-02 on [#597](https://github.com/NobleFactor/devlore-cli/issues/597) confines "each adopt run" to the directory that holds both the scope's root and the layer. An adoption writes into the layer, and a deploy doesn't.
@@ -132,14 +162,15 @@ A run still reads the source of a template or a secret, so its root has to hold 
 
 ### Phase 6: Gates
 
-- [x] On 2026-12-22, on a Mac, `make vet`, `make test`, `make test-scenario` and `make lint` pass on the finished change. Lint ran with golangci-lint 2.14.0, not the pinned 2.15.0.
+- [x] On 2026-12-23, on a Mac, `make vet`, `make test`, `make test-scenario` and `make lint` pass on the finished change. Lint ran with golangci-lint 2.14.0, not the pinned 2.15.0.
 - [x] The Owner ruled on 2026-12-22 that the scenario jobs in CI replace the runs by hand on the two virtual machines. Those runs stay available for when someone judges them necessary.
 
 The pull request shows CI's result for each commit. CI runs `make check` in full, with golangci-lint 2.15.0, and test row 15 on Linux, macOS and Windows, on both processor types of each.
 
 ### Phase 7: Recovery and closure
 
-- [ ] Once per machine, after installing the change, the Owner surveys the home folder for links that a deploy dropped from the record before this change, and removes what the survey lists. The survey changes nothing. It walks the whole home folder, `~/Library` included, and skips `~/.devlore`, where writ archives what it removes:
+- [ ] Once per machine, before the first deploy with the change, the Owner runs `writ deploy --dry-run`, and deletes by hand each system file that it would remove. Every scope then succeeds, and its runs record their scope (section 7).
+- [ ] Once per machine, after that deploy, the Owner surveys the home folder for links that a deploy dropped from the record before this change, and removes what the survey lists. The survey changes nothing. It walks the whole home folder, `~/Library` included, and skips `~/.devlore`, where writ archives what it removes:
 
   ```bash
   find "$HOME" -path "$HOME/.devlore" -prune -o \
@@ -160,7 +191,7 @@ Each row names its test and the defect that turns it red. The new tests cover de
 | 3 | Deploy removes a rendered template and a decrypted secret whose sources left, and leaves them if the user edited them | `TestExecute_RemovesACopyWhoseSourceLeft`, `TestExecute_LeavesAnEditedCopy` | integration, deploy | writ judges a copy by its kind, not its digest |
 | 4 | Every `--conflict` policy removes a departure; `--dry-run` shows the removal and changes nothing | `TestExecute_EveryPolicyRemovesDepartures`, `TestExecute_DryRunShowsRemovals` | integration, deploy | the removal depends on the policy |
 | 5 | A scope that fails keeps its previous runs, in write order and ahead of the failed one, and the next deploy under `stop` succeeds | `TestExecute_AFailedScopeKeepsItsRecord`, `TestWriteLifetimeTrace_AFailedScopeKeepsItsPreviousRuns` | integration, deploy; unit, `cli` | a failed scope drops its entries |
-| 6 | Under `--allow-dirty`, deploy leaves the link of an adopted file alone, and the deploy after the commit accepts it | `TestExecute_KeepsAnUncommittedAdoption`, `TestBuildGraphs_KeepsAnUncommittedAdoption`, `TestNextLifetime_RefersToTheRunsItKeeps` | integration, deploy and plan; unit, `cli` | the deploy removes the link, or forgets who made it |
+| 6 | Under `--allow-dirty`, deploy leaves the link of an adopted file alone while the commit doesn't hold its source, brings back nothing else of the adoption's run, and accepts the link after the commit | `TestExecute_KeepsAnUncommittedAdoption`, `TestBuildGraphs_KeepsAnUncommittedAdoption`, `TestNextLifetime_RefersToTheRunsItKeeps` | integration, deploy and plan; unit, `cli` | the deploy removes the link, forgets who made it, keeps a file whose source the commit holds, or records a file again that it removed |
 | 7 | A scope's last file leaves: a graph of removals alone removes it, also when the scope's directory left the layer | `TestExecute_RemovesAScopesLastFile`, `TestBuildGraphs_RemovesWhatTheNewDeploymentLacks` | integration, deploy and plan | the deploy skips the scope |
 | 8 | Deploy removes the files of a layer the user unset, and of a segment it leaves out | `TestBuildGraphs_RemovesWhatTheNewDeploymentLacks` | integration, plan | it keeps a file the new deployment lacks |
 | 9 | A failed removal unwinds its scope, keeps every entry, and names the file that still stands; the next deploy removes it | `TestExecute_AFailedRemovalKeepsTheRecord` | integration, deploy | a failed removal drops its entry, or the user can't tell which file to clear |
@@ -172,7 +203,7 @@ Each row names its test and the defect that turns it red. The new tests cover de
 | 15 | The layer journey, steps 3.3 to 3.5: after the move, the redeploy leaves no dangling link, and the record names none of the links it removed | `TestWritLayerJourneyScenario_Part3_Move` | scenario, on six platforms in CI | the old links remain, on disk or in the record |
 | 16 | A deploy and an adoption both record the scope as `Home`, and an adoption records its target root | `TestBuildGraphs_RemovesWhatTheNewDeploymentLacks`, `TestAdopt_LeavesADeploymentRecord` | integration, plan; integration, `adopt` | one of them records `home`, or the adoption records another root |
 
-All of them pass on 2026-12-22. Of the 14 tests in `departure_integration_test.go`, 12 fail on the code of develop. The other two guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed` and `TestExecute_LeavesAnEditedCopy`. In a copy of the change with six of its rules taken out, the tests of rows 5, 6, 8, 9, 10 and 11 failed, each for its own rule.
+All of them pass on 2026-12-23. Of the 14 tests in `departure_integration_test.go`, 12 fail on the code of develop. The other two guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed` and `TestExecute_LeavesAnEditedCopy`. In copies of the change with eight of its rules taken out, the tests of rows 5, 6, 8, 9, 10 and 11 failed, each for its own rule.
 
 These cases ran once by hand on 2026-12-22, on a Mac, with the built program and three layers outside the home:
 
@@ -193,14 +224,16 @@ No test covers these cases:
 
 ## 7. Migration Path
 
-No code reads an older format. Each run in the lifetime document gains one key, `scope`. A run that a build of develop recorded has none, and the document reads without conversion. One limit follows, on the first deploy with this change alone: if a scope fails, its older runs name no scope, so the lifetime doesn't keep them. The next deploy under `stop` then refuses writ's own links, as on develop.
+No code reads an older format. Each run in the lifetime document gains a key, `scope`, and a reference to some files of a run gains another, `targets`. A run that a build of develop recorded has neither, and the document reads without conversion.
+
+One limit follows, on the first deploy with this change alone. If a scope fails, its older runs name no scope, so the lifetime doesn't keep them, and the next deploy under `stop` refuses writ's own links, as on develop. The dry run of phase 7 prevents that. If it happens anyway, one deploy with `--conflict=replace` records the links again. It archives nothing, because the links stand as writ would make them. A file that the failed deploy didn't remove stays, and the survey of phase 7 finds it. On the Owner's Mac, that deploy has to wait for #1253, because it would also try to replace the four system files. Three runs on 2026-12-23, each over a record that a build of develop wrote, showed the refusal, the way out, and a first deploy after a dry run.
 
 On 2026-12-22 a build of develop deployed three layers, which it recorded under the scope name `home`. The personal layer then moved its files and turned one into a directory, and the changed build deployed over that record. It refused nothing, placed 36 links, removed 18, and left none dangling. `reconcile` reported all 36 as linked, and the layer kept its own files.
 
 On the Owner's Mac, the first deploy with this change does the following:
 
 1. Accepts every link the current lifetime holds, as develop does.
-2. Removes each file that lifetime holds and the plan doesn't name, if it stands as writ made it, and lists it. A system file is the exception, because a Mac gives writ no place to archive it: the System scope fails, and deploy names the file. The Owner deletes the file and deploys again.
+2. Removes each file that lifetime holds and the plan doesn't name, if it stands as writ made it, and lists it. A system file is the exception, because a Mac gives writ no place to archive it. The dry run of phase 7 names such a file, and the Owner deletes it before this deploy. When one leaves its layer later, the System scope fails and deploy names the file. The Owner deletes the file and deploys again.
 3. Misses a link that an earlier deploy dropped from the record. Phase 7 finds those.
 4. Records each scope as `Home` or `System`. The record it replaces names them in lower case, which changes nothing: a removal joins the graph of its target root.
 
@@ -214,6 +247,7 @@ A secret that a build of develop decrypted has no digest in its record. `stop` r
 | `cmd/writ/writ/deploy/departure.go` | Create | Requirement 1: departures and their removals |
 | `cmd/writ/writ/deploy/plan.go`, `deploy.go`, `report.go` | Modify | Requirements 1, 2, 3 and 7, and the names `Home` and `System` (#1257) |
 | `cmd/internal/cli/lifetime.go` and its test | Modify | Requirement 2; rows 5 and 6 |
+| `cmd/writ/writ/readback/readback.go` | Modify | Requirement 2: the fold takes the files a reference names |
 | `cmd/writ/writ/adopt/batch.go`, `decommission/decommission.go`, `upgrade/upgrade.go` | Modify | Requirement 2: each run records its scope; the names of the scopes in `decommission` (#1257) |
 | `cmd/writ/writ/config.go` | Modify | Requirement 6 |
 | `cmd/writ/writ/config_test.go` | Create | Row 10 |
@@ -251,4 +285,4 @@ The Developer made four decisions while building the change:
 1. **A run's trace holds the digest of each secret it decrypts.** Writ distinguishes its own secret from an edited one by that digest, so the first approved choice depends on it. The trace is a 0600 file, and it already held the digest of a secret that's also a template.
 2. **A file can become a directory of the same name in one deploy.** On develop, pre-flight reaches the new file through the old link and refuses the deploy under `stop`. The deploy removes that link first, so nothing occupies the path.
 3. **A failed removal fails its scope.** The executor unwinds a scope when one of its units fails, as it does for a failed link. The scope keeps its previous runs, so the next deploy tries again. An earlier version of this change left a file it couldn't archive, and reported success. Requirement 7 made that rule unnecessary for a home whose layers lie elsewhere, and #1260 covers what still fails.
-4. **A lifetime refers to a whole run to keep one file.** The run brings all its entries with it. An entry that a deploy reports as changed or gone can therefore stay in the record until the user commits the source of the kept file.
+4. **A reference to a run can name some of its files.** To keep one file, a lifetime needs the run that made it, and not the other files of that run, which later deploys may have removed. The reference therefore names the files it's for. It copies no entry, as ruling 3 requires.

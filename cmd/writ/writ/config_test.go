@@ -14,8 +14,8 @@ import (
 
 // TestParseDeployConfig_RefusesALayerItCannotRead proves that a missing folder never passes for an unset layer (#960).
 //
-// Deploy removes an unset layer's files. A registered layer whose folder moved stops the deploy instead, which names the
-// layer and where it points.
+// Deploy removes an unset layer's files. A registered layer whose folder moved stops the deploy instead, which names
+// the layer and where it points.
 func TestParseDeployConfig_RefusesALayerItCannotRead(t *testing.T) {
 
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

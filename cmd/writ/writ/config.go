@@ -92,7 +92,8 @@ func parseDeployConfig(cmd *cobra.Command, args []string) (*DeployConfig, error)
 	if len(layerSources) == 0 {
 		sourceRoot := viper.GetString("writ.repo")
 		if sourceRoot == "" {
-			return nil, fmt.Errorf("no layer configured; use 'writ migrate <source>' to migrate your environment to a writ layer")
+			return nil, fmt.Errorf(
+				"no layer configured; use 'writ migrate <source>' to migrate your environment to a writ layer")
 		}
 		cfg.SourceRoot = expandPath(sourceRoot)
 	}
@@ -125,8 +126,8 @@ func parseDeployConfig(cmd *cobra.Command, args []string) (*DeployConfig, error)
 
 // refuseUnreadableLayers refuses a deploy while a registered layer can't be read (ruled 2026-12-22, #960).
 //
-// Deploy removes the files of a layer that the user unset. A layer whose folder moved, or whose disk isn't mounted, isn't
-// unset, and its files stay until the user says otherwise.
+// Deploy removes the files of a layer that the user unset. A layer whose folder moved, or whose disk isn't mounted,
+// isn't unset, and its files stay until the user says otherwise.
 //
 // Returns:
 //   - `error`: non-nil, naming each such layer and where it points, when there is one.

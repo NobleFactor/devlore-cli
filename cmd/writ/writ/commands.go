@@ -20,6 +20,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 )
 
+// newDeployCmd builds `writ deploy [<project>...]`.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled deploy command.
 func newDeployCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deploy [flags] [<project>...]",

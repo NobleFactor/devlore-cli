@@ -68,7 +68,7 @@ When a file leaves a layer, the next deploy removes the link or the copy writ pl
 A deploy doesn't remove these files:
 
 - A file you changed: a link you re-pointed or replaced, or a copy you edited. The deploy lists it, and writ stops tracking it.
-- With `--allow-dirty`, a file whose source is still in the layer's working tree, such as one you adopted and haven't committed.
+- With `--allow-dirty`, a file whose source you haven't committed yet, such as one you just adopted.
 
 Deploy refuses to run while it can't read a registered layer, because its folder moved, for example. It names the layer. Bring the folder back, or [unset the layer](/guides/writ/repositories/#registering-repositories).
 

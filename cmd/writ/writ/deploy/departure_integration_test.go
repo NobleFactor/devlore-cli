@@ -28,7 +28,8 @@ import (
 )
 
 // The tests in this file are the rows of #960's test plan that deploy twice: each deploys a project from a layer,
-// changes its sources or its targets, and deploys again. departure_plan_test.go holds the rows that read the plan alone.
+// changes its sources or its targets, and deploys again. departure_plan_test.go holds the rows that read the plan
+// alone.
 
 // copyCase is a file deploy places as a copy.
 type copyCase struct {
@@ -603,8 +604,8 @@ func TestExecute_RemovesAScopesLastFile(t *testing.T) {
 
 // TestExecute_AFailedRemovalKeepsTheRecord proves that a removal that fails drops nothing from the record.
 //
-// The scope fails and unwinds, and the deploy names the file that still stands. Once the directory is writable, the next
-// deploy removes the file, and the directories the removal empties.
+// The scope fails and unwinds, and the deploy names the file that still stands. Once the directory is writable, the
+// next deploy removes the file, and the directories the removal empties.
 func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 
 	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".config/app/app.conf": "app"})
@@ -643,9 +644,9 @@ func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 
 // TestExecute_ArchivesUnderTheHome proves that a deploy writes nowhere but under its target root (2.4, 4.5).
 //
-// The layer lies outside the home, as a sandbox's base layer does, and nobody can write to the directory above both. One
-// deploy removes a link and a copy, re-points a link whose source moved, and renders a changed template. It archives each
-// of the four under the home.
+// The layer lies outside the home, as a sandbox's base layer does, and nobody can write to the directory above both.
+// One deploy removes a link and a copy, re-points a link whose source moved, and renders a changed template. It
+// archives each of the four under the home.
 func TestExecute_ArchivesUnderTheHome(t *testing.T) {
 
 	cfg, project, home := departureFixture(t, map[string]string{
@@ -674,28 +675,42 @@ func TestExecute_ArchivesUnderTheHome(t *testing.T) {
 
 // TestExecute_KeepsAnUncommittedAdoption proves that a deploy leaves an adopted file's link alone until it's committed.
 //
-// Under --allow-dirty the plan comes from the commit, which doesn't hold the file. The lifetime refers to the adoption's
-// run, so the deploy after the commit still accepts the link as writ's own, under the default policy. The layer is inside
-// the home, because an adoption writes to it under the home's root (#597).
+// Under --allow-dirty the plan comes from the commit, which doesn't hold the file. The lifetime refers to the
+// adoption's run for that file alone. The other file of the run is committed, then leaves the layer, and no later
+// deploy brings it back into the record. The deploy after the commit still accepts the link as writ's own, under the
+// default policy. The layer is inside the home, because an adoption writes to it under the home's root (#597).
 func TestExecute_KeepsAnUncommittedAdoption(t *testing.T) {
 
 	cfg, project, home := departureFixtureAt(t, "home/personal", map[string]string{".zshrc": "zsh"})
-	link := filepath.Join(home, ".vimrc")
+	layer := cfg.LayerSources[0].Path
+	link, other := filepath.Join(home, ".vimrc"), filepath.Join(home, ".inputrc")
 	writeFile(t, link, "vim")
+	writeFile(t, other, "readline")
 	adoption := &adopt.Config{
-		Files: []string{link}, TargetRoot: home, Layer: "personal", LayerPath: cfg.LayerSources[0].Path, Project: "myproj",
+		Files: []string{link, other}, TargetRoot: home, Layer: "personal", LayerPath: layer, Project: "myproj",
 	}
-	if adopted, err := adopt.RunBatches(t.Context(), adoption, adopt.Collect(adoption)); err != nil || adopted != 1 {
+	if adopted, err := adopt.RunBatches(t.Context(), adoption, adopt.Collect(adoption)); err != nil || adopted != 2 {
 		t.Fatalf("adopt: %d file(s), err %v", adopted, err)
 	}
+	runGit(t, layer, "add", filepath.Join(project, ".inputrc"))
+	runGit(t, layer, "commit", "--quiet", "--message", "one of the two")
 
 	cfg.AllowDirty = true
-	if _, err := deployOnce(t, cfg); err != nil {
-		t.Fatalf("deploy --allow-dirty: %v", err)
-	}
-	assertLinksTo(t, link, filepath.Join(project, ".vimrc"))
-	if !recordHolds(t, link) {
-		t.Errorf("the record lost %s, whose adoption isn't committed", link)
+	for i, left := range []bool{false, true, true} {
+		if i == 1 {
+			removeFile(t, filepath.Join(project, ".inputrc"))
+			runGit(t, layer, "commit", "--quiet", "--all", "--message", "it leaves")
+		}
+		if _, err := deployOnce(t, cfg); err != nil {
+			t.Fatalf("deploy %d with --allow-dirty: %v", i+1, err)
+		}
+		assertLinksTo(t, link, filepath.Join(project, ".vimrc"))
+		if !recordHolds(t, link) {
+			t.Errorf("deploy %d dropped %s from the record, and its adoption isn't committed", i+1, link)
+		}
+		if held := recordHolds(t, other); held == left {
+			t.Errorf("after deploy %d the record holds %s: %t, want %t", i+1, other, held, !left)
+		}
 	}
 
 	cfg.AllowDirty = false

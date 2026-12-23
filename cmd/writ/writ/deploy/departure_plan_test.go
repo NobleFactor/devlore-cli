@@ -132,31 +132,36 @@ func assertPlanned(t *testing.T, build *deploy.BuildResult, entry *readback.Entr
 // TestBuildGraphs_KeepsAnUncommittedAdoption proves that a dirty layer keeps the link of an adopted file.
 //
 // Under --allow-dirty the plan comes from the pinned commit, so a file adopted into the working tree and not yet
-// committed looks dropped. The deploy keeps its link while the layer is dirty and the source is a file there. It
-// removes the link when the layer is clean, and when the source is now a directory, because adopt leaves a file.
+// committed looks dropped. The deploy keeps its link while the layer is dirty and only the working tree holds the
+// source, as a file. It removes the link when the layer is clean, when the source is now a directory, because adopt
+// leaves a file, and when the commit holds the source, which left the plan for another reason.
 func TestBuildGraphs_KeepsAnUncommittedAdoption(t *testing.T) {
 
+	dirty := []string{"personal"}
 	cases := []struct {
 		name    string
 		source  string
 		dirty   []string
 		removed bool
 	}{
-		{name: "adopted, in a dirty layer", source: ".vimrc", dirty: []string{"personal"}},
-		{name: "adopted, in a clean layer", source: ".vimrc", removed: true},
-		{name: "now a directory, in a dirty layer", source: ".tool", dirty: []string{"personal"}, removed: true},
+		{name: "adopted, in a dirty layer", source: "myproj/.vimrc", dirty: dirty},
+		{name: "adopted, in a clean layer", source: "myproj/.vimrc", removed: true},
+		{name: "now a directory, in a dirty layer", source: "myproj/.tool", dirty: dirty, removed: true},
+		{name: "committed, its segment left out", source: "myproj.desktop/.rc", dirty: dirty, removed: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 
 			root := sandboxRoot(t)
-			snapshot := filepath.Join(root, "snapshot", "Home")
-			project := filepath.Join(root, "personal", "Home", "myproj")
+			snapshot, working := filepath.Join(root, "snapshot", "Home"), filepath.Join(root, "personal", "Home")
 			writeFile(t, filepath.Join(snapshot, "myproj", ".zshrc"), "committed")
-			writeFile(t, filepath.Join(project, ".vimrc"), "adopted, not committed")
-			writeFile(t, filepath.Join(project, ".tool", "config"), "in a directory")
+			writeFile(t, filepath.Join(snapshot, "myproj.desktop", ".rc"), "committed")
+			writeFile(t, filepath.Join(working, "myproj.desktop", ".rc"), "committed")
+			writeFile(t, filepath.Join(working, "myproj", ".vimrc"), "adopted, not committed")
+			writeFile(t, filepath.Join(working, "myproj", ".tool", "config"), "in a directory")
 
-			entry := recordedLink(t, root, "personal", "Home", c.source, filepath.Join(project, c.source))
+			source := filepath.Join(working, filepath.FromSlash(c.source))
+			entry := recordedLink(t, root, "personal", "Home", filepath.Base(source), source)
 			build := planPersonal(t, root, snapshot, "", &deploy.PinInfo{DirtyLayers: c.dirty}, entry)
 
 			assertPlanned(t, build, &entry, c.removed)
