@@ -20,7 +20,7 @@ validate_file() {
     local missing_fields=()
 
     # Check if file starts with ---
-    if ! head -1 "$file" | grep -q "^---$"; then
+    if [[ "$(head -1 "$file")" != "---" ]]; then
         echo "ERROR: $file - Missing frontmatter (file must start with ---)"
         return 1
     fi
@@ -30,7 +30,7 @@ validate_file() {
     frontmatter=$(sed -n '1,/^---$/p' "$file" | tail -n +2 | head -n -1)
 
     for field in "${REQUIRED_FIELDS[@]}"; do
-        if ! echo "$frontmatter" | grep -q "^${field}:"; then
+        if ! grep -q "^${field}:" <<<"$frontmatter"; then
             missing_fields+=("$field")
         fi
     done
