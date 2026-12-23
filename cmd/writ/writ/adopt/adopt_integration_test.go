@@ -414,6 +414,10 @@ func TestAdopt_LeavesADeploymentRecord(t *testing.T) {
 	if entry.Scope != "Home" {
 		t.Errorf("the record names the scope %q, want Home, as a deploy records it (#1257)", entry.Scope)
 	}
+	if entry.TargetRoot != cfg.TargetRoot {
+		t.Errorf("the record names the target root %q, want %q: a deploy groups removals by it (#960)",
+			entry.TargetRoot, cfg.TargetRoot)
+	}
 	if !entry.AsRecorded() {
 		t.Error("the adopted link is not what the record wrote; a deploy under stop would refuse it")
 	}

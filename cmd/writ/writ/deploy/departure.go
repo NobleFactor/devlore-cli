@@ -49,6 +49,9 @@ const (
 	// file in its layer's working tree. The plan comes from the pinned commit, so a file adopted and not yet committed
 	// would otherwise look departed.
 	DepartureKept
+
+	// DepartureUnarchivable means the deploy leaves the file and its entry, because its run can't archive the file.
+	DepartureUnarchivable
 )
 
 // endregion
@@ -174,6 +177,38 @@ func isBelowRemoval(path string, targets map[string]bool) bool {
 	return false
 }
 
+// leaveUnarchivable leaves in place each file the deploy would remove and can't archive.
+//
+// A removal that fails, fails its whole scope, so one such file would stop every deploy. Its entry stays in the record,
+// and the first deploy that can archive the file removes it. A file that stands where the plan makes a directory keeps
+// its removal, and its scope fails: a deploy never writes below a link it leaves.
+//
+// Parameters:
+//   - `cfg`: the deploy configuration; its layer sources name each scope's target root.
+//   - `departures`: the departures; the fate of each file left in place becomes [DepartureUnarchivable].
+//   - `files`: the plan's tree entries, across every scope.
+func leaveUnarchivable(cfg *Config, departures []Departure, files []*tree.FileEntry) {
+
+	targetRoots := map[string]string{"": cfg.TargetRoot} // single-source mode's one scope has no name
+	for i := range cfg.LayerSources {
+		targetRoots[cfg.LayerSources[i].TargetName] = cfg.LayerSources[i].TargetRoot
+	}
+
+	filesByRoot := make(map[string][]*tree.FileEntry, len(targetRoots))
+	for _, f := range files {
+		root := targetRoots[f.TargetName]
+		filesByRoot[root] = append(filesByRoot[root], f)
+	}
+
+	for i := range departures {
+		target, root := departures[i].Entry.Target, departures[i].Entry.TargetRoot
+		if departures[i].Fate == DepartureRemoved && !placesBelow(files, target) &&
+			!canArchive(runRootFor(cfg, root, filesByRoot[root]), target) {
+			departures[i].Fate = DepartureUnarchivable
+		}
+	}
+}
+
 // namesSegment reports whether an entry's project directory is named for one of a segment's values.
 //
 // The directory myproj.desktop is, for the project myproj and the value desktop.
@@ -195,6 +230,21 @@ func namesSegment(entry *readback.Entry, values []string) bool {
 		}
 	}
 	return false
+}
+
+// placesBelow reports whether the plan places a file below a path.
+//
+// Parameters:
+//   - `files`: the planned tree entries.
+//   - `path`: the absolute path.
+//
+// Returns:
+//   - `bool`: true when the path is a directory above a planned target.
+func placesBelow(files []*tree.FileEntry, path string) bool {
+
+	return slices.ContainsFunc(files, func(f *tree.FileEntry) bool {
+		return strings.HasPrefix(f.Target, path+string(filepath.Separator))
+	})
 }
 
 // planRemoval plans the removal of one recorded file.
@@ -261,12 +311,7 @@ func planRemoval(provider *plan.Provider, entry *readback.Entry, boundary string
 func pruneBoundary(entry *readback.Entry, files []*tree.FileEntry) string {
 
 	boundary := filepath.Dir(entry.Target)
-	for boundary != entry.TargetRoot && boundary != filepath.Dir(boundary) {
-		if slices.ContainsFunc(files, func(f *tree.FileEntry) bool {
-			return strings.HasPrefix(f.Target, boundary+string(filepath.Separator))
-		}) {
-			break
-		}
+	for boundary != entry.TargetRoot && boundary != filepath.Dir(boundary) && !placesBelow(files, boundary) {
 		boundary = filepath.Dir(boundary)
 	}
 	return boundary

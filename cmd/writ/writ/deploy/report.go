@@ -102,6 +102,9 @@ func reportDepartures(departures []Departure) {
 	reportTargets(cli.Note, byFate[DepartureKept],
 		"%d file(s) writ no longer deploys keep their sources in a layer with uncommitted changes (--allow-dirty): "+
 			"keeping them:")
+	reportTargets(cli.Warn, byFate[DepartureUnarchivable],
+		"%d file(s) writ no longer deploys can't be moved to the recovery site: leaving them, still recorded, for you to "+
+			"delete:")
 }
 
 // reportTargets says a count line, then one line per target; no targets says nothing.

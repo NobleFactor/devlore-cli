@@ -73,8 +73,9 @@ type BuildResult struct {
 // per-unit file inventory (`files`) the readback package folds.
 //
 // The record being replaced is read against the plan (#960). A file it holds from a directory this deploy reads, that
-// the plan no longer names and that stands as writ made it, is removed in its scope's graph, before that scope's
-// directories and links; a scope left with removals alone gets a graph of its own.
+// the plan no longer names and that stands as writ made it, is removed in the graph of its recorded target root,
+// whatever name the record gives the scope, before that graph's directories and links; a target root left with removals
+// alone gets a graph of its own. A file its run can't archive is left ([leaveUnarchivable]).
 //
 // Parameters:
 //   - `ctx`: the planning context.
@@ -104,6 +105,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 
 	build := &BuildResult{Collisions: result.Collisions}
 	build.Departures, build.Carried = classifyRecord(cfg, pin, record, result.Files)
+	leaveUnarchivable(cfg, build.Departures, result.Files)
 	removals := removalsByRoot(build.Departures)
 
 	if len(cfg.LayerSources) == 0 {
@@ -577,10 +579,10 @@ func planChains(provider *plan.Provider, chains []*tree.FileEntry, data, fileMet
 	return nil
 }
 
-// planRemovalScopes plans a graph of removals alone for each scope that has files to remove and nothing to deploy.
+// planRemovalScopes plans a graph of removals alone for each target root with files to remove and nothing to deploy.
 //
-// Such a scope's last file left (#960). Each graph is confined to its entries' recorded target root, and takes the
-// scope name of the first.
+// The last file of such a root's scope left (#960). Each graph is confined to its root, and takes the scope name of its
+// first entry.
 //
 // Parameters:
 //   - `ctx`: the planning context.
@@ -590,7 +592,7 @@ func planChains(provider *plan.Provider, chains []*tree.FileEntry, data, fileMet
 //
 // Returns:
 //   - `[]*op.Graph`: one graph per target root, in root order.
-//   - `error`: non-nil when any scope's planning fails.
+//   - `error`: non-nil when any graph's planning fails.
 func planRemovalScopes(
 	ctx context.Context, cfg *Config, pin *PinInfo, removals map[string][]readback.Entry,
 ) ([]*op.Graph, error) {

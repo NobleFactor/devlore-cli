@@ -70,6 +70,7 @@ A deploy doesn't remove these files:
 - A file you changed: a link you re-pointed or replaced, or a copy you edited. The deploy lists it, and writ stops tracking it.
 - With `--allow-dirty`, a file whose source is still in the layer's working tree, such as one you adopted and haven't committed.
 - The files of a layer that isn't configured, and of a custom segment you leave unset for this deploy. Writ keeps tracking them.
+- A file it can't move to the recovery site: the deploy can't write there, as with a Mac's system files, or the file is on another filesystem. The deploy lists it for you to delete, and writ keeps tracking it until then.
 
 ### Uncommitted changes
 

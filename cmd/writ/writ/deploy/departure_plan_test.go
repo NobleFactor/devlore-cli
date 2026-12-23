@@ -94,6 +94,14 @@ func planPersonal(
 	if got := build.Graphs[0].Origin().Scope(); got != "Home" {
 		t.Errorf("the deploy records the scope %q, want Home, as adopt does (#1257)", got)
 	}
+	roots := make(map[any]bool)
+	for _, graph := range build.Graphs {
+		targetRoot, _ := graph.Origin().Annotations().Get("target_root")
+		if roots[targetRoot] {
+			t.Errorf("two graphs share the root %v, so a removal can run after a file placed below it", targetRoot)
+		}
+		roots[targetRoot] = true
+	}
 	return build
 }
 
@@ -180,6 +188,8 @@ func TestBuildGraphs_JudgesOnlyWhatItReads(t *testing.T) {
 		{name: "a segment set to another value", source: "personal/Home/myproj.desktop/.rc", layer: "personal",
 			scope: "Home", role: "server", removed: true},
 		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "Home", removed: true},
+		{name: "a file that left, its scope named otherwise", source: "personal/Home/myproj/.rc", layer: "personal",
+			scope: "home", removed: true},
 		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "System",
 			removed: true},
 	}

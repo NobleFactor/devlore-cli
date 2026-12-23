@@ -568,6 +568,62 @@ func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 	}
 }
 
+// TestExecute_LeavesAFileItCannotArchive proves that a departed file the deploy can't archive doesn't fail the deploy.
+//
+// The recovery site would go in a directory nobody can write to. The deploy places the new file, leaves the departed one
+// and keeps its entry. Once the directory is writable, the next deploy removes the file.
+func TestExecute_LeavesAFileItCannotArchive(t *testing.T) {
+
+	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".profile": "profile"})
+	source, arrival := filepath.Join(project, ".profile"), filepath.Join(project, ".vimrc")
+	removeFile(t, source)
+	writeFile(t, arrival, "vim")
+	restore := makeReadOnly(t, filepath.Dir(home)) // the run's root, above the home and the sources
+	mustDeploy(t, cfg)
+
+	departed := filepath.Join(home, ".profile")
+	assertLinksTo(t, departed, source)
+	assertLinksTo(t, filepath.Join(home, ".vimrc"), arrival)
+	if !recordHolds(t, departed) {
+		t.Errorf("the deploy left %s and dropped it from the record", departed)
+	}
+
+	restore()
+	mustDeploy(t, cfg)
+
+	assertGone(t, departed)
+	if recordHolds(t, departed) {
+		t.Errorf("the record still holds %s", departed)
+	}
+}
+
+// TestExecute_FailsWhenAFileItCannotArchiveIsInTheWay proves that a deploy never writes below a link it can't archive.
+//
+// The departed file became a directory, so its old link leads into the layer. Under every policy the scope fails, the
+// link stands, and the layer keeps its own file.
+func TestExecute_FailsWhenAFileItCannotArchiveIsInTheWay(t *testing.T) {
+
+	for _, policy := range []op.ConflictPolicy{op.ConflictStop, op.ConflictSkip, op.ConflictReplace} {
+		t.Run(policy.String(), func(t *testing.T) {
+
+			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".tool": "a file"})
+			removeFile(t, filepath.Join(project, ".tool"))
+			source := filepath.Join(project, ".tool", "config")
+			writeFile(t, source, "now in a directory")
+			cfg.Conflict = policy
+			makeReadOnly(t, filepath.Dir(home))
+
+			if _, err := deploy.Execute(context.Background(), cfg); err == nil {
+				t.Error("the deploy succeeded with the old link in the way; want its scope to fail")
+			}
+			assertLinksTo(t, filepath.Join(home, ".tool"), filepath.Join(project, ".tool"))
+			if content, err := os.ReadFile(source); err != nil || string(content) != "now in a directory" {
+				t.Errorf("the deploy changed the layer's own file: %q (err %v)", content, err)
+			}
+		})
+	}
+}
+
 // TestExecute_ReadsARecordWithNoCarriedEntries proves that a deploy reads a record with no `carried` key.
 //
 // Develop's build before #960 wrote such a record, and a first deploy still writes one. The next deploy, under the
