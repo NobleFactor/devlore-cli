@@ -274,7 +274,7 @@ HOST_COPIES := lore writ
 
 ## TARGETS
 
-.PHONY: all help help-short help-full build install clean test test-race cover vet vet-all lint lint-all build-all shell-lint complexity verify-ldflags check check-all quality-gate test-installers test-release powershell-lint psscriptanalyzer-pinned print-psscriptanalyzer-version dev docs dist dist-all star star-lkg generate regenerate inventory help print-golangci-lint-version
+.PHONY: all help help-short help-full build install clean test test-race cover vet vet-all lint lint-all build-all shell-lint complexity verify-ldflags check check-all quality-gate test-installers test-release powershell-lint psscriptanalyzer-pinned dev docs dist dist-all star star-lkg generate regenerate inventory help print-golangci-lint-version
 
 ##@ Help
 
@@ -540,41 +540,45 @@ verify-ldflags: ## Assert every build definition stamps the same package
 	done
 	echo "Build definitions agree on $(VERSION_PACKAGE)."
 
+# The base layer holds the organization's PowerShell gate, its settings and the analyzer's version, so each is one
+# across the repositories (#964). CI checks it out, moves it out of this tree and names it in BASE_LAYER; elsewhere it
+# is the base layer writ has registered, found as star gh finds its repositories (noblefactor-ops#253). Never inside
+# this tree: `star lint shell .` would lint its scripts too (#1111).
+BASE_LAYER ?= $(shell writ repo list --filter layer=base --filter state=registered --jq '.[].root' --output value \
+	2>/dev/null)
+
 # PSScriptAnalyzer is pinned for the reason golangci-lint is: an analyzer of another version lints the same script
-# differently. This variable is the one place the version is written: CI reads it through
-# `make print-psscriptanalyzer-version` and installs it with Install-PSResource (#1110). A developer's machine may hold
-# others, as personal's profile installs the newest on demand; the lint imports this one by its version, so which one
-# a session would load first does not matter.
-PSSCRIPTANALYZER_VERSION ?= 1.25.0
+# differently. The version is read, not copied, from the base layer's script that installs the analyzer in CI
+# (noblefactor-engprod#712), so a bump there moves this gate with it. A developer's machine may hold others, as
+# personal's profile installs the newest on demand; the lint imports this one by its version, so which one a session
+# would load first does not matter.
+PSSCRIPTANALYZER_VERSION ?= $(shell sed -n 's/^readonly PSSCRIPTANALYZER_VERSION=//p' \
+	'$(BASE_LAYER)/.github/scripts/Install-CITools.sh' 2>/dev/null)
 
-print-psscriptanalyzer-version: ## Print the pinned PSScriptAnalyzer version, for CI to install the same one
-	@echo $(PSSCRIPTANALYZER_VERSION)
-
-psscriptanalyzer-pinned: ## Verify the pinned PSScriptAnalyzer is installed
+psscriptanalyzer-pinned: ## Verify the base layer's version of PSScriptAnalyzer is installed
+	if [ -z "$(BASE_LAYER)" ]; then
+		echo "ERROR: no base layer: set BASE_LAYER to a checkout of noblefactor-engprod, or register writ's base layer."
+		exit 1
+	fi
+	version="$(PSSCRIPTANALYZER_VERSION)"
+	if [ -z "$$version" ]; then
+		echo "ERROR: no PSScriptAnalyzer version in $(BASE_LAYER)/.github/scripts/Install-CITools.sh."
+		echo "  Bring the base layer up to date with its develop branch."
+		exit 1
+	fi
 	installed="$$(pwsh -NoProfile -Command '(Get-Module -ListAvailable -Name PSScriptAnalyzer).Version -join " "')"
 	case " $$installed " in
-		*" $(PSSCRIPTANALYZER_VERSION) "*) ;;
+		*" $$version "*) ;;
 		*)
-			echo "ERROR: PSScriptAnalyzer $(PSSCRIPTANALYZER_VERSION) is not installed (installed: $${installed:-none})."
+			echo "ERROR: PSScriptAnalyzer $$version is not installed (installed: $${installed:-none})."
 			echo "  Install it from pwsh:"
-			echo "    Install-PSResource -Name PSScriptAnalyzer -Version $(PSSCRIPTANALYZER_VERSION) -Repository PSGallery"
+			echo "    Install-PSResource -Name PSScriptAnalyzer -Version $$version -Repository PSGallery"
 			echo "        -TrustRepository -Scope CurrentUser"
 			exit 1
 			;;
 	esac
 
-# The base layer holds the organization's PowerShell gate and its settings, so the rule set is one across the three
-# repositories (#964). CI checks it out, moves it out of this tree and names it in BASE_LAYER; elsewhere it is the base
-# layer writ has registered, found as star gh finds its repositories (noblefactor-ops#253). Never inside this tree:
-# `star lint shell .` would lint its scripts too (#1111).
-BASE_LAYER ?= $(shell writ repo list --filter layer=base --filter state=registered --jq '.[].root' --output value \
-	2>/dev/null)
-
-powershell-lint: psscriptanalyzer-pinned ## Lint every PowerShell script with the base layer's gate, pinned analyzer
-	if [ -z "$(BASE_LAYER)" ]; then
-		echo "ERROR: no base layer: set BASE_LAYER to a checkout of noblefactor-ops, or register writ's base layer."
-		exit 1
-	fi
+powershell-lint: psscriptanalyzer-pinned ## Lint every PowerShell script with the base layer's gate and analyzer version
 	pwsh -NoProfile -Command "Import-Module -Name PSScriptAnalyzer -RequiredVersion $(PSSCRIPTANALYZER_VERSION) \
 		-ErrorAction Stop; & '$(BASE_LAYER)/.github/scripts/Test-PowerShell.ps1'"
 
