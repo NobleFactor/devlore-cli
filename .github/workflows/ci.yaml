@@ -41,7 +41,7 @@ jobs:
           brew install make
           echo "$(brew --prefix)/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Install lint tools
+      - name: Install golangci-lint
         # The timeouts are what make the retry loop work. Without them a stalled connection hangs
         # indefinitely and the loop never reaches its break-or-retry decision -- retries handle failures,
         # not hangs. Observed 2026-08-18: this step sat 20+ minutes while every other leg finished (#439).
@@ -55,14 +55,6 @@ jobs:
             echo "golangci-lint install attempt $attempt failed; retrying in 5s" >&2
             sleep 5
           done
-          # Pinned, not @latest: a new shfmt release would change formatting verdicts with no commit on
-          # our side. v3.13.1 is what developers run locally.
-          timeout 180 go install mvdan.cc/sh/v3/cmd/shfmt@v3.13.1
-          # apt gets its own retries and timeouts -- a mirror that accepts the connection and then stalls
-          # is the same hang as the curl above, and `timeout` alone would retry nothing.
-          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get "${apt_options[@]}" install -y shellcheck
           golangci-lint version
 
       # PowerShell (#964). install.ps1 ships to users and was checked by nothing, while
@@ -98,16 +90,12 @@ jobs:
           mv .base "${RUNNER_TEMP}/base"
           echo "BASE_LAYER=${RUNNER_TEMP}/base" >> "$GITHUB_ENV"
 
-      # The version is the Makefile's, read rather than copied, as golangci-lint's is above (#1110). PSResourceGet ships
-      # with PowerShell 7.4 and later, with PSGallery registered, which PowerShellGet's Install-Module needed set up
-      # first; on #1108 that setup found no PSGallery and the job failed. pwsh ships on the ubuntu-latest image.
-      - name: Install PSScriptAnalyzer
-        shell: pwsh
+      # Their versions are the base layer's, in its Install-CITools.sh, which every repository's CI takes these tools
+      # from, so a bump there reaches them all (noblefactor-engprod#712). The Makefile reads PSScriptAnalyzer's from the
+      # same script. golangci-lint, above, isn't among its tools. pwsh ships on the ubuntu-latest image.
+      - name: Install shfmt, shellcheck and PSScriptAnalyzer
         run: |
-          $version = make -s print-psscriptanalyzer-version
-          Install-PSResource -Name PSScriptAnalyzer -Version $version -Repository PSGallery -TrustRepository `
-              -Scope CurrentUser
-          Write-Output "PSScriptAnalyzer $version"
+          "${BASE_LAYER}/.github/scripts/Install-CITools.sh" shfmt shellcheck psscriptanalyzer
 
       # One list of checks (#670): the Makefile's quality-gate target is what this job, `make check`, `make check-all`
       # and every pull request's pre-flight run, so a check added there runs everywhere. Each check's reason is
