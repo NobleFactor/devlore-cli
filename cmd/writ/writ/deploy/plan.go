@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
@@ -59,6 +58,11 @@ type BuildResult struct {
 	// Departures are the replaced record's entries whose targets the plan no longer names, each with its fate
 	// (#960).
 	Departures []Departure
+
+	// Occupied are the planned targets with something in the way that writ didn't make, or that the user changed since, in
+	// target order. A deploy under `stop` refuses over them, and one under `skip` leaves them out of its graphs (#1262).
+	// One under `replace` archives whatever is in its way, and lists none.
+	Occupied []string
 }
 
 // BuildGraphs walks the source tree and plans one immutable graph per populated target scope.
@@ -73,14 +77,17 @@ type BuildResult struct {
 // stands as writ made it, is removed in the graph of its recorded target root, whatever name the record gives the
 // scope, before that graph's directories and links; a target root left with removals alone gets a graph of its own.
 //
+// The plan is read against the targets too. Under `skip`, a file with something of the user's in its way is left out,
+// so no run touches what stands there and the record doesn't claim it (#1262).
+//
 // Parameters:
 //   - `ctx`: the planning context.
 //   - `cfg`: the resolved deploy configuration.
 //   - `pin`: the layer-pinning results; zero-valued in single-source mode.
-//   - `record`: the record this deploy replaces; nil when nothing is deployed.
+//   - `record`: the record this deploy replaces; empty when nothing is deployed.
 //
 // Returns:
-//   - `*BuildResult`: the per-scope graphs, the collision report and the departures.
+//   - `*BuildResult`: the per-scope graphs, the collision report, the departures and the occupied targets.
 //   - `error`: non-nil when `cfg.Registry` is nil, or when the tree build or any scope's planning fails.
 func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readback.Inventory) (*BuildResult, error) {
 
@@ -103,40 +110,31 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	build.Departures = classifyRecord(cfg.LayerSources, pin, record, result.Files)
 	removals := removalsByRoot(build.Departures)
 
-	if len(cfg.LayerSources) == 0 {
-		if len(result.Files) > 0 || len(result.Manifests) > 0 || len(removals[cfg.TargetRoot]) > 0 {
-			graph, duplicates, deferred, err := buildScopeGraph(
-				ctx, cfg, pin, "", cfg.TargetRoot, nil, result.Files, result.Manifests, removals[cfg.TargetRoot])
-			if err != nil {
-				return nil, err
-			}
-			build.Graphs = append(build.Graphs, graph)
-			build.Duplicates, build.Deferred = duplicates, deferred
-		}
-		delete(removals, cfg.TargetRoot)
-		graphs, err := planRemovalScopes(ctx, cfg, pin, removals)
-		if err != nil {
-			return nil, err
-		}
-		build.Graphs = append(build.Graphs, graphs...)
-		return build, nil
+	// Single-source mode is one scope, whose name is empty.
+	scopeTargetRoots := map[string]string{"": cfg.TargetRoot}
+	for _, src := range cfg.LayerSources {
+		scopeTargetRoots[src.TargetName] = src.TargetRoot
 	}
 
 	filesByScope := make(map[string][]*tree.FileEntry)
 	for _, f := range result.Files {
+		targetRoot := scopeTargetRoots[f.TargetName]
+		if cfg.Conflict == op.ConflictStop && isOccupied(f.Target, removals[targetRoot], record) {
+			build.Occupied = append(build.Occupied, f.Target)
+		}
+		if cfg.Conflict == op.ConflictSkip && isSkipped(f, targetRoot, removals[targetRoot], record) {
+			build.Occupied = append(build.Occupied, f.Target)
+			continue
+		}
 		filesByScope[f.TargetName] = append(filesByScope[f.TargetName], f)
 	}
+	slices.Sort(build.Occupied)
 
 	// Manifests group by scope the same way, keeping the contribution order [tree.BuildResult.Manifests] put them
 	// in (#814).
 	manifestsByScope := make(map[string][]*tree.FileEntry)
 	for _, m := range result.Manifests {
 		manifestsByScope[m.TargetName] = append(manifestsByScope[m.TargetName], m)
-	}
-
-	scopeTargetRoots := make(map[string]string)
-	for _, src := range cfg.LayerSources {
-		scopeTargetRoots[src.TargetName] = src.TargetRoot
 	}
 
 	scopes := slices.AppendSeq(slices.Collect(maps.Keys(filesByScope)), maps.Keys(manifestsByScope))
@@ -366,7 +364,7 @@ func buildScopeGraph(
 
 	runRoot := runRootFor(targetRoot, files)
 
-	spec := deploySpec(runRoot, cfg.DryRun, cfg.Conflict)
+	spec := deploySpec(runRoot, cfg.DryRun)
 
 	var (
 		duplicates []Duplicate
@@ -397,7 +395,7 @@ func buildScopeGraph(
 			}
 		}
 
-		if err := planParentDirectories(provider, files); err != nil {
+		if err := planDirectories(provider, parentDirectories(cfg.Conflict, files, removals)); err != nil {
 			return nil, err
 		}
 
@@ -434,31 +432,51 @@ func buildScopeGraph(
 	return graph, duplicates, deferred, err
 }
 
-// planParentDirectories plans one deduplicated `file.mkdir` per distinct target parent directory.
+// parentDirectories lists the directories that files go into, each once, in path order.
+//
+// Under `skip`, it leaves out a directory that the user linked elsewhere, unless the graph removes the link first. The
+// run would archive the link and make a directory in its place (#822), and it can place the file through the link
+// (#1262).
+//
+// Parameters:
+//   - `policy`: the deploy's --conflict policy.
+//   - `files`: the scope's tree entries.
+//   - `removals`: the entries whose files the scope's graph removes.
+//
+// Returns:
+//   - `[]string`: the directories to make.
+func parentDirectories(policy op.ConflictPolicy, files []*tree.FileEntry, removals []readback.Entry) []string {
+
+	directories := make([]string, 0, len(files))
+	for _, f := range files {
+		directories = append(directories, filepath.Dir(f.Target))
+	}
+	slices.Sort(directories)
+	directories = slices.Compact(directories)
+
+	if policy != op.ConflictSkip {
+		return directories
+	}
+
+	return slices.DeleteFunc(directories, func(directory string) bool {
+		info, err := os.Lstat(directory)
+		return err == nil && !info.IsDir() &&
+			!slices.ContainsFunc(removals, func(entry readback.Entry) bool { return entry.Target == directory })
+	})
+}
+
+// planDirectories plans one `file.mkdir` per directory.
 //
 // The write-family actions do not create parent directories; the mkdirs plan first (registration order is
 // execution order) and are idempotent over existing directories.
 //
 // Parameters:
 //   - `provider`: the plan provider to register invocations into.
-//   - `files`: the scope's tree entries.
+//   - `directories`: the directories to make.
 //
 // Returns:
 //   - `error`: non-nil when a mkdir cannot be planned.
-func planParentDirectories(provider *plan.Provider, files []*tree.FileEntry) error {
-
-	seen := make(map[string]bool)
-	var directories []string
-
-	for _, f := range files {
-		directory := filepath.Dir(f.Target)
-		if !seen[directory] {
-			seen[directory] = true
-			directories = append(directories, directory)
-		}
-	}
-
-	sort.Strings(directories)
+func planDirectories(provider *plan.Provider, directories []string) error {
 
 	for _, directory := range directories {
 		if _, err := provider.Plan(file.Mkdir, nil, map[string]any{
@@ -498,21 +516,25 @@ func parentlessUnits(provider *plan.Provider) []op.ExecutableUnit {
 // (planning or execution — each phase's environment mints its own Root from the anchor and closes it; the
 // spec carries no live handle, issue #393).
 //
+// At the file provider's write seam, a run replaces whatever stands at a target it writes, under every --conflict
+// policy (phase-8 step 49). By then the policy has decided: pre-flight refused over the occupied targets, or the plan
+// left them out, or the user asked to replace what they hold. A run that skipped a target would record a file writ
+// didn't place (#1262).
+//
 // Parameters:
 //   - `root`: the absolute path the confined Root is anchored at.
 //   - `dryRun`: forwarded to the application flag map for the framework's dry-run readers.
-//   - `conflict`: the write-seam conflict policy, forwarded on the interim flag channel (phase-8 step 49).
 //
 // Returns:
 //   - `*op.RuntimeEnvironmentSpec`: the constructed spec.
-func deploySpec(root string, dryRun bool, conflict op.ConflictPolicy) *op.RuntimeEnvironmentSpec {
+func deploySpec(root string, dryRun bool) *op.RuntimeEnvironmentSpec {
 
 	return op.NewRuntimeEnvironmentSpec("writ").
 		WithStatus(cli.UI()).
 		WithRoot(root).
 		WithApplication(&application.Application{
 			Name:  "writ",
-			Flags: map[string]any{"dry-run": dryRun, "conflict": conflict},
+			Flags: map[string]any{"dry-run": dryRun, "conflict": op.ConflictReplace},
 		})
 }
 
@@ -522,12 +544,11 @@ func deploySpec(root string, dryRun bool, conflict op.ConflictPolicy) *op.Runtim
 // Parameters:
 //   - `graph`: the scope graph; its origin annotations carry `run_root`.
 //   - `dryRun`: forwarded to the application flag map.
-//   - `conflict`: the write-seam conflict policy the pre-flight resolved for this run.
 //
 // Returns:
 //   - `*op.RuntimeEnvironmentSpec`: the constructed spec.
 //   - `error`: non-nil when the run root is missing from the annotations.
-func runSpec(graph *op.Graph, dryRun bool, conflict op.ConflictPolicy) (*op.RuntimeEnvironmentSpec, error) {
+func runSpec(graph *op.Graph, dryRun bool) (*op.RuntimeEnvironmentSpec, error) {
 
 	value, ok := graph.Origin().Annotations().Get("run_root")
 	root := ""
@@ -538,7 +559,7 @@ func runSpec(graph *op.Graph, dryRun bool, conflict op.ConflictPolicy) (*op.Runt
 		return nil, fmt.Errorf("graph %s carries no run_root annotation", graph.Checksum())
 	}
 
-	return deploySpec(root, dryRun, conflict), nil
+	return deploySpec(root, dryRun), nil
 }
 
 // planChains plans every file chain and collects the per-target file metadata for the graph origin.

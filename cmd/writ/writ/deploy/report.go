@@ -6,7 +6,6 @@ package deploy
 import (
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
@@ -104,6 +103,20 @@ func reportDepartures(departures []Departure) {
 		"%d file(s) writ placed have sources that aren't committed yet (--allow-dirty): leaving them alone until they are:")
 }
 
+// reportSkipped names each target that a deploy under `skip` leaves out (#1262).
+//
+// Parameters:
+//   - `policy`: the deploy's --conflict policy; any other than `skip` says nothing.
+//   - `occupied`: the occupied targets, in order.
+func reportSkipped(policy op.ConflictPolicy, occupied []string) {
+
+	if policy == op.ConflictSkip {
+		reportTargets(cli.Warn, occupied,
+			"%d target(s) have something in the way that isn't as writ made it (--conflict=skip): this deploy leaves it "+
+				"alone, and neither places nor records them:")
+	}
+}
+
 // reportStanding names each file that a failed scope no longer deploys and didn't remove.
 //
 // A scope that fails unwinds, so it removes nothing, and its error may not name the file. For one, writ can't archive
@@ -114,12 +127,11 @@ func reportDepartures(departures []Departure) {
 func reportStanding(graph *op.Graph) {
 
 	var standing []string
-	for target, removed := range plannedTargets(graph) {
-		if _, err := os.Lstat(target); removed && err == nil {
+	for _, target := range removedTargets(graph) {
+		if _, err := os.Lstat(target); err == nil {
 			standing = append(standing, target)
 		}
 	}
-	slices.Sort(standing)
 
 	reportTargets(cli.Warn, standing,
 		"%d file(s) writ no longer deploys are still in place, because the scope failed: fix the error and deploy again, "+

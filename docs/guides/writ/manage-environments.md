@@ -57,9 +57,11 @@ writ deploy noblefactor
 # Archive each occupant to the recovery site, then write; restorable
 writ deploy --conflict=replace noblefactor
 
-# Leave every occupied target untouched and continue
+# Leave each occupant alone, name the targets, and deploy the rest
 writ deploy --conflict=skip noblefactor
 ```
+
+Every policy updates writ's own files. With `skip`, writ neither places nor records anything at a target it leaves, so no later deploy takes your file for writ's own.
 
 ### Files a deploy stops placing
 

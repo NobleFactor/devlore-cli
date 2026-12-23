@@ -87,7 +87,7 @@ func claimDeployed(environment *op.RuntimeEnvironment, deployedAction, rel strin
 // Parameters:
 //   - `sources`: the layer sources, each rewritten onto its layer's pinned commit.
 //   - `pin`: the layer-pinning results; with the sources, their dirty layers decide which departures are kept.
-//   - `record`: the record this deploy replaces; nil when nothing is deployed.
+//   - `record`: the record this deploy replaces; empty when nothing is deployed.
 //   - `files`: the plan's tree entries, across every scope.
 //
 // Returns:
@@ -95,10 +95,6 @@ func claimDeployed(environment *op.RuntimeEnvironment, deployedAction, rel strin
 func classifyRecord(
 	sources []tree.LayerSource, pin *PinInfo, record *readback.Inventory, files []*tree.FileEntry,
 ) []Departure {
-
-	if record == nil {
-		return nil
-	}
 
 	planned := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -147,14 +143,14 @@ func departureFate(sources []tree.LayerSource, pin *PinInfo, entry *readback.Ent
 //
 // Parameters:
 //   - `path`: the absolute path to judge.
-//   - `targets`: the targets of the path's graph, each true when the graph removes it, as [plannedTargets] reads them.
+//   - `removals`: the entries whose files the path's graph removes.
 //
 // Returns:
 //   - `bool`: true when the graph removes a file whose path is a directory above it.
-func isBelowRemoval(path string, targets map[string]bool) bool {
+func isBelowRemoval(path string, removals []readback.Entry) bool {
 
-	for target, removed := range targets {
-		if removed && strings.HasPrefix(path, target+string(filepath.Separator)) {
+	for i := range removals {
+		if strings.HasPrefix(path, removals[i].Target+string(filepath.Separator)) {
 			return true
 		}
 	}

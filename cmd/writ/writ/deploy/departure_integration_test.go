@@ -4,6 +4,7 @@
 package deploy_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -31,8 +32,8 @@ import (
 // changes its sources or its targets, and deploys again. departure_plan_test.go holds the rows that read the plan
 // alone.
 
-// copyCase is a file deploy places as a copy.
-type copyCase struct {
+// placement is a file that a deploy places.
+type placement struct {
 	name    string // the case's name
 	source  string // the source, relative to the project
 	content string // the source's content
@@ -369,6 +370,24 @@ func makeReadOnly(t *testing.T, dir string) (restore func()) {
 	return restore
 }
 
+// captureNarration records what writ tells the user until the test ends.
+//
+// Parameters:
+//   - `t`: the test.
+//
+// Returns:
+//   - `*bytes.Buffer`: what writ said so far.
+func captureNarration(t *testing.T) *bytes.Buffer {
+
+	t.Helper()
+
+	captured, narration := sink.Capture()
+	previous := cli.UI()
+	cli.SetUI(status.NewNarrator("writ", captured))
+	t.Cleanup(func() { cli.SetUI(previous) })
+	return narration
+}
+
 // copyCases returns the two copies writ judges by digest, a rendered template and a decrypted secret.
 //
 // It puts the key that decrypts the secret in the environment.
@@ -377,15 +396,15 @@ func makeReadOnly(t *testing.T, dir string) (restore func()) {
 //   - `t`: the test.
 //
 // Returns:
-//   - `[]copyCase`: the cases.
-func copyCases(t *testing.T) []copyCase {
+//   - `[]placement`: the cases.
+func copyCases(t *testing.T) []placement {
 
 	t.Helper()
 
 	secret, ageKey := writEncrypt(t, t.TempDir(), "secret.yaml", []byte("credential: hello world\n"))
 	t.Setenv("SOPS_AGE_KEY", ageKey)
 
-	return []copyCase{
+	return []placement{
 		{name: "rendered template", source: ".gitconfig.tmpl", content: "os={{ .Segments.OS }}", target: ".gitconfig"},
 		{name: "decrypted secret", source: "secret.yaml.sops", content: string(secret), target: "secret.yaml"},
 	}
@@ -613,10 +632,7 @@ func TestExecute_AFailedRemovalKeepsTheRecord(t *testing.T) {
 	removeFile(t, source)
 	restore := makeReadOnly(t, filepath.Join(home, ".config", "app"))
 
-	captured, narration := sink.Capture()
-	previous := cli.UI()
-	cli.SetUI(status.NewNarrator("writ", captured))
-	t.Cleanup(func() { cli.SetUI(previous) })
+	narration := captureNarration(t)
 	commitLayer(t, cfg)
 	if _, err := deployOnce(t, cfg); err == nil {
 		t.Fatal("the deploy removed a link from a read-only directory; want the scope to fail")
@@ -750,14 +766,18 @@ func TestExecute_KeepsADirectoryThePlanNeeds(t *testing.T) {
 
 // TestExecute_ADepartedLinkGivesWayToADirectory proves that a file can become a directory of the same name.
 //
-// Pre-flight sees the new file through the old link, and doesn't take it for an occupant. The deploy removes the link
-// before it makes the directory, so the new link lands in the target, and not, through the old link, in the layer. That
-// holds at any depth.
+// Deploy sees the new file through the old link, and doesn't take it for an occupant. It removes the link before it
+// makes the directory, so the new link lands in the target, and not, through the old link, in the layer. That holds at
+// any depth. Under `skip` too, the plan makes the directory, with the mode a deploy gives one (#1262).
 func TestExecute_ADepartedLinkGivesWayToADirectory(t *testing.T) {
 
-	cases := []struct{ name, source string }{
+	cases := []struct {
+		name, source string
+		policy       op.ConflictPolicy
+	}{
 		{name: "a file in it", source: ".tool/config"},
 		{name: "a file deeper in it", source: ".tool/sub/config"},
+		{name: "a file in it, under skip", source: ".tool/config", policy: op.ConflictSkip},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -766,13 +786,18 @@ func TestExecute_ADepartedLinkGivesWayToADirectory(t *testing.T) {
 			removeFile(t, filepath.Join(project, ".tool"))
 			source := filepath.Join(project, filepath.FromSlash(c.source))
 			writeFile(t, source, "now in a directory")
+			cfg.Conflict = c.policy
 			mustDeploy(t, cfg)
 
 			if content, err := os.ReadFile(source); err != nil || string(content) != "now in a directory" {
 				t.Fatalf("the deploy changed the layer's own file: %q (err %v)", content, err)
 			}
-			if info, err := os.Lstat(filepath.Join(home, ".tool")); err != nil || !info.IsDir() {
+			tool, err := os.Lstat(filepath.Join(home, ".tool"))
+			if err != nil || !tool.IsDir() {
 				t.Fatalf(".tool is not a directory after the deploy (err %v)", err)
+			}
+			if layer, err := os.Lstat(project); err != nil || tool.Mode() != layer.Mode() {
+				t.Errorf(".tool has mode %v, want %v, as a directory made with 0755 (err %v)", tool.Mode(), layer.Mode(), err)
 			}
 			assertLinksTo(t, filepath.Join(home, filepath.FromSlash(c.source)), source)
 		})
