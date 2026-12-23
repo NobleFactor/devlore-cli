@@ -13,11 +13,7 @@ projects, handling occupied targets, reconciling the machine against the
 record, upgrading copied files, adopting files you already have, and
 decommissioning what writ deployed.
 
-Every operation acts on **the record**: the receipts writ writes to its store
-as it runs. A deploy replaces the record and removes the files it no longer
-plans, an upgrade updates it, a decommission removes what it names, and
-reconcile compares the machine against it. The record is the desired state;
-your layer checkout is only what a deploy reads.
+Every operation acts on **the record**: the receipts writ writes to its store as it runs. A deploy replaces the record and removes the files it no longer plans, an upgrade updates it, a decommission removes what it names, and reconcile compares the machine against it. The record is the desired state; your layer checkout is only what a deploy reads.
 
 ## Deploy projects
 
@@ -67,19 +63,13 @@ writ deploy --conflict=skip noblefactor
 
 ### Files a deploy stops placing
 
-When a file leaves a layer, the next deploy removes the link or the copy writ
-placed for it, and each directory the removal leaves empty. Writ removes a file
-only while it stands as writ made it, and archives it to the recovery site
-first. The deploy lists what it removes, and `--dry-run` shows it beforehand.
+When a file leaves a layer, the next deploy removes the link or the copy writ placed for it, and each directory the removal leaves empty. Writ removes a file only while it stands as writ made it, and archives it to the recovery site first. The deploy lists what it removes, and `--dry-run` shows it beforehand.
 
 A deploy doesn't remove these files:
 
-- A file you changed: a link you re-pointed or replaced, or a copy you edited.
-  The deploy lists it, and writ stops tracking it.
-- With `--allow-dirty`, a file whose source is still in the layer's working
-  tree, such as one you adopted and haven't committed.
-- The files of a layer that isn't configured, and of a custom segment you leave
-  unset for this deploy. Writ keeps tracking them.
+- A file you changed: a link you re-pointed or replaced, or a copy you edited. The deploy lists it, and writ stops tracking it.
+- With `--allow-dirty`, a file whose source is still in the layer's working tree, such as one you adopted and haven't committed.
+- The files of a layer that isn't configured, and of a custom segment you leave unset for this deploy. Writ keeps tracking them.
 
 ### Uncommitted changes
 

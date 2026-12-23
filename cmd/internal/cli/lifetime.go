@@ -86,7 +86,7 @@ type RecordEntry struct {
 	// Action is the target-producing action name (e.g. "file.link", "file.write_text").
 	Action string `json:"action" yaml:"action"`
 
-	// Scope is the graph origin's scope ("system" / "home", or "" for unscoped runs).
+	// Scope is the graph origin's scope ("System" / "Home", or "" for unscoped runs).
 	Scope string `json:"scope,omitempty" yaml:"scope,omitempty"`
 
 	// Project is the owning project recorded at plan time.

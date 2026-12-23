@@ -49,7 +49,7 @@ func TestIndexAppendReadRoundTrip(t *testing.T) {
 		At:            time.Date(2026, 7, 15, 18, 30, 14, 0, time.UTC),
 		Event:         IndexEventGraph,
 		Tool:          "writ",
-		Scope:         "home",
+		Scope:         "Home",
 		GraphChecksum: "sha256:aa11",
 	}
 	second := IndexEntry{

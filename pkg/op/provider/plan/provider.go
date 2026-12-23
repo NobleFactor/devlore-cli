@@ -561,7 +561,7 @@ func (p *Provider) Run(graph *op.Graph, spec *op.RuntimeEnvironmentSpec) (any, e
 // annotations are not exposed through this constructor.
 //
 // Parameters:
-//   - `scope`: the planning scope for the graph (e.g. writ "system"/"home"); drives the persisted graph filename.
+//   - `scope`: the planning scope for the graph (e.g. writ "System"/"Home"); drives the persisted graph filename.
 //
 // Returns:
 //   - op.Origin: an Origin with Scope set; Tool is stamped by [Provider.AssembleDefinition].

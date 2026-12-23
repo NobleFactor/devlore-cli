@@ -390,11 +390,11 @@ func scopeLabel(graph *op.Graph) string {
 
 // scopeOrder defines the execution priority for target scopes: System first (root-confined), then Home.
 var scopeOrder = map[string]int{
-	"system": 0,
-	"home":   1,
+	"System": 0,
+	"Home":   1,
 }
 
-// sortGraphsByScope sorts graphs into deterministic execution order: system, then home, then unscoped.
+// sortGraphsByScope sorts graphs into deterministic execution order: System, then Home, then unscoped.
 //
 // Parameters:
 //   - `graphs`: the graphs to sort in place.

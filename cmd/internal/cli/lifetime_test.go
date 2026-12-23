@@ -79,7 +79,7 @@ func TestLifetime_KeepsTheCarriedEntries(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
 	entry := RecordEntry{
-		Target: "/home/u/.zshrc", Source: "/layers/personal/Home/u/.zshrc", Action: "file.link", Scope: "home",
+		Target: "/home/u/.zshrc", Source: "/layers/personal/Home/u/.zshrc", Action: "file.link", Scope: "Home",
 		Project: "u", Layer: "personal", TargetRoot: "/home/u", RecordedEtag: "etag", RecordedDigest: "sha256:aa",
 		RecordedSourceDigest: "sha256:bb", GraphChecksum: "sha256:cc",
 		At: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/lorepackage"
@@ -24,7 +25,7 @@ import (
 //
 // Parameters:
 //   - `t`: the test.
-//   - `root`: the sandbox root; the link is at <root>/<scope>/<name>.
+//   - `root`: the sandbox root; the link is at <root>/<scope, in lower case>/<name>.
 //   - `layer`: the layer the entry records.
 //   - `scope`: the scope the entry records.
 //   - `name`: the link's name.
@@ -36,7 +37,7 @@ func recordedLink(t *testing.T, root, layer, scope, name, source string) readbac
 
 	t.Helper()
 
-	targetRoot := filepath.Join(root, scope)
+	targetRoot := filepath.Join(root, strings.ToLower(scope))
 	target := filepath.Join(targetRoot, name)
 	if err := os.MkdirAll(targetRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -89,6 +90,9 @@ func planPersonal(
 	build, err := deploy.BuildGraphs(context.Background(), cfg, pin, record)
 	if err != nil {
 		t.Fatalf("BuildGraphs: %v", err)
+	}
+	if got := build.Graphs[0].Origin().Scope(); got != "Home" {
+		t.Errorf("the deploy records the scope %q, want Home, as adopt does (#1257)", got)
 	}
 	return build
 }
@@ -146,7 +150,7 @@ func TestBuildGraphs_KeepsAnUncommittedAdoption(t *testing.T) {
 			writeFile(t, filepath.Join(project, ".vimrc"), "adopted, not committed")
 			writeFile(t, filepath.Join(project, ".tool", "config"), "in a directory")
 
-			entry := recordedLink(t, root, "personal", "home", c.source, filepath.Join(project, c.source))
+			entry := recordedLink(t, root, "personal", "Home", c.source, filepath.Join(project, c.source))
 			build := planPersonal(t, root, snapshot, "", &deploy.PinInfo{DirtyLayers: c.dirty}, entry)
 
 			assertPlanned(t, build, &entry, c.removed)
@@ -171,12 +175,12 @@ func TestBuildGraphs_JudgesOnlyWhatItReads(t *testing.T) {
 		role    string
 		removed bool
 	}{
-		{name: "a layer it doesn't read", source: "base/Home/myproj/.rc", layer: "base", scope: "home"},
-		{name: "a segment left unset", source: "personal/Home/myproj.desktop/.rc", layer: "personal", scope: "home"},
+		{name: "a layer it doesn't read", source: "base/Home/myproj/.rc", layer: "base", scope: "Home"},
+		{name: "a segment left unset", source: "personal/Home/myproj.desktop/.rc", layer: "personal", scope: "Home"},
 		{name: "a segment set to another value", source: "personal/Home/myproj.desktop/.rc", layer: "personal",
-			scope: "home", role: "server", removed: true},
-		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "home", removed: true},
-		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "system",
+			scope: "Home", role: "server", removed: true},
+		{name: "a file that left", source: "personal/Home/myproj/.rc", layer: "personal", scope: "Home", removed: true},
+		{name: "a scope that left", source: "personal/System/myproj/.rc", layer: "personal", scope: "System",
 			removed: true},
 	}
 	for _, c := range cases {

@@ -294,9 +294,7 @@ func readsSource(cfg *Config, entry *readback.Entry) bool {
 	return reads
 }
 
-// removalsByScope groups the departures the deploy removes by lowercased scope, in target order.
-//
-// Adopt records the scopes "Home" and "System", and deploy records "home" and "system".
+// removalsByScope groups the departures the deploy removes by recorded scope, in target order.
 //
 // Parameters:
 //   - `departures`: the departures, in target order.
@@ -308,7 +306,7 @@ func removalsByScope(departures []Departure) map[string][]readback.Entry {
 	removals := make(map[string][]readback.Entry)
 	for i := range departures {
 		if departures[i].Fate == DepartureRemoved {
-			scope := strings.ToLower(departures[i].Entry.Scope)
+			scope := departures[i].Entry.Scope
 			removals[scope] = append(removals[scope], departures[i].Entry)
 		}
 	}

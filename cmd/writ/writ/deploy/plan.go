@@ -146,11 +146,10 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	slices.Sort(scopes)
 
 	for _, scope := range slices.Compact(scopes) {
-		lowered := strings.ToLower(scope)
 		graph, duplicates, deferred, err := buildScopeGraph(
 			ctx, cfg, pin,
-			lowered, scopeTargetRoots[scope],
-			scopeLayers(cfg.LayerSources, scope), filesByScope[scope], manifestsByScope[scope], removals[lowered],
+			scope, scopeTargetRoots[scope],
+			scopeLayers(cfg.LayerSources, scope), filesByScope[scope], manifestsByScope[scope], removals[scope],
 		)
 		if err != nil {
 			return nil, err
@@ -158,7 +157,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 		build.Graphs = append(build.Graphs, graph)
 		build.Duplicates = append(build.Duplicates, duplicates...)
 		build.Deferred = append(build.Deferred, deferred...)
-		delete(removals, lowered)
+		delete(removals, scope)
 	}
 
 	graphs, err := planRemovalScopes(ctx, cfg, pin, removals)
@@ -350,7 +349,7 @@ func CommonAncestor(a, b string) string {
 //   - `ctx`: the planning context.
 //   - `cfg`: the resolved deploy configuration.
 //   - `pin`: the layer-pinning results for the annotation bag.
-//   - `scope`: the lowercased target scope ("system" / "home"), or "" in single-source mode.
+//   - `scope`: the target scope ("System" / "Home"), or "" in single-source mode.
 //   - `targetRoot`: the scope's target root.
 //   - `layers`: the layer names contributing to this scope, in source order.
 //   - `files`: the tree entries for this scope.
@@ -585,7 +584,7 @@ func planChains(provider *plan.Provider, chains []*tree.FileEntry, data, fileMet
 //   - `ctx`: the planning context.
 //   - `cfg`: the resolved deploy configuration.
 //   - `pin`: the layer-pinning results for the annotation bag.
-//   - `removals`: the entries to remove, by lowercased scope; the scopes that got a graph with files are gone.
+//   - `removals`: the entries to remove, by recorded scope; the scopes that got a graph with files are gone.
 //
 // Returns:
 //   - `[]*op.Graph`: one graph per scope, in scope order.

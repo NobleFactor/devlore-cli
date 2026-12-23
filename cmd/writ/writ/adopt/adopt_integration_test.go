@@ -411,6 +411,9 @@ func TestAdopt_LeavesADeploymentRecord(t *testing.T) {
 	if entry.Action != "file.link" || entry.Layer != "personal" || entry.Project != cfg.Project {
 		t.Errorf("entry = %+v, want a file.link from the personal layer's %s", entry, cfg.Project)
 	}
+	if entry.Scope != "Home" {
+		t.Errorf("the record names the scope %q, want Home, as a deploy records it (#1257)", entry.Scope)
+	}
 	if !entry.AsRecorded() {
 		t.Error("the adopted link is not what the record wrote; a deploy under stop would refuse it")
 	}
