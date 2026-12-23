@@ -26,6 +26,7 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/snapshot"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
+	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
 )
 
 // Config carries the resolved settings for one deploy operation.
@@ -296,8 +297,8 @@ func runGraph(
 // them and naming the flag. A cleared run (or an explicit `skip` / `replace`) hands the resolved policy to the file
 // provider's write seam, which enforces it per target. An empty record is zero knowledge (every occupant is foreign)
 // — first deploys onto a clean machine have no occupants, so nothing refuses. A planned removal's target stands as
-// writ made it, so it clears, and so does a target below one: what stands there is seen through the link the deploy
-// removes first (#960).
+// writ made it, so it clears, and so does a target below one in the same graph: what stands there is seen through the
+// link that graph removes first (#960).
 //
 // Parameters:
 //   - `cfg`: the deploy configuration (the flag policy).
@@ -316,9 +317,10 @@ func preflightConflicts(cfg *Config, build *BuildResult, record *readback.Invent
 	var violations []string
 
 	for _, graph := range build.Graphs {
-		for target := range plannedTargets(graph) {
+		targets := plannedTargets(graph)
+		for target := range targets {
 
-			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) || isBelowRemoval(target, build.Departures) {
+			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) || isBelowRemoval(target, targets) {
 				continue
 			}
 
@@ -348,7 +350,7 @@ func preflightConflicts(cfg *Config, build *BuildResult, record *readback.Invent
 //   - `graph`: the planned scope graph.
 //
 // Returns:
-//   - `map[string]bool`: the absolute planned target paths.
+//   - `map[string]bool`: the absolute planned target paths, each true when the graph removes it.
 func plannedTargets(graph *op.Graph) map[string]bool {
 
 	targets := make(map[string]bool)
@@ -367,7 +369,7 @@ func plannedTargets(graph *op.Graph) map[string]bool {
 			continue
 		}
 		if target, ok := fields["target"].(string); ok && target != "" {
-			targets[target] = true
+			targets[target] = fields["action"] == string(file.Remove)
 		}
 	}
 	return targets

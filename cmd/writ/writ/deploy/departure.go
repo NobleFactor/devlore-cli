@@ -153,19 +153,25 @@ func departureFate(pin *PinInfo, entry *readback.Entry, stands bool) DepartureFa
 	return DepartureRemoved
 }
 
-// isBelowRemoval reports whether a path lies below a file the deploy removes, such as a link to a directory.
+// isBelowRemoval reports whether a path lies below a file its own graph removes, such as a link to a directory.
+//
+// A graph runs its removals first, so what stands at such a path is gone before the graph writes there. A removal in
+// another graph gives no such order.
 //
 // Parameters:
 //   - `path`: the absolute path to judge.
-//   - `departures`: the departures.
+//   - `targets`: the targets of the path's graph, each true when the graph removes it, as [plannedTargets] reads them.
 //
 // Returns:
-//   - `bool`: true when the deploy removes a file whose path is a directory above it.
-func isBelowRemoval(path string, departures []Departure) bool {
+//   - `bool`: true when the graph removes a file whose path is a directory above it.
+func isBelowRemoval(path string, targets map[string]bool) bool {
 
-	return slices.ContainsFunc(departures, func(d Departure) bool {
-		return d.Fate == DepartureRemoved && strings.HasPrefix(path, d.Entry.Target+string(filepath.Separator))
-	})
+	for target, removed := range targets {
+		if removed && strings.HasPrefix(path, target+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // namesSegment reports whether an entry's project directory is named for one of a segment's values.
@@ -294,20 +300,23 @@ func readsSource(cfg *Config, entry *readback.Entry) bool {
 	return reads
 }
 
-// removalsByScope groups the departures the deploy removes by recorded scope, in target order.
+// removalsByRoot groups the departures the deploy removes by recorded target root, in target order.
+//
+// A removal has to run before anything is placed under its root, so it joins the graph of that root, whatever name the
+// record gives the scope.
 //
 // Parameters:
 //   - `departures`: the departures, in target order.
 //
 // Returns:
-//   - `map[string][]readback.Entry`: the entries to remove, by scope.
-func removalsByScope(departures []Departure) map[string][]readback.Entry {
+//   - `map[string][]readback.Entry`: the entries to remove, by target root.
+func removalsByRoot(departures []Departure) map[string][]readback.Entry {
 
 	removals := make(map[string][]readback.Entry)
 	for i := range departures {
 		if departures[i].Fate == DepartureRemoved {
-			scope := departures[i].Entry.Scope
-			removals[scope] = append(removals[scope], departures[i].Entry)
+			root := departures[i].Entry.TargetRoot
+			removals[root] = append(removals[root], departures[i].Entry)
 		}
 	}
 	return removals

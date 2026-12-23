@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/internal/lorepackage"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/deploy"
@@ -130,6 +132,36 @@ func departureFixture(t *testing.T, files map[string]string) (cfg *deploy.Config
 	}
 	mustDeploy(t, cfg)
 	return cfg, project, home
+}
+
+// nameRecordedScope rewrites the current lifetime to carry its record under another scope name.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `scope`: the name each entry gets.
+func nameRecordedScope(t *testing.T, scope string) {
+
+	t.Helper()
+
+	record, err := readback.Fold(context.Background())
+	if err != nil {
+		t.Fatalf("Fold: %v", err)
+	}
+	lifetime, err := cli.CurrentLifetime()
+	if err != nil {
+		t.Fatalf("CurrentLifetime: %v", err)
+	}
+	lifetime.Runs = nil
+	for target := range record.Entries {
+		entry := cli.RecordEntry(record.Entries[target])
+		entry.Scope = scope
+		lifetime.Carried = append(lifetime.Carried, entry)
+	}
+	document, err := yaml.Marshal(lifetime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(cli.LifetimesDir(), lifetime.ID+".yaml"), string(document))
 }
 
 // recordHolds reports whether the current record holds an entry for a target.
@@ -607,20 +639,34 @@ func TestExecute_KeepsADirectoryThePlanNeeds(t *testing.T) {
 // TestExecute_ADepartedLinkGivesWayToADirectory proves that a file can become a directory of the same name.
 //
 // Pre-flight sees the new file through the old link, and doesn't take it for an occupant. The deploy removes the link
-// before it makes the directory, so the new link lands in the target, and not, through the old link, in the layer.
+// before it makes the directory, so the new link lands in the target, and not, through the old link, in the layer. That
+// holds at any depth, and whatever name the record gives the scope: a removal joins the graph of its target root.
 func TestExecute_ADepartedLinkGivesWayToADirectory(t *testing.T) {
 
-	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".tool": "a file"})
-	removeFile(t, filepath.Join(project, ".tool"))
-	source := filepath.Join(project, ".tool", "config")
-	writeFile(t, source, "now in a directory")
-	mustDeploy(t, cfg)
-
-	if info, err := os.Lstat(filepath.Join(home, ".tool")); err != nil || !info.IsDir() {
-		t.Fatalf(".tool is not a directory after the deploy (err %v)", err)
+	cases := []struct{ name, source, recordedScope string }{
+		{name: "a file in it", source: ".tool/config"},
+		{name: "a file deeper in it", source: ".tool/sub/config"},
+		{name: "a record that names the scope otherwise", source: ".tool/sub/config", recordedScope: "other"},
 	}
-	assertLinksTo(t, filepath.Join(home, ".tool", "config"), source)
-	if content, err := os.ReadFile(source); err != nil || string(content) != "now in a directory" {
-		t.Errorf("the deploy changed the layer's own file: %q (err %v)", content, err)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", ".tool": "a file"})
+			if c.recordedScope != "" {
+				nameRecordedScope(t, c.recordedScope)
+			}
+			removeFile(t, filepath.Join(project, ".tool"))
+			source := filepath.Join(project, filepath.FromSlash(c.source))
+			writeFile(t, source, "now in a directory")
+			mustDeploy(t, cfg)
+
+			if content, err := os.ReadFile(source); err != nil || string(content) != "now in a directory" {
+				t.Fatalf("the deploy changed the layer's own file: %q (err %v)", content, err)
+			}
+			if info, err := os.Lstat(filepath.Join(home, ".tool")); err != nil || !info.IsDir() {
+				t.Fatalf(".tool is not a directory after the deploy (err %v)", err)
+			}
+			assertLinksTo(t, filepath.Join(home, filepath.FromSlash(c.source)), source)
+		})
 	}
 }

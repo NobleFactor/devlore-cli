@@ -64,7 +64,7 @@ Read on develop at `cada9bd0`, on 2026-12-20 and 2026-12-22.
 
 A scope with departures and no files gets a graph of removals alone. A failed removal fails its scope, which unwinds as it does for a failed link. Deploy leaves a departure that isn't as writ made it. Under `--allow-dirty`, it also leaves one whose source is still a file in its layer's working tree, because the plan comes from the pinned commit.
 
-Pre-flight ignores a file that it reaches only through a link the deploy removes.
+A removal joins the graph of its recorded target root, whatever name the record gives the scope. It therefore runs before that graph places anything under the root. Pre-flight ignores a file that it reaches only through a link the same graph removes.
 
 A deploy judges only the directories it reads. It leaves the files, and the entries, of a layer that isn't configured and of a directory named for an extra segment it leaves unset. `writ deploy` has no flag that names a scope, so it judges both scopes of every layer it reads. Projects need no check: a deploy selects every project the record holds.
 
@@ -141,7 +141,7 @@ Each row names its test and the defect that turns it red. The new tests cover de
 | 9 | A failed removal unwinds its scope and keeps every entry, and the next deploy removes the file | `TestExecute_AFailedRemovalKeepsTheRecord` | integration, deploy | a failed removal drops its entry |
 | 10 | A record with no `carried` key, as a build of develop writes it: the next deploy under `stop` refuses nothing and removes nothing | `TestExecute_ReadsARecordWithNoCarriedEntries` | integration, deploy | writ refuses its own links, as in #864 |
 | 11 | A deploy leaves the files and the entries of a layer it doesn't read, and of a segment it leaves unset | `TestBuildGraphs_JudgesOnlyWhatItReads` | integration, plan | it removes a file from a directory it didn't read |
-| 12 | A file becomes a directory of the same name: the deploy succeeds, and changes nothing in the layer | `TestExecute_ADepartedLinkGivesWayToADirectory` | integration, deploy | pre-flight refuses, or a write follows the old link into the layer |
+| 12 | A file becomes a directory of the same name, with a file at any depth and whatever name the record gives the scope: the deploy succeeds, and changes nothing in the layer | `TestExecute_ADepartedLinkGivesWayToADirectory` | integration, deploy | pre-flight refuses, or a write follows the old link into the layer |
 | 13 | A deploy under `stop` accepts the secret it decrypted | `TestExecute_RedeploysOverItsOwnCopy` | integration, deploy | the trace holds no digest |
 | 14 | A directory that a new file goes into keeps its mode when the only file in it leaves | `TestExecute_KeepsADirectoryThePlanNeeds` | integration, deploy | the deploy removes the directory and makes it again |
 | 15 | The layer journey, steps 3.3 to 3.5: after the move, the redeploy leaves no dangling link, and the record names none of the links it removed | `TestWritLayerJourneyScenario_Part3_Move` | scenario, on six platforms in CI | the old links remain, on disk or in the record |
@@ -159,14 +159,14 @@ No test covers these cases:
 
 ## 7. Migration Path
 
-No code reads an older format. The lifetime document gains one optional key, `carried`. A record that a build of develop wrote has none, and it reads without conversion. On 2026-12-22 the changed build deployed over a store that a build of develop had written. It refused nothing and removed nothing the plan still named. Two sources then left, and the next deploy removed their files.
+No code reads an older format. The lifetime document gains one optional key, `carried`. A record that a build of develop wrote has none, and it reads without conversion. On 2026-12-22 a build of develop deployed three layers, which it recorded under the scope name `home`. The personal layer then moved its files and turned one into a directory, and the changed build deployed over that record. It refused nothing, placed 36 links, removed 18, and left none dangling. `reconcile` reported all 36 as linked, and the layer kept its own files.
 
 On the Owner's Mac, the first deploy with this change does the following:
 
 1. Accepts every link the current lifetime holds, as develop does.
 2. Removes each file that lifetime holds and the plan doesn't name, if it stands as writ made it, and lists it.
 3. Misses a link that an earlier deploy dropped from the record. Phase 7 finds those.
-4. Records each scope as `Home` or `System`. The record it replaces names them in lower case, so this one deploy removes files in a graph of their own, after the others.
+4. Records each scope as `Home` or `System`. The record it replaces names them in lower case, which changes nothing: a removal joins the graph of its target root.
 
 A secret that a build of develop decrypted has no digest in its record. `stop` refuses to replace it, as on develop, and a deploy that stops planning it leaves it. One deploy with `--conflict=replace` records its digest. The layers on the Owner's Mac held no encrypted file on 2026-12-22.
 

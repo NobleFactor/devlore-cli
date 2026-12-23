@@ -104,19 +104,19 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 
 	build := &BuildResult{Collisions: result.Collisions}
 	build.Departures, build.Carried = classifyRecord(cfg, pin, record, result.Files)
-	removals := removalsByScope(build.Departures)
+	removals := removalsByRoot(build.Departures)
 
 	if len(cfg.LayerSources) == 0 {
-		if len(result.Files) > 0 || len(result.Manifests) > 0 || len(removals[""]) > 0 {
+		if len(result.Files) > 0 || len(result.Manifests) > 0 || len(removals[cfg.TargetRoot]) > 0 {
 			graph, duplicates, deferred, err := buildScopeGraph(
-				ctx, cfg, pin, "", cfg.TargetRoot, nil, result.Files, result.Manifests, removals[""])
+				ctx, cfg, pin, "", cfg.TargetRoot, nil, result.Files, result.Manifests, removals[cfg.TargetRoot])
 			if err != nil {
 				return nil, err
 			}
 			build.Graphs = append(build.Graphs, graph)
 			build.Duplicates, build.Deferred = duplicates, deferred
 		}
-		delete(removals, "")
+		delete(removals, cfg.TargetRoot)
 		graphs, err := planRemovalScopes(ctx, cfg, pin, removals)
 		if err != nil {
 			return nil, err
@@ -146,10 +146,11 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	slices.Sort(scopes)
 
 	for _, scope := range slices.Compact(scopes) {
+		targetRoot := scopeTargetRoots[scope]
 		graph, duplicates, deferred, err := buildScopeGraph(
 			ctx, cfg, pin,
-			scope, scopeTargetRoots[scope],
-			scopeLayers(cfg.LayerSources, scope), filesByScope[scope], manifestsByScope[scope], removals[scope],
+			scope, targetRoot,
+			scopeLayers(cfg.LayerSources, scope), filesByScope[scope], manifestsByScope[scope], removals[targetRoot],
 		)
 		if err != nil {
 			return nil, err
@@ -157,7 +158,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 		build.Graphs = append(build.Graphs, graph)
 		build.Duplicates = append(build.Duplicates, duplicates...)
 		build.Deferred = append(build.Deferred, deferred...)
-		delete(removals, scope)
+		delete(removals, targetRoot)
 	}
 
 	graphs, err := planRemovalScopes(ctx, cfg, pin, removals)
@@ -366,7 +367,7 @@ func buildScopeGraph(
 	scope, targetRoot string, layers []string, files, manifests []*tree.FileEntry, removals []readback.Entry,
 ) (*op.Graph, []Duplicate, []Deferred, error) {
 
-	runRoot := runRootFor(cfg, targetRoot, files, removals)
+	runRoot := runRootFor(cfg, targetRoot, files)
 
 	spec := deploySpec(runRoot, cfg.DryRun, cfg.Conflict)
 
@@ -578,25 +579,26 @@ func planChains(provider *plan.Provider, chains []*tree.FileEntry, data, fileMet
 
 // planRemovalScopes plans a graph of removals alone for each scope that has files to remove and nothing to deploy.
 //
-// Such a scope's last file left (#960). Each graph is confined to its entries' recorded target root.
+// Such a scope's last file left (#960). Each graph is confined to its entries' recorded target root, and takes the
+// scope name of the first.
 //
 // Parameters:
 //   - `ctx`: the planning context.
 //   - `cfg`: the resolved deploy configuration.
 //   - `pin`: the layer-pinning results for the annotation bag.
-//   - `removals`: the entries to remove, by recorded scope; the scopes that got a graph with files are gone.
+//   - `removals`: the entries to remove, by target root; the roots that got a graph with files are gone.
 //
 // Returns:
-//   - `[]*op.Graph`: one graph per scope, in scope order.
+//   - `[]*op.Graph`: one graph per target root, in root order.
 //   - `error`: non-nil when any scope's planning fails.
 func planRemovalScopes(
 	ctx context.Context, cfg *Config, pin *PinInfo, removals map[string][]readback.Entry,
 ) ([]*op.Graph, error) {
 
 	var graphs []*op.Graph
-	for _, scope := range slices.Sorted(maps.Keys(removals)) {
-		entries := removals[scope]
-		graph, _, _, err := buildScopeGraph(ctx, cfg, pin, scope, entries[0].TargetRoot, nil, nil, nil, entries)
+	for _, targetRoot := range slices.Sorted(maps.Keys(removals)) {
+		entries := removals[targetRoot]
+		graph, _, _, err := buildScopeGraph(ctx, cfg, pin, entries[0].Scope, targetRoot, nil, nil, nil, entries)
 		if err != nil {
 			return nil, err
 		}
@@ -605,21 +607,18 @@ func planRemovalScopes(
 	return graphs, nil
 }
 
-// runRootFor computes the confinement root for one scope.
-//
-// It is the deepest common ancestor of the scope's target root, every entry's source, and every removal's recorded
-// target root. The run reads sources, writes targets, and removes and prunes up to a recorded root, so the root must
-// span them all: typically $HOME, degrading toward "/" only when the trees genuinely span that far.
+// runRootFor computes the confinement root for one scope: the deepest common ancestor of the scope's target
+// root and every entry's source (the run reads sources and writes targets, so the root must span both;
+// typically $HOME, degrading toward "/" only when the trees genuinely span that far).
 //
 // Parameters:
 //   - `cfg`: the deploy configuration (single-source fallback root).
 //   - `targetRoot`: the scope's target root.
 //   - `files`: the scope's tree entries.
-//   - `removals`: the scope's recorded entries to remove.
 //
 // Returns:
-//   - `string`: the deepest directory containing the target root, every source and every removal's target root.
-func runRootFor(cfg *Config, targetRoot string, files []*tree.FileEntry, removals []readback.Entry) string {
+//   - `string`: the deepest directory containing the target root and every source.
+func runRootFor(cfg *Config, targetRoot string, files []*tree.FileEntry) string {
 
 	root := filepath.Clean(targetRoot)
 
@@ -632,9 +631,6 @@ func runRootFor(cfg *Config, targetRoot string, files []*tree.FileEntry, removal
 		if f.Origin != "" && f.Origin != f.Source {
 			root = CommonAncestor(root, filepath.Dir(f.Origin))
 		}
-	}
-	for i := range removals {
-		root = CommonAncestor(root, removals[i].TargetRoot)
 	}
 
 	return root
