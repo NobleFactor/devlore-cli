@@ -63,6 +63,8 @@ writ deploy --conflict=skip noblefactor
 
 Every policy updates writ's own files. With `skip`, writ neither places nor records anything at a target it leaves, so no later deploy takes your file for writ's own.
 
+The directory that a file goes into is a target too. If you keep that directory elsewhere and link it back, your link is in the way: `stop` names it, `skip` leaves out the files that go into it, and `replace` archives your link and makes a directory in its place.
+
 ### Files a deploy stops placing
 
 When a file leaves a layer, the next deploy removes the link or the copy writ placed for it, and each directory the removal leaves empty. The same goes for the files of a layer you unset, and of a custom segment you leave out of this deploy. Writ removes a file only while it stands as writ made it, and archives it to the recovery site, `~/.devlore/recovery`, first. The deploy lists what it removes, and `--dry-run` shows it beforehand.
@@ -70,7 +72,10 @@ When a file leaves a layer, the next deploy removes the link or the copy writ pl
 A deploy doesn't remove these files:
 
 - A file you changed: a link you re-pointed or replaced, or a copy you edited. The deploy lists it, and writ stops tracking it.
+- A file in a directory that you moved and linked back, if the link is absolute or leads out of your home. Writ can't follow such a link. The deploy lists the file, and writ stops tracking it.
 - With `--allow-dirty`, a file whose source you haven't committed yet, such as one you just adopted.
+
+When writ removes the last file in a directory you keep elsewhere, it leaves your link to that directory in place.
 
 Deploy refuses to run while it can't read a registered layer, because its folder moved, for example. It names the layer. Bring the folder back, or [unset the layer](/guides/writ/repositories/#registering-repositories).
 
@@ -123,7 +128,7 @@ The six words, and the command that repairs each:
 
 | State | Meaning | Repair |
 |-------|---------|--------|
-| `linked` | The symlink is as recorded and its referent's content is as recorded | — |
+| `linked` | The symlink is as recorded, and leads to a file or a directory that exists | — |
 | `copied` | The copied file is as recorded and its source's content is as recorded | — |
 | `absent` | The record says a target is there and it is not | `writ deploy` |
 | `changed` | The target is there but is not what the record says: not the recorded symlink, or a copy whose content moved | `writ deploy` for a link; `writ upgrade --force` for a copy |

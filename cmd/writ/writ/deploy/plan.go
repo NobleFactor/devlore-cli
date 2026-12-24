@@ -59,9 +59,10 @@ type BuildResult struct {
 	// (#960).
 	Departures []Departure
 
-	// Occupied are the planned targets with something in the way that writ didn't make, or that the user changed since, in
-	// target order. A deploy under `stop` refuses over them, and one under `skip` leaves them out of its graphs (#1262).
-	// One under `replace` archives whatever is in its way, and lists none.
+	// Occupied are the paths a deploy can't use, because something is in the way that writ didn't make, or that the user
+	// changed since, in order. Under `stop` they're the occupants, and the deploy refuses over them (#831). Under `skip`
+	// they're the targets it leaves out of its graphs (#1262). One under `replace` archives whatever is in its way, and
+	// lists none.
 	Occupied []string
 }
 
@@ -119,8 +120,10 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 	filesByScope := make(map[string][]*tree.FileEntry)
 	for _, f := range result.Files {
 		targetRoot := scopeTargetRoots[f.TargetName]
-		if cfg.Conflict == op.ConflictStop && isOccupied(f.Target, removals[targetRoot], record) {
-			build.Occupied = append(build.Occupied, f.Target)
+		if cfg.Conflict == op.ConflictStop {
+			if occupant := occupantOf(f, targetRoot, removals[targetRoot], record); occupant != "" {
+				build.Occupied = append(build.Occupied, occupant)
+			}
 		}
 		if cfg.Conflict == op.ConflictSkip && isSkipped(f, targetRoot, removals[targetRoot], record) {
 			build.Occupied = append(build.Occupied, f.Target)
@@ -129,6 +132,7 @@ func BuildGraphs(ctx context.Context, cfg *Config, pin *PinInfo, record *readbac
 		filesByScope[f.TargetName] = append(filesByScope[f.TargetName], f)
 	}
 	slices.Sort(build.Occupied)
+	build.Occupied = slices.Compact(build.Occupied) // Files that go into one directory share an occupant.
 
 	// Manifests group by scope the same way, keeping the contribution order [tree.BuildResult.Manifests] put them
 	// in (#814).
@@ -395,7 +399,7 @@ func buildScopeGraph(
 			}
 		}
 
-		if err := planDirectories(provider, parentDirectories(cfg.Conflict, files, removals)); err != nil {
+		if err := planDirectories(provider, parentDirectories(files)); err != nil {
 			return nil, err
 		}
 
@@ -434,35 +438,19 @@ func buildScopeGraph(
 
 // parentDirectories lists the directories that files go into, each once, in path order.
 //
-// Under `skip`, it leaves out a directory that the user linked elsewhere, unless the graph removes the link first. The
-// run would archive the link and make a directory in its place (#822), and it can place the file through the link
-// (#1262).
-//
 // Parameters:
-//   - `policy`: the deploy's --conflict policy.
 //   - `files`: the scope's tree entries.
-//   - `removals`: the entries whose files the scope's graph removes.
 //
 // Returns:
 //   - `[]string`: the directories to make.
-func parentDirectories(policy op.ConflictPolicy, files []*tree.FileEntry, removals []readback.Entry) []string {
+func parentDirectories(files []*tree.FileEntry) []string {
 
 	directories := make([]string, 0, len(files))
 	for _, f := range files {
 		directories = append(directories, filepath.Dir(f.Target))
 	}
 	slices.Sort(directories)
-	directories = slices.Compact(directories)
-
-	if policy != op.ConflictSkip {
-		return directories
-	}
-
-	return slices.DeleteFunc(directories, func(directory string) bool {
-		info, err := os.Lstat(directory)
-		return err == nil && !info.IsDir() &&
-			!slices.ContainsFunc(removals, func(entry readback.Entry) bool { return entry.Target == directory })
-	})
+	return slices.Compact(directories)
 }
 
 // planDirectories plans one `file.mkdir` per directory.

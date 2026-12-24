@@ -27,6 +27,7 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/pkg/application"
 	"github.com/NobleFactor/devlore-cli/pkg/assert"
+	"github.com/NobleFactor/devlore-cli/pkg/fsroot"
 	"github.com/NobleFactor/devlore-cli/pkg/iox"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/encryption"
@@ -82,9 +83,10 @@ type Entry struct {
 //
 // A link is as recorded when the target is a symlink whose literal endpoint, absolutized against the target's own
 // directory, is the recorded source -- whether or not that source still exists, so a link that dangles because its
-// source moved between layers is still writ's own. A copy is as recorded when the target's content digest is the
-// recorded as-deployed digest. Neither side is resolved: the source is never consulted, and a record that carries
-// no digest for a copy cannot vouch for it.
+// source moved between layers is still writ's own. The target's own directory is the one that holds the link, as the
+// system reads it ([fsroot.Follow], #1265); a link whose directory the user moved out of the target root is not as
+// recorded. A copy is as recorded when the target's content digest is the recorded as-deployed digest. Neither side
+// is resolved: the source is never consulted, and a record that carries no digest for a copy cannot vouch for it.
 //
 // Returns:
 //   - `bool`: true when the occupant matches what the record wrote.
@@ -100,7 +102,11 @@ func (e Entry) AsRecorded() bool {
 			return false
 		}
 		if !filepath.IsAbs(endpoint) {
-			endpoint = filepath.Join(filepath.Dir(e.Target), endpoint)
+			directory, err := fsroot.Follow(e.TargetRoot, filepath.Dir(e.Target))
+			if err != nil {
+				return false
+			}
+			endpoint = filepath.Join(directory, endpoint)
 		}
 		return filepath.Clean(endpoint) == filepath.Clean(e.Source)
 	}

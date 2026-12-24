@@ -21,6 +21,13 @@ import (
 )
 
 // deployFixture runs one real deploy: a plain link at the target root and a template nested under .config/app.
+//
+// Parameters:
+//   - `t`: the test.
+//
+// Returns:
+//   - `sourceRoot`: the root of the sources, which holds the project myproj.
+//   - `targetRoot`: the target root of the deploy.
 func deployFixture(t *testing.T) (sourceRoot, targetRoot string) {
 
 	t.Helper()
@@ -114,6 +121,39 @@ func TestExecute_PruneRemovesEmptyParents(t *testing.T) {
 	}
 	if _, err := os.Stat(targetRoot); err != nil {
 		t.Errorf("target root itself was pruned: %v", err)
+	}
+}
+
+// TestExecute_PruneKeepsTheUsersLink proves that --prune leaves a link to a directory that the user keeps elsewhere
+// (#1264).
+//
+// The user moves a directory that writ made and links it back. The directories that writ's files leave empty go, and
+// the user's link and directory stay.
+func TestExecute_PruneKeepsTheUsersLink(t *testing.T) {
+
+	_, targetRoot := deployFixture(t)
+	link, kept := filepath.Join(targetRoot, ".config"), filepath.Join(targetRoot, "kept")
+	if err := os.Rename(link, kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("kept", link); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := decommission.Execute(context.Background(),
+		&decommission.Config{Projects: []string{"myproj"}, Prune: true})
+	if err != nil {
+		t.Fatalf("Execute --prune: %v", err)
+	}
+
+	if _, err := os.Lstat(filepath.Join(kept, "app")); !os.IsNotExist(err) {
+		t.Errorf("kept/app survives --prune (err %v)", err)
+	}
+	if endpoint, err := os.Readlink(link); err != nil || endpoint != "kept" {
+		t.Errorf(".config leads to %q (err %v), want the user's link left as it was", endpoint, err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("the user's directory: %v, want it left", err)
 	}
 }
 

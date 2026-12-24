@@ -25,6 +25,14 @@ import (
 var fixtureSegments = segment.Segments{{Name: "OS", Value: "Darwin"}}
 
 // deployFixture runs one real deploy (a plain link and a template) and returns the roots and template source.
+//
+// Parameters:
+//   - `t`: the test.
+//
+// Returns:
+//   - `sourceRoot`: the root of the sources, which holds the project myproj.
+//   - `targetRoot`: the target root of the deploy.
+//   - `templateSource`: the path of the template's source.
 func deployFixture(t *testing.T) (sourceRoot, targetRoot, templateSource string) {
 
 	t.Helper()
@@ -68,11 +76,22 @@ func deployFixture(t *testing.T) (sourceRoot, targetRoot, templateSource string)
 }
 
 // reconcileConfig returns the baseline reconcile configuration for the fixture.
+//
+// Returns:
+//   - `*reconcile.Config`: the configuration, with the fixture's segments.
 func reconcileConfig() *reconcile.Config {
 	return &reconcile.Config{Segments: fixtureSegments}
 }
 
-// entryFor finds the report entry for a target.
+// entryFor finds the report entry for a target, and fails the test when there is none.
+//
+// Parameters:
+//   - `t`: the test.
+//   - `report`: the report to look in.
+//   - `target`: the target's absolute path.
+//
+// Returns:
+//   - `reconcile.Entry`: the target's entry.
 func entryFor(t *testing.T, report *reconcile.Report, target string) reconcile.Entry {
 
 	t.Helper()
@@ -221,6 +240,49 @@ func TestBuildReport_Classifications(t *testing.T) {
 	}
 	if dangling := entryFor(t, report, rendered); dangling.State != reconcile.StateDangling || dangling.Repair != "writ deploy" {
 		t.Errorf("dangling copy = %+v, want dangling with repair 'writ deploy'", dangling)
+	}
+}
+
+// TestBuildReport_LinksToDirectories proves that a deployed link to a directory is linked, and dangling only when the
+// directory is gone (#1263).
+//
+// The layer ships links of its own, as the base layer does for the skills of each agent's host.
+func TestBuildReport_LinksToDirectories(t *testing.T) {
+
+	sourceRoot, targetRoot, _ := deployFixture(t)
+	shared := filepath.Join(filepath.Dir(sourceRoot), "shared")
+	for _, name := range []string{"stays", "goes"} {
+		if err := os.MkdirAll(filepath.Join(shared, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(shared, name), filepath.Join(sourceRoot, "myproj", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	redeploy := &deploy.Config{
+		Registry:   lorepackage.New("test", nil, t.TempDir()),
+		SourceRoot: sourceRoot,
+		TargetRoot: targetRoot,
+		Projects:   []string{"myproj"},
+		Segments:   fixtureSegments,
+	}
+	if _, err := deploy.Execute(context.Background(), redeploy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(shared, "goes")); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := reconcile.BuildReport(context.Background(), reconcileConfig())
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	for name, want := range map[string]reconcile.State{
+		"stays": reconcile.StateLinked, "goes": reconcile.StateDangling,
+	} {
+		if entry := entryFor(t, report, filepath.Join(targetRoot, name)); entry.State != want {
+			t.Errorf("the link to %s is %s, want %s", name, entry.State.Label(), want.Label())
+		}
 	}
 }
 

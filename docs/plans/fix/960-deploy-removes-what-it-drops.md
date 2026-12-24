@@ -11,20 +11,26 @@ documents:
     path: docs/architecture/4.5-fsroot-variants.md
   - kind: Design of the scopes
     path: docs/architecture/2.4-hermeticity-guarantees.md
+  - kind: Design of the file provider
+    path: docs/architecture/3.5.4-file-provider.md
 ---
 
 # Plan: deploy removes what it stops planning
 
 ## 1. Summary
 
-When a file leaves its layer, the next `writ deploy` removes the link or the copy writ placed for it, if it stands as writ made it. It does the same for the files of a layer the user unset. On develop at `cada9bd0` the file drops out of the record while its link stays on disk, and a later deploy refuses writ's own link as foreign. One pull request, on `fix/960-deploy-removes-what-it-drops`, makes the change and closes four issues:
+When a file leaves its layer, the next `writ deploy` removes the link or the copy writ placed for it, if it stands as writ made it. It does the same for the files of a layer the user unset. On develop at `cada9bd0` the file drops out of the record while its link stays on disk, and a later deploy refuses writ's own link as foreign. One pull request, on `fix/960-deploy-removes-what-it-drops`, makes the change and closes eight issues:
 
 1. [#960](https://github.com/NobleFactor/devlore-cli/issues/960): deploy leaves the links of removed sources on disk, and drops them from the record.
 2. [#1256](https://github.com/NobleFactor/devlore-cli/issues/1256): deploy leaves the files of a layer the user unset, and can't tell that layer from one whose folder is missing.
 3. [#1257](https://github.com/NobleFactor/devlore-cli/issues/1257): deploy records a scope as `home` or `system`, and its name is `Home` or `System`.
 4. [#1262](https://github.com/NobleFactor/devlore-cli/issues/1262): under `--conflict=skip`, deploy leaves writ's own old files in place, and records files it didn't place.
+5. [#1263](https://github.com/NobleFactor/devlore-cli/issues/1263): `reconcile` calls every link to a directory dangling.
+6. [#1264](https://github.com/NobleFactor/devlore-cli/issues/1264): removing the last file below a directory that the user linked elsewhere deletes the user's link.
+7. [#1265](https://github.com/NobleFactor/devlore-cli/issues/1265): a link that writ places through a linked directory can lead nowhere, and the record vouches for it.
+8. [#831](https://github.com/NobleFactor/devlore-cli/issues/831): under `stop`, deploy doesn't see what stands where a directory goes, and replaces a link that the user has there.
 
-The change is in deploy, and in the lifetime that deploy writes. The other commands work as they do on develop. [5.1-reconciliation.md](../../architecture/5.1-reconciliation.md) states the rules, in "Lifetimes are generations," "What deploy removes" and "What `--conflict=skip` leaves." They reverse Requirement 2 of [883-moved-file-repointed.md](883-moved-file-repointed.md): "deploy replaces the record, not the disk."
+Most of the change is in deploy, and in the lifetime that deploy writes. The fixes for #1263, #1264 and #1265 are in code that the commands share: the file provider, the record's own judgment, and `reconcile`. Apart from them, the other commands work as they do on develop. [5.1-reconciliation.md](../../architecture/5.1-reconciliation.md) states the rules, in "Lifetimes are generations," "What deploy removes," "What `--conflict=skip` leaves" and "Reconcile's words." They reverse Requirement 2 of [883-moved-file-repointed.md](883-moved-file-repointed.md): "deploy replaces the record, not the disk."
 
 ## Issue 960
 
@@ -70,25 +76,43 @@ Issue #1257 is a bug that the technical review and the standards audit both foun
 
 Issue #1262 is a bug that the Developer found on 2026-12-23, while answering a question of the technical review. Under `--conflict=skip`, deploy left a link dead when its source moved to another layer, and it recorded the user's own file as writ's. With the removal that this change adds, a later deploy would then have taken that file away. The Owner's Mac needs `skip`, because the default policy refuses four system files there ([#1253](https://github.com/NobleFactor/devlore-cli/issues/1253)), so links like the ones #960 describes would have stayed dead on it. Requirement 8 fixes the bug, and rows 12 and 17 to 21 of the test plan cover it.
 
+## Issue 831
+
+Issue #831 is a bug of 2026-09-06. The contract of `--conflict=stop` is to refuse and to name everything in the way, and pre-flight looks only at files. [#822](https://github.com/NobleFactor/devlore-cli/issues/822) made the file provider obey the policy for a directory, so a deploy under `stop` no longer fails there. It archives the user's link and says nothing. An earlier version of this change took what develop does under `skip` for the rule, and placed files through the user's link. On 2026-12-23 the Owner asked: "are you sure that the code is right and the design is wrong?" The design is right, so the code now follows it. Requirement 8 covers the bug, and row 19 of the test plan.
+
+## Issue 1263
+
+Issue #1263 is a bug that `writ reconcile` showed on the Owner's Mac on 2026-12-23. It calls every link to a directory `dangling`. The base layer ships 20 of them, for the skills of the agents' hosts, so `reconcile` would exit 1 on that Mac after every deploy, and Goal 1 couldn't hold there. Requirement 10 fixes the bug, and row 26 of the test plan covers it.
+
+## Issue 1264
+
+Issue #1264 is a bug that the technical review found on 2026-12-23. A user can keep a directory elsewhere and link it back. When writ removes the last file below that directory, it deletes the user's link as though the link were an empty directory. On develop only `writ decommission --prune` does this. The removals that this change adds would have brought it to every deploy. Past an absolute link, they would also have failed the whole scope, on every deploy. Requirement 1 covers both, and so do rows 22 and 23 of the test plan.
+
+## Issue 1265
+
+Issue #1265 is a bug that the technical review found on 2026-12-23. Writ stores a link's path relative to the directory that the target's path names. The system reads it from the directory that holds the link. Those are two directories when the path goes through a link, and unless they sit equally deep, the link leads nowhere. On a Mac that reaches every link below `/etc`, which is itself a link to `private/etc`. Requirement 9 fixes the bug, and rows 24, 25 and 27 of the test plan cover it.
+
 ## 2. Goals
 
 1. **Converge.** After a source leaves its layer or moves to another one, the next deploy that runs brings writ's files into line, and `writ reconcile` then exits 0. That holds under every `--conflict` policy. The exception is a file writ can't archive, such as a system file on a Mac, which [#1260](https://github.com/NobleFactor/devlore-cli/issues/1260) covers.
-2. **Leave the user's files alone.** Deploy leaves a file the user made or changed, and reports it, unless the user asks for `--conflict=replace`.
+2. **Leave the user's files alone.** Deploy leaves a file the user made or changed, and reports it, unless the user asks for `--conflict=replace`. No removal deletes a link that the user made to a directory.
 3. **Keep the record true.** An entry leaves the record when writ removes its file, or when a deploy finds the file changed or gone. A scope that fails drops nothing. The record holds a file only if writ placed it, or if it already was the link that writ would make.
 
 ## 3. Current State
 
-Read on develop at `cada9bd0`, from 2026-12-20 to 2026-12-23.
+Read on develop at `cada9bd0`, in the four days up to 2026-12-23.
 
 | Component | Status | Notes |
 | --- | --- | --- |
 | `deploy.BuildGraphs` (`plan.go:72`) | ❌ | plans only what the layers hold; nothing handles a file the plan dropped |
-| `deploy.preflightConflicts` (`deploy.go:280`) | ⚠️ | reads the replaced record only under `stop` (line 282); under `skip`, the run leaves writ's own old files, and the record holds files writ didn't place |
+| `deploy.preflightConflicts` (`deploy.go:280`) | ⚠️ | reads the replaced record only under `stop` (line 282), and looks at files alone, so the run archives a link that stands for a directory; under `skip`, the run leaves writ's own old files, and the record holds files writ didn't place |
 | `deploy.runRootFor` (`plan.go:559`) | ⚠️ | spans the layers, so with a layer outside the home writ archives outside the home, or fails |
 | `cli.Lifetime` (`lifetime.go:76`) | ⚠️ | holds its own runs only, so a scope that fails drops its entries |
 | `getConfiguredRepo` (`commands.go:305`) | ⚠️ | leaves out a registered layer whose folder is missing, and says nothing |
 | `encryption.DecryptSopsFile` (`provider.go:70`) | ❌ | records no digest of the file it writes, so `stop` refuses writ's own secret; it also writes past the `--conflict` policy, so under `skip` a secret overwrites the user's file |
-| `reconcile.classifyLink` | ⚠️ | names `writ deploy` as the repair for `dangling`, and deploy leaves the link |
+| `reconcile.classifyLink` (`reconcile.go:137`) | ⚠️ | names `writ deploy` as the repair for `dangling`, and deploy leaves the link; calls every link to a directory `dangling` |
+| `file.pruneEmptyParents` (`provider.go:2523`) | ⚠️ | removes the parents that a removal empties, and a link to a directory along with them |
+| `file.symlink` (`provider.go:2369`), `readback.Entry.AsRecorded` | ⚠️ | count a link's path from the directory in the target's path, not from the one that holds the link |
 | layer journey, step 3.3 (`scenario_layer_journey_test.go:1125`) | ⚠️ | asserts that the old links remain (#845) |
 
 ## 4. Requirements
@@ -100,12 +124,12 @@ Read on develop at `cada9bd0`, from 2026-12-20 to 2026-12-23.
 1. Claims the kind writ placed, so it refuses a file that changes kind after planning.
 2. Tolerates a file that's already gone.
 3. Archives the file to the recovery site.
-4. Prunes the directories it empties, up to the target root or to a directory the plan places a file under.
+4. Prunes the directories it empties, up to the target root or to a directory the plan places a file under. It stops at a link to a directory, and leaves the link.
 5. Runs before the directories and links of its target root, so a file can become a directory of the same name.
 
 A removal joins the graph of its recorded target root, whatever name the record gives the scope. A target root with departures and no files gets a graph of removals alone. Deploy doesn't take a file for an occupant if it reaches the file only through a link the same graph removes.
 
-Deploy leaves a departure that isn't as writ made it, and reports it. Under `--allow-dirty`, it also leaves one whose source is in its layer's working tree and not in the pinned commit, because the plan comes from that commit. A failed removal fails its scope, which unwinds as it does for a failed link.
+Deploy leaves a departure that isn't as writ made it, and reports it. It does the same with one that stands past a link that no run follows, which is an absolute link or one that leads out of the target root. Under `--allow-dirty`, it also leaves one whose source is in its layer's working tree and not in the pinned commit, because the plan comes from that commit. A failed removal fails its scope, which unwinds as it does for a failed link.
 
 ### Requirement 2: a lifetime refers to the runs that made what stands
 
@@ -123,7 +147,7 @@ Deploy lists the files it removes and the files it leaves, with the reason, and 
 
 ### Requirement 4: the words
 
-5.1 and its status file state the rules, what each command does with a file whose source left its layer, what a lifetime refers to, and what `--conflict=skip` leaves. The documents of the [file provider](../../architecture/3.5.4-file-provider.md) and the [encryption provider](../../architecture/3.5.13-encryption-provider.md), the guides to [managing environments](../../guides/writ/manage-environments.md) and [repositories](../../guides/writ/repositories.md), and the help of `deploy` and `repo unset` agree with it.
+5.1 and its status file state the rules, what each command does with a file whose source left its layer, what a lifetime refers to, and what `--conflict=skip` leaves. The documents of the [file provider](../../architecture/3.5.4-file-provider.md) and the [encryption provider](../../architecture/3.5.13-encryption-provider.md), the guides to [managing environments](../../guides/writ/manage-environments.md) and [repositories](../../guides/writ/repositories.md), and the help of `deploy` and `repo unset` agree with it. So do the [system model](../../architecture/1-system-model.md), the design of [graphs and traces](../../architecture/5-graph-trace-integrity.md) and the [command-line design](../../architecture/10-command-line-interface.md), where they say what `deploy` does and what `reconcile` reads.
 
 ### Requirement 5: a run records the digest of a secret it decrypts
 
@@ -149,9 +173,27 @@ The `--conflict` policy decides only about a target with something in its way th
 1. Updates writ's own unmodified files, as it does by default.
 2. Leaves a target out of its plan when something else stands there, or stands where the target's directory goes. No run touches what stands there, and the record doesn't hold the target.
 3. Keeps in its plan a link that already is the one it would make, and records it.
-4. Places its files through a directory that the user linked elsewhere, if the run can follow the link. A run stays inside its root, so it follows no absolute link, and none that leads out of the root.
 
-Every run replaces what it meets at a target, because the policy has decided before the run starts. Under `stop` and `replace`, deploy does what it does on develop.
+What's in the way is the same under every policy. The contract of [#822](https://github.com/NobleFactor/devlore-cli/issues/822) says:
+
+```text
+What the occupant is — a file, a directory, a live link, a dangling link — does
+not enter into it. "It exists" is the whole test.
+```
+
+The directory that a file goes into is a target too. So a link at that directory's path is in the way, also when it leads to a directory. `skip` leaves out the files that go into it. `stop` refuses and names the link, where develop archives it and says nothing (#831). `replace` archives it, as on develop. A link higher up the path isn't at a target, and the run follows it if it can. A run stays inside its root, so it follows no absolute link, and none that leads out of the root.
+
+Every run replaces what it meets at a target, because the policy has decided before the run starts.
+
+### Requirement 9: a link leads to its source, wherever its directory is
+
+The file provider stores a link's path relative to the directory that holds the link, not the one that the target's path names when it goes through another link. It reads the path back the same way, and so does `readback.Entry.AsRecorded`. `fsroot.Follow` finds the directory for all three, and refuses one outside the root. Nothing changes for a link in an ordinary directory.
+
+A link that stopped leading to its source because the user moved its directory is then no longer as writ made it. `reconcile` calls it `changed`, and deploy treats it like any other file the user changed.
+
+### Requirement 10: `reconcile` calls a link to a directory `linked`
+
+`reconcile.classifyLink` asks whether the link leads to something, and no longer reads what it leads to. It read the content to compare it with a recorded digest, and the record holds none for the source of a link: in 5.1, `stale` is a copy's word.
 
 ## 5. Implementation Phases
 
@@ -167,7 +209,8 @@ Every run replaces what it meets at a target, because the policy has decided bef
 
 - [x] Requirements 1, 3, 5, 6 and 7, with test rows 1 to 14.
 - [x] The names `Home` and `System` for the scopes deploy records (#1257), with test row 16.
-- [x] Requirement 8 (#1262), with test rows 12 and 17 to 21.
+- [x] Requirement 8 (#831, #1262), with test rows 12, 17 to 21, 27 and 28.
+- [x] Requirements 9 and 10, and the rules on links to directories in Requirement 1 (#1263, #1264, #1265), with test rows 22 to 27.
 
 ### Phase 4: The scenario
 
@@ -202,7 +245,7 @@ The Owner does the first three steps once per machine, in this order. On the Own
 
 ## 6. Test Plan
 
-Each row names its test and the defect that turns it red. The new tests cover deploy and the record. An existing test of `adopt` gains one assertion (row 16). In the tests of the other commands, only the names of the scopes change. Each test in `departure_integration_test.go` and `occupant_integration_test.go` deploys from a layer that's a git repository outside the home, except the adoption in row 6, whose layer is inside it.
+Each row names its test and the defect that turns it red. The new tests cover deploy, the record, and the code that the commands share. An existing test of `adopt` gains one assertion (row 16). Each test in `departure_integration_test.go` and `occupant_integration_test.go` deploys from a layer that's a git repository outside the home, except the adoption in row 6, whose layer is inside it.
 
 | Row | What it proves | Test | Level | Fails when |
 | --- | --- | --- | --- | --- |
@@ -224,11 +267,18 @@ Each row names its test and the defect that turns it red. The new tests cover de
 | 16 | A deploy and an adoption both record the scope as `Home`, and an adoption records its target root | `TestBuildGraphs_RemovesWhatTheNewDeploymentLacks`, `TestAdopt_LeavesADeploymentRecord` | integration, plan; integration, `adopt` | one of them records `home`, or the adoption records another root |
 | 17 | Under `skip`, a deploy re-points a link whose source moved, and renders a changed template again. A deploy under `stop` then accepts both | `TestExecute_SkipUpdatesWritsOwnFiles` | integration, deploy | the deploy leaves writ's own old file |
 | 18 | Under `skip`, a deploy leaves the user's file where a link, a template or a secret goes, and one that took the place of writ's own. The record doesn't hold it, a deploy under `stop` refuses over it, and no deploy removes it when its source leaves | `TestExecute_SkipLeavesTheUsersFiles` | integration, deploy | the run overwrites the file, or the record claims it |
-| 19 | Under `skip`, a deploy leaves the user's link or file where a directory goes, and places the other files. It places a file through a link that the run can follow | `TestExecute_SkipLeavesWhatStandsForADirectory` | integration, deploy | the scope fails, or the run replaces the user's link |
+| 19 | The user has a file where a file's directory goes, or a link, whatever it leads to. `stop` refuses and names it once, `skip` leaves it alone and leaves out the files that go there, and `replace` archives it and makes the directory. Under the last two, the deploy places its other file | `TestExecute_EachPolicyWhereADirectoryGoes` | integration, deploy | a policy replaces the user's link and says nothing, places a file through it, or fails the scope |
 | 20 | Under `skip`, a scope with something in the way of every target doesn't run, and the deploy names each target | `TestExecute_SkipLeavesAScopeAlone` | integration, deploy | the scope runs, or the deploy doesn't name the target |
-| 21 | Under `skip`, a link that already is the one the deploy would make enters the record | `TestExecute_SkipRecordsTheLinkItWouldMake` | integration, deploy | the deploy takes the link for an occupant |
+| 21 | Under `skip`, a link that already is the one the deploy would make enters the record, and a link to a template doesn't, because the deploy would make a copy there | `TestExecute_SkipRecordsTheLinkItWouldMake` | integration, deploy | the deploy takes the first link for an occupant, or the second for its own |
+| 22 | The user moves a directory that writ made and links it back, and then the files in it lose their sources. Deploy removes each one that it can reach and that stands as writ made it, reports the rest, and keeps the user's link | `TestExecute_KeepsTheUsersLinkToADirectory` | integration, deploy | the removal deletes the user's link, or fails the scope past an absolute link |
+| 23 | Pruning removes the directories that a removal empties, and stops at a link to a directory, also in `writ decommission --prune` | `TestRemove_PruneKeepsALinkToADirectory`, `TestExecute_PruneKeepsTheUsersLink` | unit, file provider; integration, `decommission` | pruning deletes the link |
+| 24 | A link placed through a linked directory leads to its source, however deep the two directories sit, and a second call changes nothing. The record vouches for such a link only while it leads to its source | `TestLink_ThroughALinkedDirectory`, `TestAsRecorded_LinkInALinkedDirectory`, `TestFollow` | unit, file provider, `readback` and `fsroot` | the path counts from the directory in the target's path |
+| 25 | Under `stop`, writ's link in a real directory that lies below a linked one, as `/etc/paths.d` does on a Mac, leads to the layer's file, and the next deploy accepts it | `TestExecute_PlacesFilesBelowALinkedSystemDirectory` | integration, deploy | the link leads nowhere, or `stop` refuses it |
+| 26 | `reconcile` calls a link to a directory `linked`, and `dangling` once nothing is there | `TestBuildReport_LinksToDirectories` | integration, `reconcile` | it calls both links `dangling` |
+| 27 | A deploy follows the user's link when it stands higher up a file's path, and writ's own link there leads to the layer's file, though the user's directory sits deeper. An absolute link there is in the way | `TestExecute_ALinkAboveAFilesDirectory` | integration, deploy | writ's link leads nowhere, or the deploy takes a link that the run can follow for an occupant |
+| 28 | A deploy places files in a home that the user reaches through a link, and leaves the link alone | `TestExecute_AHomeThatIsALink` | integration, deploy | the deploy takes the home itself for an occupant, or replaces the link to it, as develop does when a layer lies outside the home |
 
-All of them pass on 2026-12-23. On the code of develop, 12 of the 14 tests in `departure_integration_test.go` fail, and 4 of the 5 in `occupant_integration_test.go`. The other three guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed`, `TestExecute_LeavesAnEditedCopy` and `TestExecute_SkipRecordsTheLinkItWouldMake`. In copies of the change with 16 of its rules taken out, the tests of rows 5, 6, 8 to 12 and 17 to 21 failed, each for its own rule.
+All of them pass on 2026-12-23. On the code of develop, 13 of the 15 tests in `departure_integration_test.go` fail, all 8 in `occupant_integration_test.go`, and all 4 new tests of the file provider, `decommission` and `reconcile`. The other two tests of deploy guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed` and `TestExecute_LeavesAnEditedCopy`. In copies of the change with its rules taken out one at a time, the tests of rows 5, 6, 8 to 12, and 17 to 28 failed, each for its own rule.
 
 These cases ran once by hand on 2026-12-22, on a Mac, with the built program and three layers outside the home:
 
@@ -254,7 +304,8 @@ No test covers these cases:
 4. A deploy that plans no file and no removal. By its code, `deploy.Execute` then writes no lifetime, so the entry of a changed or missing file stays in the record until a deploy writes one.
 5. A departure in a folder mounted from another filesystem. The archive is a rename, so the removal fails (#1260).
 6. Rows 9, 11 and 14, and the deploy test of row 5, on Windows, where a directory has no mode bits.
-7. A file that appears at a target after deploy made its plan. By its code, the run archives the file and places writ's own, under every policy.
+7. A file that appears at a target after deploy made its plan. By its code, the run archives the file and places writ's own, under every policy. A secret is the exception: the encryption provider writes over the file and archives nothing (#495).
+8. A deploy that someone ends with Ctrl-C. As on develop, no program catches the signal, so nothing rolls back, and a scope that hadn't finished can leave the record. The Owner ruled on 2026-12-23 that any exit rolls back all changes, "as if the operation never occurred." [#1266](https://github.com/NobleFactor/devlore-cli/issues/1266) carries that rule and follows this change. By that rule, a scope that succeeded also rolls back when another one fails, where this change keeps the record of each.
 
 ## 7. Migration Path
 
@@ -277,6 +328,8 @@ On the Owner's Mac, the first deploy with this change takes `--conflict=skip`, a
 
 That deploy can't repair a link that an earlier deploy dropped from the record, or one that an earlier deploy under `skip` left dead and recorded with its new source. The survey of phase 7 finds both kinds, so it comes first.
 
+A link that a build of develop placed through a linked directory can lead nowhere. With this change, the record no longer vouches for it: `reconcile` calls it `changed`, `stop` refuses it, and `skip` leaves it and names it. Delete it by hand, and the next deploy makes a good one. On 2026-12-23, no file that writ placed in the home on the Owner's Mac stood below a linked directory.
+
 Two more limits concern a copy, which is a rendered template or a decrypted secret. On 2026-12-23, neither the base layer nor the personal layer of the Owner's Mac held a source for one:
 
 1. A record that develop wrote under `skip` can hold a copy that the user made. The first deploy with this change takes that copy for writ's own, so it replaces the copy, or removes it if its source left the layer.
@@ -291,27 +344,34 @@ Two more limits concern a copy, which is a rendered template or a decrypted secr
 | `cmd/writ/writ/deploy/occupant.go` | Create | Requirement 8: what stands in a target's way |
 | `cmd/writ/writ/deploy/plan.go`, `deploy.go`, `report.go` | Modify | Requirements 1, 2, 3, 7 and 8, and the names `Home` and `System` (#1257) |
 | `cmd/internal/cli/lifetime.go` and its test | Modify | Requirement 2; rows 5 and 6 |
-| `cmd/writ/writ/readback/readback.go` | Modify | Requirement 2: the fold takes the files a reference names |
+| `cmd/writ/writ/readback/readback.go` and `as_recorded_test.go` | Modify | Requirement 2: the fold takes the files a reference names. Requirement 9: `AsRecorded`; row 24 |
+| `pkg/fsroot/fsroot.go` | Modify | Requirement 9: `Follow` |
+| `pkg/fsroot/follow_test.go` | Create | Row 24 |
+| `pkg/op/provider/file/provider.go` | Modify | Requirement 1: pruning stops at a link. Requirement 9: a link's path |
+| `pkg/op/provider/file/linked_directory_test.go` | Create | Rows 23 and 24 |
+| `cmd/writ/writ/reconcile/reconcile.go` and its test | Modify | Requirement 10; row 26 |
+| `cmd/writ/writ/decommission/decommission_integration_test.go` | Modify | Row 23 |
 | `cmd/writ/writ/adopt/batch.go`, `decommission/decommission.go`, `upgrade/upgrade.go` | Modify | Requirement 2: each run records its scope; the names of the scopes in `decommission` (#1257) |
 | `cmd/writ/writ/config.go` | Modify | Requirement 6 |
 | `cmd/writ/writ/config_test.go` | Create | Row 10 |
 | `pkg/op/provider/encryption/provider.go` | Modify | Requirement 5 |
 | `cmd/writ/writ/commands.go`, `repo_cmd.go` | Modify | Requirement 4: the help of `deploy` and `repo unset` |
-| `cmd/writ/writ/deploy/departure_integration_test.go`, `departure_plan_test.go` | Create | Rows 1 to 9, 11 to 14, and 16 |
-| `cmd/writ/writ/deploy/occupant_integration_test.go` | Create | Rows 17 to 21 |
+| `cmd/writ/writ/deploy/departure_integration_test.go`, `departure_plan_test.go` | Create | Rows 1 to 9, 11 to 14, 16 and 22 |
+| `cmd/writ/writ/deploy/occupant_integration_test.go` | Create | Rows 17 to 21, 25, 27 and 28 |
 | `cmd/writ/writ/deploy/manifest_matrix_test.go` | Modify | `BuildGraphs` takes the replaced record |
 | `cmd/internal/cli/workflow.go`, `docs/guides/writ/graphs-and-traces.md` | Modify | The help and the guide show `--scope Home` (#1257) |
 | `cmd/writ/writ/reconcile/report.go`, `pkg/op/origin.go`, `pkg/op/provider/plan/provider.go` | Modify | Comments that name the scopes (#1257) |
 | `cmd/writ/writ/adopt/adopt_integration_test.go`, and the tests that name a scope | Modify | Row 16, and the names in the tests (#1257) |
 | `cmd/writ/scenario_layer_journey_test.go` | Modify | Row 15 |
-| `docs/architecture/5.1-reconciliation.md` and its status file, `3.5.4-file-provider.md`, `3.5.13-encryption-provider.md` | Modify | Requirement 4 |
+| `docs/architecture/5.1-reconciliation.md` and `3.5.4-file-provider.md`, each with its status file, and `3.5.13-encryption-provider.md` | Modify | Requirement 4 |
+| `docs/architecture/1-system-model.md`, `5-graph-trace-integrity.md`, `10-command-line-interface.md` | Modify | Requirement 4: what `deploy` removes, and that `reconcile` reads the current lifetime's runs |
 | `docs/guides/writ/manage-environments.md`, `repositories.md` | Modify | Requirement 4 |
 | `docs/plans/writ-deploy-scenario.md` | Modify | Requirement 7: its note on the root |
 
 ## 9. Related Documents
 
 - [#495](https://github.com/NobleFactor/devlore-cli/issues/495): the encryption provider writes past the `--conflict` policy; deploy now decides before the run, and the gap remains for other callers
-- [#831](https://github.com/NobleFactor/devlore-cli/issues/831): under `stop`, deploy doesn't see what stands where a directory goes
+- [822-mkdir-obeys-conflict.md](822-mkdir-obeys-conflict.md): the contract of the `--conflict` policies, and what each does where a directory goes
 - [#842](https://github.com/NobleFactor/devlore-cli/issues/842): what deploy says under each policy; this change names the targets that `skip` leaves
 - [#1253](https://github.com/NobleFactor/devlore-cli/issues/1253): the system files writ refused, which this change doesn't clear, and what the System scope waits for
 - [#1254](https://github.com/NobleFactor/devlore-cli/issues/1254): the recovery site keeps the plain text of a removed secret
@@ -328,10 +388,13 @@ Two more limits concern a copy, which is a rendered template or a decrypted secr
 
 ## 10. Decisions made while building
 
-The Developer made five decisions while building the change:
+The Developer made eight decisions while building the change:
 
 1. **A run's trace holds the digest of each secret it decrypts.** Writ distinguishes its own secret from an edited one by that digest, so the first approved choice depends on it. The trace is a 0600 file, and it already held the digest of a secret that's also a template.
 2. **A file can become a directory of the same name in one deploy.** On develop, deploy reaches the new file through the old link and refuses to run under `stop`. The deploy removes that link first, so nothing occupies the path.
 3. **A failed removal fails its scope.** The executor unwinds a scope when one of its units fails, as it does for a failed link. The scope keeps its previous runs, so the next deploy tries again. An earlier version of this change left a file it couldn't archive, and reported success. Requirement 7 made that rule unnecessary for a home whose layers lie elsewhere, and #1260 covers what still fails.
 4. **A reference to a run can name some of its files.** To keep one file, a lifetime needs the run that made it, and not the other files of that run, which later deploys may have removed. The reference therefore names the files it's for. It copies no entry, as ruling 3 requires.
 5. **A run never skips a target.** Under `skip`, the plan leaves the target out instead. A run that skips a target still succeeds there, and the record holds whatever succeeded, so it would claim the user's file. The cost is small: the run archives and replaces a file that appears at a target after deploy made its plan, as under `stop`.
+6. **A link's path counts from the directory that holds it.** The alternative was to refuse to place anything below a link. That would leave out every system file below `/etc` on a Mac. The fix is in the file provider, so it covers `adopt` too.
+7. **What stands past a link that no run follows counts as changed by the user.** The alternative was to plan its removal, which fails the scope on every deploy until the user moves the directory back.
+8. **`reconcile` compares nothing behind a link.** The record never held a digest to compare with, so the comparison couldn't run. The read it needed is what failed on a directory.

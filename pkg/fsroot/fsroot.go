@@ -614,6 +614,39 @@ func RelWithin(rootName, path string) (string, bool) {
 	return canonical, true
 }
 
+// Follow returns the directory that an absolute path leads to, every link on the way followed, spelled under the root.
+//
+// The system reads a relative link from the directory that holds it. That isn't the directory the link's own path names
+// when the path goes through a link, as every path below /etc does on macOS (#1265). Both sides are followed, because
+// the root's path can go through links too, as one below /tmp does there.
+//
+// Parameters:
+//   - `rootName`: the root's absolute path (matches [os.Root.Name]).
+//   - `directory`: the absolute path of an existing directory: the root, or one below it.
+//
+// Returns:
+//   - `string`: the absolute path of the directory it leads to, below `rootName` as the caller spells it.
+//   - `error`: when either path leads nowhere, or `directory` leads out of the root.
+func Follow(rootName, directory string) (string, error) {
+
+	root, err := filepath.EvalSymlinks(rootName)
+	if err != nil {
+		return "", err
+	}
+
+	followed, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return "", err
+	}
+
+	rel, err := filepath.Rel(root, followed)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leads to %s, outside the root %s", directory, followed, rootName)
+	}
+
+	return filepath.Join(rootName, rel), nil
+}
+
 // region EXPORTED METHODS
 
 // region State management

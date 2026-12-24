@@ -113,6 +113,9 @@ func classifyRecord(
 
 // departureFate decides what the deploy does with one departed file.
 //
+// The user can move a directory that writ made and link it back in a way that no run follows, as with an absolute link.
+// What stands there then isn't where writ put it, and a removal would fail the scope on every deploy (#1264).
+//
 // Parameters:
 //   - `sources`: the layer sources, each rewritten onto its layer's pinned commit.
 //   - `pin`: the layer-pinning results.
@@ -122,7 +125,7 @@ func classifyRecord(
 //   - `DepartureFate`: the fate.
 func departureFate(sources []tree.LayerSource, pin *PinInfo, entry *readback.Entry) DepartureFate {
 
-	if !entry.AsRecorded() {
+	if obstacleTo(entry.TargetRoot, filepath.Dir(entry.Target)) != "" || !entry.AsRecorded() {
 		if _, err := os.Lstat(entry.Target); errors.Is(err, os.ErrNotExist) {
 			return DepartureGone
 		}

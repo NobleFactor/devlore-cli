@@ -291,8 +291,8 @@ func runGraph(ctx context.Context, cfg *Config, graph *op.Graph, lifetime *cli.L
 // preflightConflicts refuses a deploy under `stop`, the default, over the occupied targets (phase-8 step 49, the
 // layered-enforcement ruling).
 //
-// [BuildGraphs] lists them, each by [isOccupied]. First deploys onto a clean machine have no occupants, so nothing
-// refuses.
+// [BuildGraphs] lists them, each by [occupantOf]: a file's target, or the directory it goes into (#831). First deploys
+// onto a clean machine have no occupants, so nothing refuses.
 //
 // Parameters:
 //   - `policy`: the deploy's --conflict policy.

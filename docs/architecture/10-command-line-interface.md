@@ -174,7 +174,7 @@ the receipts the program leaves:
 reconciliations that follow it -- and the record is that stack, watched ebb and flow until a later deploy replaces
 it or a decommission removes it:
 
-```
+```text
   deploy ──┬── upgrade ── reconcile ── upgrade ── ... ──┬── deploy        (replaced: a new lifetime)
            │            one lifetime: receipts stack,   │
            │            the record is their fold        └── decommission  (removed)
@@ -204,7 +204,7 @@ The mechanics, per program:
 
 | Verb | `lore` -- a package | `writ` -- an environment |
 | --- | --- | --- |
-| `deploy` | install the package's lifecycle pipelines | link, write, and create files under each scope; bare `writ deploy` deploys the implicit set, `common` ([#843](https://github.com/NobleFactor/devlore-cli/issues/843)) and one project per configured layer repository ([#850](https://github.com/NobleFactor/devlore-cli/issues/850)) |
+| `deploy` | install the package's lifecycle pipelines | link, write, and create files under each scope; bare `writ deploy` deploys the implicit set, `common` ([#843](https://github.com/NobleFactor/devlore-cli/issues/843)) and one project per configured layer repository ([#850](https://github.com/NobleFactor/devlore-cli/issues/850)); remove each file of the replaced record that the deploy no longer places and that still stands as writ made it ([#960](https://github.com/NobleFactor/devlore-cli/issues/960); [5.1](5.1-reconciliation.md) "What deploy removes") |
 | `reconcile` | compare the record against the live system: `linked`, `copied`, `absent`, `changed`, `dangling`, `stale` ([5.1](5.1-reconciliation.md)); exit 0 clean, 1 drifted, 66 never deployed | the same, per scope |
 | `upgrade` | constrained re-deploy with drift attribution | the same |
 | `decommission` | reverse traversal, receipts for the removals | the same |
@@ -223,8 +223,8 @@ lapses when the mutation is built, and the name returns with it
 **Reconcile is valid only after deployment.** Before it there is nothing to compare against, and the answer
 is a not-found error rather than an empty report. That is what lets an exit code carry information: never
 deployed, deployed and clean, and deployed and drifted are three different answers, and
-[5.1](5.1-reconciliation.md) already requires the first of them -- "a missing run index is a hard error, not
-a silent rescan." The three (ruled 2026-09-23, [#756](https://github.com/NobleFactor/devlore-cli/issues/756)),
+[5.1](5.1-reconciliation.md) already requires the first of them: "A store with no current deployment is a hard error,
+not a silent rescan". The three (ruled 2026-09-23, [#756](https://github.com/NobleFactor/devlore-cli/issues/756)),
 gateable the way `git diff --exit-code` is:
 
 | Answer | Exit |
@@ -267,8 +267,8 @@ finds themselves reaching for `readback.Fold` here has the wrong record in mind.
 above: it fetches a published build and hands each program to that build's own `self install`, which **replaces** the
 program's manifest. Nothing of the lifetime model applies. The delegation is the installers' ruling, held here too:
 "running each program's own `self install`, which is the one installer the suite has ... The scripts fetch and
-delegate; they do not re-implement" ([#798](https://github.com/NobleFactor/devlore-cli/issues/798), Ruling 1). Until
-#947 the command fetched nothing: it ran the running binary's `self install` over itself.
+delegate; they do not re-implement" ([#798](https://github.com/NobleFactor/devlore-cli/issues/798), Ruling 1). Before
+that, the command fetched nothing: it ran the running binary's `self install` over itself.
 
 **One run upgrades the suite** (ruled 2026-09-30, "1. all programs together"). The suite is every program a release
 carries -- `lore`, `star` and `writ` -- that the prefix owns by its manifest, `share/<program>/manifest.json`, and the
@@ -367,7 +367,7 @@ learns `-o yaml` on `lore` types it on `star` without checking.
 was verified rather than assumed — both of these exit 0 and print output byte-identical to the same command
 without the flag, because each prints a fixed human format that `--output` cannot touch:
 
-```
+```bash
 aws configure list --output json
 az --version --output json
 ```
@@ -518,7 +518,7 @@ the execution store with receipts recorded." What has never existed is a way to 
 lives in the run index (`index.ndjson`: tool, scope, checksum, time) and in the document's origin. So the store
 is addressed through the index, by the shared root's `workflow` group, identical on every program:
 
-```
+```text
 <program> workflow list
 <program> workflow verify [--tool <name>] [--scope <name>] [--kind definition|trace] [--latest] [<document>...]
 ```
@@ -593,7 +593,7 @@ one line with its nested members as compact JSON. That is readable, and it is no
 the same expectation `gcloud` states by requiring a projection for its `csv` and `value` formats. The
 intended use is `--jq` first:
 
-```
+```bash
 writ reconcile --jq '.entries[] | "\(.target) is \(.state)"' -o value
 ```
 
@@ -614,7 +614,7 @@ set -- never a value added to the shared formatter list.
 Everything a command emits as a result passes through two stages, and each stage is owned by exactly one
 flag:
 
-```
+```text
                    FILTER STAGE                    FORMAT STAGE
                 (value ──► value)               (value ──► bytes)
 
@@ -650,7 +650,7 @@ The pipeline has two stages, and the first is total: **every result becomes JSON
 it.** JSON is the native format, and `table`, `csv`, `list`, and `value` are presentations of that JSON --
 not of the Go value behind it.
 
-```
+```text
   Go value            JSON                    presentation
      |                  |                          |
      v                  v                          v
@@ -764,7 +764,7 @@ property count is that defect with a different trigger. Neither `aws`, `gcloud`,
 **Divergence: S6 unions keys rather than sampling the first record.** `Format-Table` takes its columns from
 the first object and blanks every key the later ones introduce:
 
-```
+```powershell
 $het = @(
   [pscustomobject]@{ name="x"; state="active" }
   [pscustomobject]@{ name="y"; runs=3; findings=@("a","b") }
@@ -788,7 +788,7 @@ take the sparse table, and `list` exists so heterogeneity has a rendering that i
 `list` is the rendering for a result that is wide, heterogeneous, or both -- where `table` is unreadable and
 `json` is punctuation a reader has to see past.
 
-```
+```text
 name  : x
 state : active
 
@@ -810,7 +810,7 @@ because the compact-JSON cell rule already handles the nesting that `flattened` 
 `--output template=<body>` is one flag with one value. The alternative -- a sidecar `--template` flag -- gives
 the format stage two inputs and needs a rule about how they interact:
 
-```
+```text
                                               ┌──────────────────────┐
                                      ────────►│      --output        │
                                               │                      │──► sink
@@ -1269,11 +1269,13 @@ Measured 2026-08-31, after the fixes for
 | `devlore-test` | **yes** | **yes** -- on the shared root since #757 |
 | `star` | **yes** | **yes** |
 
-    COLUMNS=70, longest flag line
-      writ           70
-      lore           70
-      devlore-test  389   <- unwrapped
-      star           65
+```text
+COLUMNS=70, longest flag line
+  writ           70
+  lore           70
+  devlore-test  389   <- unwrapped
+  star           65
+```
 
 Three different causes, each already tracked:
 
@@ -1296,10 +1298,12 @@ one, and a second copy of the package is what stops it being a suite-wide one.
 No deviation is sanctioned. Every row above is work, tracked by the plan in
 [`740-cli-output-conventions.md`](../plans/feature/740-cli-output-conventions.md).
 
-
 ## Design decisions
 
-**Settled 2026-08-28** (worked interactively, against `az`, `docker`, and `kubectl` as prior art):
+Decisions 1 to 6 were settled on 2026-08-28, worked interactively against `az`, `docker`, and `kubectl` as prior art.
+Decisions 7 to 9 followed on 2026-09-02, when `star` moved onto the shared root and its own `config`, `self`, `version`
+and `docs man` collided with the shared ones. Decision 10 is of 2026-09-11, from the review of the rename of
+`writ verify`.
 
 1. **`--output` / `-o` selects the rendering** — not `--format`. Five tools were examined:
 
@@ -1363,9 +1367,6 @@ No deviation is sanctioned. Every row above is work, tracked by the plan in
    concept is how `graph` and `receipt` came to be inverted in `devlore-test`
    ([#738](https://github.com/NobleFactor/devlore-cli/issues/738)).
 
-**Settled 2026-09-02** (forced by moving `star` onto the shared root, where its own `config`, `self`,
-`version` and `docs man` collided with the shared ones):
-
 7. **The shared root's commands are one set on all four programs, and a program's additions attach beneath
    them.** `star config` keeps `show` and `sync` beside the shared `get`, `set` and the rest; a second
    command named `config` was the alternative, and cobra reaches only the first. Uniformity is the
@@ -1380,8 +1381,6 @@ No deviation is sanctioned. Every row above is work, tracked by the plan in
 
 9. **`man` is the one route to man pages.** `star docs man` and `star docs markdown` went; `star docs
    starlark` stayed as star's own. Same shape as 7: the shared route, plus what only that program has.
-
-**Settled 2026-09-11** (raised reviewing the rename of `writ verify`):
 
 10. **The store's documents are addressed by workflow, through a shared-root `workflow` group.** The store is
     one store for all four programs and its documents are named on disk by checksum alone, so the index is the

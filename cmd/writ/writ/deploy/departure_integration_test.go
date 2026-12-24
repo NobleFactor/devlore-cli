@@ -456,6 +456,68 @@ func TestExecute_LeavesALinkTheUserRepointed(t *testing.T) {
 	}
 }
 
+// TestExecute_KeepsTheUsersLinkToADirectory proves that a removal never deletes the user's link to a directory, and
+// never fails the deploy over one (#1264).
+//
+// The user moves a directory that writ made and links it back, and then the files in it lose their sources. The deploy
+// removes what still stands as writ made it, if the run can reach it. It leaves the rest: a link that leads somewhere
+// else since the move, and anything past an absolute link, which no run follows.
+func TestExecute_KeepsTheUsersLinkToADirectory(t *testing.T) {
+
+	cases := []struct {
+		name     string
+		kept     string // where the user keeps the directory, relative to the sandbox root
+		absolute bool
+		removed  map[string]bool // the files that the deploy removes
+	}{
+		{name: "beside", kept: "home/kept", removed: map[string]bool{"link": true, "copy": true}},
+		{name: "one level down", kept: "home/code/app", removed: map[string]bool{"copy": true}},
+		{name: "by an absolute link", kept: "home/kept", absolute: true},
+		{name: "outside the home", kept: "disk/app", absolute: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			cfg, project, home := departureFixture(t, map[string]string{
+				".app/sub/link": "a link", ".app/sub/copy.tmpl": "a copy", ".zshrc": "zsh",
+			})
+			directory := filepath.Join(home, ".app")
+			kept := filepath.Join(filepath.Dir(home), filepath.FromSlash(c.kept))
+			if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(directory, kept); err != nil {
+				t.Fatal(err)
+			}
+			endpoint := kept
+			if !c.absolute {
+				endpoint = strings.TrimPrefix(kept, home+string(filepath.Separator))
+			}
+			if err := os.Symlink(endpoint, directory); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, name := range []string{"link", "copy.tmpl"} {
+				removeFile(t, filepath.Join(project, ".app", "sub", name))
+			}
+			mustDeploy(t, cfg)
+
+			if got, err := os.Readlink(directory); err != nil || got != endpoint {
+				t.Errorf("%s leads to %q (err %v), want the user's link to %s", directory, got, err, endpoint)
+			}
+			for _, name := range []string{"link", "copy"} {
+				_, err := os.Lstat(filepath.Join(kept, "sub", name))
+				if removed := errors.Is(err, os.ErrNotExist); removed != c.removed[name] {
+					t.Errorf("the deploy removed the %s: %t (err %v), want %t", name, removed, err, c.removed[name])
+				}
+				if target := filepath.Join(directory, "sub", name); recordHolds(t, target) {
+					t.Errorf("the record still holds %s, which the deploy no longer places", target)
+				}
+			}
+		})
+	}
+}
+
 // TestExecute_RemovesACopyWhoseSourceLeft proves that a deploy removes a copy whose source left its layer.
 func TestExecute_RemovesACopyWhoseSourceLeft(t *testing.T) {
 
