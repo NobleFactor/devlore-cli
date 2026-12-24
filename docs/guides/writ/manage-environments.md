@@ -63,7 +63,7 @@ writ deploy --conflict=skip noblefactor
 
 Every policy updates writ's own files. With `skip`, writ neither places nor records anything at a target it leaves, so no later deploy takes your file for writ's own.
 
-The directory that a file goes into is a target too. If you keep that directory elsewhere and link it back, your link is in the way: `stop` names it, `skip` leaves out the files that go into it, and `replace` archives your link and makes a directory in its place.
+The directory that a file goes into is a target too. If you keep that directory elsewhere and link it back, your link is in the way: `stop` names it, `skip` leaves out the files that go into it, and `replace` archives your link and makes a directory in its place. A link higher up a file's path isn't in the way. Deploy follows it, and places the file inside the directory that your link leads to.
 
 ### Files a deploy stops placing
 

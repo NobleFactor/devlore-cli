@@ -256,13 +256,18 @@ func TestExecute_ALinkAboveAFilesDirectory(t *testing.T) {
 
 // TestExecute_AHomeThatIsALink proves that a deploy places files in a home that the user reaches through a link, and
 // leaves the link alone.
+//
+// The link sits deeper than the home, and the layer lies outside it. So a path counted from the link leads nowhere.
 func TestExecute_AHomeThatIsALink(t *testing.T) {
 
 	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
 	removeFile(t, filepath.Join(project, ".zshrc"))
 	mustDeploy(t, cfg)
 
-	linked := filepath.Join(filepath.Dir(home), "linked-home")
+	linked := filepath.Join(filepath.Dir(home), "links", "to", "home")
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(home, linked); err != nil {
 		t.Fatal(err)
 	}

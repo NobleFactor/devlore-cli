@@ -286,8 +286,8 @@ func (p *Provider) Link(
 
 // existingLinkMatches reports whether the symlink at `linkPath` already stores the canonical name.
 //
-// The default path stores a relativized target (see [Provider.symlink]); the absolutized read is what
-// matches the canonical stored name. Verbatim links compare the stored target in canonical slash form —
+// The default path stores a relativized target (see [Provider.symlink]), so the link matches when it leads to the
+// canonical stored name ([fsroot.LeadsTo]). Verbatim links compare the stored target in canonical slash form —
 // Windows reads a link back with native separators, so a raw compare against the authored target never
 // matches there and every re-run would replace an already-correct link (#556).
 //
@@ -300,13 +300,15 @@ func (p *Provider) Link(
 //   - `bool`: true when the existing link already matches.
 func (p *Provider) existingLinkMatches(linkPath, storedName string, verbatim bool) bool {
 
+	existing, err := p.rawReadLink(linkPath)
+	if err != nil {
+		return false
+	}
 	if verbatim {
-		existing, readErr := p.rawReadLink(linkPath)
-		return readErr == nil && filepath.ToSlash(existing) == filepath.ToSlash(storedName)
+		return filepath.ToSlash(existing) == filepath.ToSlash(storedName)
 	}
 
-	existing, readErr := p.readLink(linkPath)
-	return readErr == nil && existing == storedName
+	return fsroot.LeadsTo(p.RuntimeEnvironment().Root().Name(), filepath.Dir(linkPath), existing, storedName)
 }
 
 // archiveOccupant archives whatever occupies the product's path ahead of a replace, minting the
@@ -2285,8 +2287,8 @@ func (p *Provider) read(resource Regular) (*bytes.Buffer, error) {
 
 // rawReadLink returns the symlink target at `abs` exactly as stored — no absolutization, no cleaning.
 //
-// The verbatim counterpart of [Provider.readLink]: [Provider.Link]'s already-correct comparison matches the
-// stored name against what the link actually contains, which for a verbatim link is the literal archived string.
+// [Provider.Link]'s already-correct comparison matches the stored name against what the link actually contains, which
+// for a verbatim link is the literal archived string.
 //
 // Parameters:
 //   - `abs`: the absolute path of the symlink.
@@ -2297,36 +2299,6 @@ func (p *Provider) read(resource Regular) (*bytes.Buffer, error) {
 func (p *Provider) rawReadLink(abs string) (string, error) {
 	root := p.RuntimeEnvironment().Root()
 	return root.Readlink(root.NewPath(abs))
-}
-
-// readLink reads the destination of the symlink at `abs`, resolving it to a cleaned absolute path.
-//
-// A relative target counts from the directory that holds the link, as the system reads it ([fsroot.Follow]).
-//
-// Parameters:
-//   - `abs`: the absolute path of the symlink.
-//
-// Returns:
-//   - `string`: the cleaned absolute path the symlink points to.
-//   - `error`: non-nil on readlink failure, or when the link's directory leads out of the root.
-func (p *Provider) readLink(abs string) (string, error) {
-
-	root := p.RuntimeEnvironment().Root()
-	target, err := root.Readlink(root.NewPath(abs))
-
-	if err != nil {
-		return "", err
-	}
-
-	if !filepath.IsAbs(target) {
-		directory, err := fsroot.Follow(root.Name(), filepath.Dir(abs))
-		if err != nil {
-			return "", err
-		}
-		target = filepath.Join(directory, target)
-	}
-
-	return filepath.Clean(target), nil
 }
 
 // remove deletes the file or empty directory at `abs`.
@@ -2369,7 +2341,7 @@ func (p *Provider) stat(abs string) (os.FileInfo, error) {
 
 // symlink creates a symbolic link at `linkAbs` pointing to `targetAbs`, stored as a path relative to the link.
 //
-// The path counts from the directory that holds the link, as the system reads it ([fsroot.Follow]).
+// The path counts from the directory that holds the link, as the system reads it ([fsroot.Endpoint]).
 //
 // Parameters:
 //   - `targetAbs`: the absolute path the link should resolve to.
@@ -2380,17 +2352,12 @@ func (p *Provider) stat(abs string) (os.FileInfo, error) {
 func (p *Provider) symlink(targetAbs, linkAbs string) error {
 
 	root := p.RuntimeEnvironment().Root()
-	directory, err := fsroot.Follow(root.Name(), filepath.Dir(linkAbs))
+	endpoint, err := fsroot.Endpoint(root.Name(), filepath.Dir(linkAbs), targetAbs)
 	if err != nil {
 		return err
 	}
 
-	relTarget, err := filepath.Rel(directory, targetAbs)
-	if err != nil {
-		return err
-	}
-
-	return root.Symlink(relTarget, root.NewPath(linkAbs))
+	return root.Symlink(endpoint, root.NewPath(linkAbs))
 }
 
 // symlinkRaw creates a symbolic link at `linkAbs` whose stored content is `target` exactly as given.

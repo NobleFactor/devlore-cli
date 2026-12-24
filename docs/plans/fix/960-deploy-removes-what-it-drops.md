@@ -166,6 +166,8 @@ When the folder that a registration names is missing or unreadable, deploy refus
 
 A run still reads the source of a template or a secret, so its root has to hold that source: the layer's snapshot, in writ's cache. The cache is in the home by default. When it's elsewhere, the root widens to hold it, as on develop. [#846](https://github.com/NobleFactor/devlore-cli/issues/846) moves the snapshots out of the cache, and named roots (#597) end the widening.
 
+On Windows, the narrower root needs one more step. Windows has one kind of link for files and one for directories, and can't follow a link for files to a directory. Go's `os.Root` makes the kind for directories only when the root can reach the directory, so a link to a directory in a layer outside the home would lead nowhere. `fsroot` makes that link with `os.Symlink`, once it has found the link's own directory inside the root. Design 4.5 states the rule. CI's Windows jobs found the defect on 2026-12-23, on the eighth commit.
+
 ### Requirement 8: `skip` leaves only what isn't writ's
 
 The `--conflict` policy decides only about a target with something in its way that isn't as writ made it. An update in place isn't a conflict ([step 49](../extract-starlark-from-op/phase-8/steps/49-conflict-policy-enforcement.md)). Under `skip`, deploy does the following:
@@ -187,7 +189,7 @@ Every run replaces what it meets at a target, because the policy has decided bef
 
 ### Requirement 9: a link leads to its source, wherever its directory is
 
-The file provider stores a link's path relative to the directory that holds the link, not the one that the target's path names when it goes through another link. It reads the path back the same way, and so does `readback.Entry.AsRecorded`. `fsroot.Follow` finds the directory for all three, and refuses one outside the root. Nothing changes for a link in an ordinary directory.
+The file provider stores a link's path relative to the real path of the directory that holds the link. The target's path can name that directory another way, through a link in the home, or through a home that's itself a link. `fsroot.Endpoint` counts the path. `fsroot.LeadsTo` judges whether a link leads to its source, both for the file provider and for `readback.Entry.AsRecorded`, and vouches for nothing in a directory outside the root. In an ordinary home, nothing changes for a link in an ordinary directory.
 
 A link that stopped leading to its source because the user moved its directory is then no longer as writ made it. `reconcile` calls it `changed`, and deploy treats it like any other file the user changed.
 
@@ -207,7 +209,7 @@ A link that stopped leading to its source because the user moved its directory i
 
 ### Phase 3: Deploy
 
-- [x] Requirements 1, 3, 5, 6 and 7, with test rows 1 to 14.
+- [x] Requirements 1, 3, 5, 6 and 7, with test rows 1 to 14 and 29.
 - [x] The names `Home` and `System` for the scopes deploy records (#1257), with test row 16.
 - [x] Requirement 8 (#831, #1262), with test rows 12, 17 to 21, 27 and 28.
 - [x] Requirements 9 and 10, and the rules on links to directories in Requirement 1 (#1263, #1264, #1265), with test rows 22 to 27.
@@ -222,7 +224,7 @@ A link that stopped leading to its source because the user moved its directory i
 
 ### Phase 6: Gates
 
-- [x] On 2026-12-23, on a Mac, `make vet`, `make test`, `make test-scenario` and `make lint` pass on the finished change. Lint ran with golangci-lint 2.14.0, not the pinned 2.15.0.
+- [x] On 2026-12-23, on a Mac, `make test` and `make test-scenario` pass on the finished change, and `make vet-all`, `make build-all` and `make lint-all` pass for Linux, macOS and Windows. Lint ran with golangci-lint 2.14.0, not the pinned 2.15.0.
 - [x] The Owner ruled on 2026-12-22 that the scenario jobs in CI replace the runs by hand on the two virtual machines. Those runs stay available for when someone judges them necessary.
 
 The pull request shows CI's result for each commit. CI runs `make check` in full, with golangci-lint 2.15.0, and test row 15 on Linux, macOS and Windows, on both processor types of each.
@@ -272,13 +274,14 @@ Each row names its test and the defect that turns it red. The new tests cover de
 | 21 | Under `skip`, a link that already is the one the deploy would make enters the record, and a link to a template doesn't, because the deploy would make a copy there | `TestExecute_SkipRecordsTheLinkItWouldMake` | integration, deploy | the deploy takes the first link for an occupant, or the second for its own |
 | 22 | The user moves a directory that writ made and links it back, and then the files in it lose their sources. Deploy removes each one that it can reach and that stands as writ made it, reports the rest, and keeps the user's link | `TestExecute_KeepsTheUsersLinkToADirectory` | integration, deploy | the removal deletes the user's link, or fails the scope past an absolute link |
 | 23 | Pruning removes the directories that a removal empties, and stops at a link to a directory, also in `writ decommission --prune` | `TestRemove_PruneKeepsALinkToADirectory`, `TestExecute_PruneKeepsTheUsersLink` | unit, file provider; integration, `decommission` | pruning deletes the link |
-| 24 | A link placed through a linked directory leads to its source, however deep the two directories sit, and a second call changes nothing. The record vouches for such a link only while it leads to its source | `TestLink_ThroughALinkedDirectory`, `TestAsRecorded_LinkInALinkedDirectory`, `TestFollow` | unit, file provider, `readback` and `fsroot` | the path counts from the directory in the target's path |
+| 24 | A link placed through a linked directory leads to its source, however deep the two directories sit, and a second call changes nothing. The record vouches for such a link only while it leads to its source | `TestLink_ThroughALinkedDirectory`, `TestAsRecorded_LinkInALinkedDirectory`, `TestEndpoint`, `TestEndpoint_OutsideTheRoot` | unit, file provider, `readback` and `fsroot` | the path counts from the directory in the target's path |
 | 25 | Under `stop`, writ's link in a real directory that lies below a linked one, as `/etc/paths.d` does on a Mac, leads to the layer's file, and the next deploy accepts it | `TestExecute_PlacesFilesBelowALinkedSystemDirectory` | integration, deploy | the link leads nowhere, or `stop` refuses it |
 | 26 | `reconcile` calls a link to a directory `linked`, and `dangling` once nothing is there | `TestBuildReport_LinksToDirectories` | integration, `reconcile` | it calls both links `dangling` |
 | 27 | A deploy follows the user's link when it stands higher up a file's path, and writ's own link there leads to the layer's file, though the user's directory sits deeper. An absolute link there is in the way | `TestExecute_ALinkAboveAFilesDirectory` | integration, deploy | writ's link leads nowhere, or the deploy takes a link that the run can follow for an occupant |
-| 28 | A deploy places files in a home that the user reaches through a link, and leaves the link alone | `TestExecute_AHomeThatIsALink` | integration, deploy | the deploy takes the home itself for an occupant, or replaces the link to it, as develop does when a layer lies outside the home |
+| 28 | A deploy places files in a home that the user reaches through a link at another depth. Its links lead to the layer's files, and the user's link stays | `TestExecute_AHomeThatIsALink` | integration, deploy | the deploy takes the home itself for an occupant, counts a path from the user's link, or replaces that link, as develop does when a layer lies outside the home |
+| 29 | A link to a directory leads there wherever the directory lies, and no link goes in a directory outside the root | `TestSymlink_LeadsToADirectory`, `TestSymlink_StaysInTheRoot` | unit, `fsroot` | on Windows, the link is of the kind for files, and the system can't follow it to a directory |
 
-All of them pass on 2026-12-23. On the code of develop, 13 of the 15 tests in `departure_integration_test.go` fail, all 8 in `occupant_integration_test.go`, and all 4 new tests of the file provider, `decommission` and `reconcile`. The other two tests of deploy guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed` and `TestExecute_LeavesAnEditedCopy`. In copies of the change with its rules taken out one at a time, the tests of rows 5, 6, 8 to 12, and 17 to 28 failed, each for its own rule.
+All of them pass on 2026-12-23 on a Mac, and CI runs them on Linux, macOS and Windows. Row 29 can fail only on Windows, because the other systems have one kind of link. There, row 26 failed on the eighth commit, which lacked the fix. On the code of develop, 13 of the 15 tests in `departure_integration_test.go` fail, all 8 in `occupant_integration_test.go`, and all 4 new tests of the file provider, `decommission` and `reconcile`. The other two tests of deploy guard what develop does right: `TestExecute_LeavesALinkTheUserRepointed` and `TestExecute_LeavesAnEditedCopy`. In copies of the change with its rules taken out one at a time, the tests of rows 5, 6, 8 to 12, and 17 to 28 failed, each for its own rule.
 
 These cases ran once by hand on 2026-12-22, on a Mac, with the built program and three layers outside the home:
 
@@ -328,7 +331,7 @@ On the Owner's Mac, the first deploy with this change takes `--conflict=skip`, a
 
 That deploy can't repair a link that an earlier deploy dropped from the record, or one that an earlier deploy under `skip` left dead and recorded with its new source. The survey of phase 7 finds both kinds, so it comes first.
 
-A link that a build of develop placed through a linked directory can lead nowhere. With this change, the record no longer vouches for it: `reconcile` calls it `changed`, `stop` refuses it, and `skip` leaves it and names it. Delete it by hand, and the next deploy makes a good one. On 2026-12-23, no file that writ placed in the home on the Owner's Mac stood below a linked directory.
+A link that a build of develop placed through a linked directory, or in a home that's itself a link, can lead nowhere. With this change, the record no longer vouches for it: `reconcile` calls it `changed`, `stop` refuses it, and `skip` leaves it and names it. Delete it by hand, and the next deploy makes a good one. On 2026-12-23, no file that writ placed in the home on the Owner's Mac stood below a linked directory.
 
 Two more limits concern a copy, which is a rendered template or a decrypted secret. On 2026-12-23, neither the base layer nor the personal layer of the Owner's Mac held a source for one:
 
@@ -345,8 +348,9 @@ Two more limits concern a copy, which is a rendered template or a decrypted secr
 | `cmd/writ/writ/deploy/plan.go`, `deploy.go`, `report.go` | Modify | Requirements 1, 2, 3, 7 and 8, and the names `Home` and `System` (#1257) |
 | `cmd/internal/cli/lifetime.go` and its test | Modify | Requirement 2; rows 5 and 6 |
 | `cmd/writ/writ/readback/readback.go` and `as_recorded_test.go` | Modify | Requirement 2: the fold takes the files a reference names. Requirement 9: `AsRecorded`; row 24 |
-| `pkg/fsroot/fsroot.go` | Modify | Requirement 9: `Follow` |
-| `pkg/fsroot/follow_test.go` | Create | Row 24 |
+| `pkg/fsroot/fsroot.go` | Modify | Requirement 9: `Endpoint` and `LeadsTo`. Requirement 7: `Symlink` |
+| `pkg/fsroot/symlink_windows.go`, `symlink_unix.go` | Create | Requirement 7: the kind of a link on Windows |
+| `pkg/fsroot/follow_test.go`, `symlink_test.go` | Create | Rows 24 and 29 |
 | `pkg/op/provider/file/provider.go` | Modify | Requirement 1: pruning stops at a link. Requirement 9: a link's path |
 | `pkg/op/provider/file/linked_directory_test.go` | Create | Rows 23 and 24 |
 | `cmd/writ/writ/reconcile/reconcile.go` and its test | Modify | Requirement 10; row 26 |
@@ -364,6 +368,7 @@ Two more limits concern a copy, which is a rendered template or a decrypted secr
 | `cmd/writ/writ/adopt/adopt_integration_test.go`, and the tests that name a scope | Modify | Row 16, and the names in the tests (#1257) |
 | `cmd/writ/scenario_layer_journey_test.go` | Modify | Row 15 |
 | `docs/architecture/5.1-reconciliation.md` and `3.5.4-file-provider.md`, each with its status file, and `3.5.13-encryption-provider.md` | Modify | Requirement 4 |
+| `docs/architecture/4.5-fsroot-variants.md` and its status file | Modify | Requirement 7: the kind of a link on Windows |
 | `docs/architecture/1-system-model.md`, `5-graph-trace-integrity.md`, `10-command-line-interface.md` | Modify | Requirement 4: what `deploy` removes, and that `reconcile` reads the current lifetime's runs |
 | `docs/guides/writ/manage-environments.md`, `repositories.md` | Modify | Requirement 4 |
 | `docs/plans/writ-deploy-scenario.md` | Modify | Requirement 7: its note on the root |
@@ -388,7 +393,7 @@ Two more limits concern a copy, which is a rendered template or a decrypted secr
 
 ## 10. Decisions made while building
 
-The Developer made eight decisions while building the change:
+The Developer made nine decisions while building the change:
 
 1. **A run's trace holds the digest of each secret it decrypts.** Writ distinguishes its own secret from an edited one by that digest, so the first approved choice depends on it. The trace is a 0600 file, and it already held the digest of a secret that's also a template.
 2. **A file can become a directory of the same name in one deploy.** On develop, deploy reaches the new file through the old link and refuses to run under `stop`. The deploy removes that link first, so nothing occupies the path.
@@ -398,3 +403,4 @@ The Developer made eight decisions while building the change:
 6. **A link's path counts from the directory that holds it.** The alternative was to refuse to place anything below a link. That would leave out every system file below `/etc` on a Mac. The fix is in the file provider, so it covers `adopt` too.
 7. **What stands past a link that no run follows counts as changed by the user.** The alternative was to plan its removal, which fails the scope on every deploy until the user moves the directory back.
 8. **`reconcile` compares nothing behind a link.** The record never held a digest to compare with, so the comparison couldn't run. The read it needed is what failed on a directory.
+9. **On Windows, `fsroot` makes a link to a directory by path.** Go offers no call that makes the kind for directories through a root that can't reach the directory. The alternative was a wider root for the run, which would put writ's archive outside the home again. The permission enforcement of `fsroot` already works by path on Windows.

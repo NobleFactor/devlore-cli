@@ -81,12 +81,12 @@ type Entry struct {
 
 // AsRecorded reports whether the occupant at the entry's target is what the record wrote (#883, ruled 2026-09-23).
 //
-// A link is as recorded when the target is a symlink whose literal endpoint, absolutized against the target's own
-// directory, is the recorded source -- whether or not that source still exists, so a link that dangles because its
-// source moved between layers is still writ's own. The target's own directory is the one that holds the link, as the
-// system reads it ([fsroot.Follow], #1265); a link whose directory the user moved out of the target root is not as
-// recorded. A copy is as recorded when the target's content digest is the recorded as-deployed digest. Neither side
-// is resolved: the source is never consulted, and a record that carries no digest for a copy cannot vouch for it.
+// A link is as recorded when the target is a symlink whose literal endpoint leads to the recorded source -- whether or
+// not that source still exists, so a link that dangles because its source moved between layers is still writ's own. The
+// endpoint counts from the directory that holds the link, as the system reads it ([fsroot.LeadsTo], #1265); a link
+// whose directory the user moved out of the target root is not as recorded. A copy is as recorded when the target's
+// content digest is the recorded as-deployed digest. Neither side is resolved: the source is never consulted, and a
+// record that carries no digest for a copy cannot vouch for it.
 //
 // Returns:
 //   - `bool`: true when the occupant matches what the record wrote.
@@ -98,17 +98,7 @@ func (e Entry) AsRecorded() bool {
 			return false
 		}
 		endpoint, err := os.Readlink(e.Target)
-		if err != nil {
-			return false
-		}
-		if !filepath.IsAbs(endpoint) {
-			directory, err := fsroot.Follow(e.TargetRoot, filepath.Dir(e.Target))
-			if err != nil {
-				return false
-			}
-			endpoint = filepath.Join(directory, endpoint)
-		}
-		return filepath.Clean(endpoint) == filepath.Clean(e.Source)
+		return err == nil && fsroot.LeadsTo(e.TargetRoot, filepath.Dir(e.Target), endpoint, e.Source)
 	}
 
 	if e.RecordedDigest == "" {
