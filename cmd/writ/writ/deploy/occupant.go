@@ -18,9 +18,10 @@ import (
 
 // isOccupied reports whether a planned target holds something that isn't as writ made it.
 //
-// The record decides, by [readback.Entry.AsRecorded]. A link whose literal endpoint is the recorded source is writ's
-// own, resolved or dangling, and so is a file whose digest is the recorded one. An update in place isn't a conflict, so
-// deploy replaces writ's own output under every policy (phase-8 step 49, #883). An empty record vouches for nothing.
+// The record decides, by [readback.Entry.AsRecorded]. A link whose literal endpoint leads to the recorded source is
+// writ's own, resolved or dangling, and so is a file whose digest is the recorded one. An update in place isn't a
+// conflict, so deploy replaces writ's own output under every policy (phase-8 step 49, #883). An empty record vouches
+// for nothing.
 //
 // Parameters:
 //   - `target`: the planned target.

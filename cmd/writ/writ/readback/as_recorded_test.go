@@ -12,8 +12,8 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
 )
 
-// TestAsRecorded_Link pins #883: a link is as recorded when its literal endpoint is the recorded source, whether or
-// not that source exists; a link elsewhere and a non-link are not.
+// TestAsRecorded_Link pins #883: a link is as recorded when its literal endpoint leads to the recorded source, whether
+// or not that source exists; a link elsewhere and a non-link are not.
 func TestAsRecorded_Link(t *testing.T) {
 
 	root := t.TempDir()
@@ -34,7 +34,7 @@ func TestAsRecorded_Link(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !entry.AsRecorded() {
-		t.Error("a dangling link whose endpoint is the recorded source does not read as recorded (#883)")
+		t.Error("a dangling link whose endpoint leads to the recorded source does not read as recorded (#883)")
 	}
 
 	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {

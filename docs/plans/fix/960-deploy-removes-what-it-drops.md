@@ -331,7 +331,7 @@ On the Owner's Mac, the first deploy with this change takes `--conflict=skip`, a
 
 That deploy can't repair a link that an earlier deploy dropped from the record, or one that an earlier deploy under `skip` left dead and recorded with its new source. The survey of phase 7 finds both kinds, so it comes first.
 
-A link that a build of develop placed through a linked directory, or in a home that's itself a link, can lead nowhere. With this change, the record no longer vouches for it: `reconcile` calls it `changed`, `stop` refuses it, and `skip` leaves it and names it. Delete it by hand, and the next deploy makes a good one. On 2026-12-23, no file that writ placed in the home on the Owner's Mac stood below a linked directory.
+A link that a build of develop placed through a linked directory, or in a home that's itself a link, can lead nowhere. With this change, the record no longer vouches for it: `reconcile` calls it `changed`, `stop` refuses it, and `skip` leaves it and names it. Delete it by hand, and the next deploy makes a good one. The same goes for some links that work. Fedora's atomic desktops link `/home` to `/var/home`, and `/opt` to `/var/opt`. There, a link that develop placed in the home to a layer below `/opt` works only because both directories moved together. On 2026-12-23, no file that writ placed in the home on the Owner's Mac stood below a linked directory.
 
 Two more limits concern a copy, which is a rendered template or a decrypted secret. On 2026-12-23, neither the base layer nor the personal layer of the Owner's Mac held a source for one:
 

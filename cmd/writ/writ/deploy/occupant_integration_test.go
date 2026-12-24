@@ -63,40 +63,46 @@ func TestExecute_SkipUpdatesWritsOwnFiles(t *testing.T) {
 // it, so a deploy under the default policy refuses over it. Once its source leaves the layer, no deploy removes it.
 func TestExecute_SkipLeavesTheUsersFiles(t *testing.T) {
 
-	cases := append(copyCases(t), placement{name: "link", source: ".vimrc", content: "vim", target: ".vimrc"})
-	for _, c := range cases {
-		for _, made := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, made by writ first: %t", c.name, made), func(t *testing.T) {
-
-				files := map[string]string{".zshrc": "zsh"}
-				if made {
-					files[c.source] = c.content
-				}
-				cfg, project, home := departureFixture(t, files)
-				source, target := filepath.Join(project, c.source), filepath.Join(home, c.target)
-				if made {
-					removeFile(t, target)
-				}
-				writeFile(t, source, c.content)
-				writeFile(t, target, "the user's")
-
-				cfg.Conflict = op.ConflictSkip
-				mustDeploy(t, cfg)
-				assertHolds(t, target, "the user's")
-				if recordHolds(t, target) {
-					t.Errorf("the record claims %s, which holds the user's file", target)
-				}
-
-				cfg.Conflict = op.ConflictStop
-				if _, err := deployOnce(t, cfg); err == nil || !strings.Contains(err.Error(), target) {
-					t.Errorf("a deploy under the default policy: %v, want a refusal that names %s", err, target)
-				}
-
-				removeFile(t, source)
-				mustDeploy(t, cfg)
-				assertHolds(t, target, "the user's")
+	copies := append(copyCases(t), placement{name: "link", source: ".vimrc", content: "vim", target: ".vimrc"})
+	var made, cases []placement // each case, with a target that writ made first, and then with one that it didn't
+	for _, c := range copies {
+		for _, directory := range []string{"made", "new"} {
+			cases = append(cases, placement{
+				name: c.name, content: c.content, source: directory + "/" + c.source, target: directory + "/" + c.target,
 			})
 		}
+		made = append(made, cases[len(cases)-2])
+	}
+	cfg, project, home := departureFixture(t, sourcesOf(made))
+	for _, c := range made {
+		removeFile(t, filepath.Join(home, c.target))
+	}
+	for _, c := range cases {
+		writeFile(t, filepath.Join(project, c.source), c.content)
+		writeFile(t, filepath.Join(home, c.target), "the user's")
+	}
+
+	cfg.Conflict = op.ConflictSkip
+	mustDeploy(t, cfg)
+	for _, c := range cases {
+		target := filepath.Join(home, c.target)
+		assertHolds(t, target, "the user's")
+		if recordHolds(t, target) {
+			t.Errorf("the record claims %s, where a %s goes and the user's file stands", target, c.name)
+		}
+	}
+
+	cfg.Conflict = op.ConflictStop
+	_, refusal := deployOnce(t, cfg)
+	for _, c := range cases {
+		if target := filepath.Join(home, c.target); !strings.Contains(fmt.Sprint(refusal), "  "+target+"\n") {
+			t.Errorf("a deploy under the default policy: %v, want a refusal that names %s", refusal, target)
+		}
+		removeFile(t, filepath.Join(project, c.source))
+	}
+	mustDeploy(t, cfg)
+	for _, c := range cases {
+		assertHolds(t, filepath.Join(home, c.target), "the user's")
 	}
 }
 
@@ -107,101 +113,91 @@ func TestExecute_SkipLeavesTheUsersFiles(t *testing.T) {
 // a copy there. So that link is the user's, and the record doesn't hold it.
 func TestExecute_SkipRecordsTheLinkItWouldMake(t *testing.T) {
 
-	for name, wouldMake := range map[string]bool{".vimrc": true, ".vimrc.tmpl": false} {
-		t.Run(name, func(t *testing.T) {
+	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
+	links := map[string]string{".vimrc": ".vimrc", ".inputrc": ".inputrc.tmpl"} // each link's source
+	for name, source := range links {
+		writeFile(t, filepath.Join(project, source), "the layer's")
+		if err := os.Symlink(filepath.Join(project, source), filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.Conflict = op.ConflictSkip
+	mustDeploy(t, cfg)
 
-			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
-			source, link := filepath.Join(project, name), filepath.Join(home, ".vimrc")
-			writeFile(t, source, "vim")
-			if err := os.Symlink(source, link); err != nil {
-				t.Fatal(err)
-			}
-			cfg.Conflict = op.ConflictSkip
-			mustDeploy(t, cfg)
-
-			assertLinksTo(t, link, source)
-			if held := recordHolds(t, link); held != wouldMake {
-				t.Errorf("the record holds %s: %t, want %t", link, held, wouldMake)
-			}
-		})
+	for name, source := range links {
+		link, wouldMake := filepath.Join(home, name), name == source
+		assertLinksTo(t, link, filepath.Join(project, source))
+		if held := recordHolds(t, link); held != wouldMake {
+			t.Errorf("the record holds %s, a link to %s: %t, want %t", link, source, held, wouldMake)
+		}
 	}
 }
 
 // TestExecute_EachPolicyWhereADirectoryGoes proves what a deploy does with something of the user's that stands where a
 // file's directory goes (#822, #831, #1262).
 //
-// Whatever stands there is in the way, and so is a link that leads to a directory. `stop` refuses and names it once,
-// though two files go there. `skip` leaves it alone, and leaves both files out. `replace` archives it and makes the
-// directory. Under the last two, the deploy places its other file. What the user keeps at the end of their link stays.
+// Whatever stands there is in the way, and so is a link that leads to a directory. `stop` refuses and names each one
+// once, though two files go there. `skip` leaves it alone, and leaves both files out. `replace` archives it and makes
+// the directory. Under the last two, the deploy places its other file. What the user keeps at the end of a link stays.
 func TestExecute_EachPolicyWhereADirectoryGoes(t *testing.T) {
 
-	elsewhere := filepath.Join("code", "app")
-	occupants := []struct {
-		name     string
-		endpoint func(home string) string // the endpoint of the user's link; nil when the user has a file there
-	}{
-		{name: "a link to a directory", endpoint: func(string) string { return elsewhere }},
-		{name: "an absolute link", endpoint: func(home string) string { return filepath.Join(home, elsewhere) }},
-		{name: "a dead link", endpoint: func(string) string { return "nowhere" }},
-		{name: "a file"},
-	}
 	for _, policy := range []op.ConflictPolicy{op.ConflictStop, op.ConflictSkip, op.ConflictReplace} {
-		for _, c := range occupants {
-			t.Run(fmt.Sprintf("%s, %s", policy, c.name), func(t *testing.T) {
+		t.Run(policy.String(), func(t *testing.T) {
 
-				cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
-				writeFile(t, filepath.Join(home, elsewhere, "theirs"), "the user's")
-				directory := filepath.Join(home, ".app")
-				if c.endpoint == nil {
-					writeFile(t, directory, "the user's")
-				} else if err := os.Symlink(c.endpoint(home), directory); err != nil {
+			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
+			elsewhere := filepath.Join(home, "code", "app")
+			writeFile(t, filepath.Join(elsewhere, "theirs"), "the user's")
+			writeFile(t, filepath.Join(home, ".file"), "the user's")
+			links := map[string]string{".link": filepath.Join("code", "app"), ".absolute": elsewhere, ".dead": "nowhere"}
+			for name, endpoint := range links {
+				if err := os.Symlink(endpoint, filepath.Join(home, name)); err != nil {
 					t.Fatal(err)
 				}
-				for _, name := range []string{".app/config", ".app/other", ".vimrc"} {
-					writeFile(t, filepath.Join(project, filepath.FromSlash(name)), "the layer's")
-				}
+			}
+			occupants := []string{".absolute", ".dead", ".file", ".link"}
+			writeFile(t, filepath.Join(project, ".vimrc"), "the layer's")
+			for _, name := range occupants {
+				writeFile(t, filepath.Join(project, name, "config"), "the layer's")
+				writeFile(t, filepath.Join(project, name, "other"), "the layer's")
+			}
 
-				narration := captureNarration(t)
-				cfg.Conflict = policy
-				commitLayer(t, cfg)
-				_, err := deployOnce(t, cfg)
+			narration := captureNarration(t)
+			cfg.Conflict = policy
+			commitLayer(t, cfg)
+			_, err := deployOnce(t, cfg)
+			if refused := err != nil; refused != (policy == op.ConflictStop) {
+				t.Fatalf("the deploy under %s: %v", policy, err)
+			}
 
+			for _, name := range occupants {
+				directory := filepath.Join(home, name)
 				target := filepath.Join(directory, "config")
-				switch policy {
-				case op.ConflictStop:
-					if err == nil || strings.Count(err.Error(), "  "+directory+"\n") != 1 {
-						t.Errorf("the deploy: %v, want a refusal that names %s once", err, directory)
-					}
-				case op.ConflictSkip:
-					if err != nil || !strings.Contains(narration.String(), target) {
-						t.Errorf("the deploy: %v, want it to name %s:\n%s", err, target, narration.String())
-					}
-				case op.ConflictReplace:
-					if err != nil {
-						t.Errorf("the deploy: %v", err)
-					}
+				if policy == op.ConflictStop && strings.Count(err.Error(), "  "+directory+"\n") != 1 {
+					t.Errorf("the refusal doesn't name %s once: %v", directory, err)
 				}
-
+				if policy == op.ConflictSkip && !strings.Contains(narration.String(), target) {
+					t.Errorf("the deploy doesn't name %s:\n%s", target, narration.String())
+				}
 				if policy == op.ConflictReplace {
 					assertHolds(t, target, "the layer's")
 					if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
 						t.Errorf("%s isn't a directory (err %v), want one in place of the user's", directory, err)
 					}
-				} else if c.endpoint == nil {
+				} else if endpoint, linked := links[name]; !linked {
 					assertHolds(t, directory, "the user's")
-				} else if endpoint, err := os.Readlink(directory); err != nil || endpoint != c.endpoint(home) {
-					t.Errorf("%s links to %q (err %v), want the user's own link", directory, endpoint, err)
+				} else if got, err := os.Readlink(directory); err != nil || got != endpoint {
+					t.Errorf("%s links to %q (err %v), want the user's own link", directory, got, err)
 				}
 				if held := recordHolds(t, target); held != (policy == op.ConflictReplace) {
 					t.Errorf("the record holds %s: %t", target, held)
 				}
-				if held := recordHolds(t, filepath.Join(home, ".vimrc")); held != (policy != op.ConflictStop) {
-					t.Errorf("the record holds the deploy's other file: %t", held)
-				}
-				assertGone(t, filepath.Join(home, elsewhere, "config"))
-				assertHolds(t, filepath.Join(home, elsewhere, "theirs"), "the user's")
-			})
-		}
+			}
+			if held := recordHolds(t, filepath.Join(home, ".vimrc")); held != (policy != op.ConflictStop) {
+				t.Errorf("the record holds the deploy's other file: %t", held)
+			}
+			assertGone(t, filepath.Join(elsewhere, "config"))
+			assertHolds(t, filepath.Join(elsewhere, "theirs"), "the user's")
+		})
 	}
 }
 
@@ -209,47 +205,40 @@ func TestExecute_EachPolicyWhereADirectoryGoes(t *testing.T) {
 // path, and that writ's own link there leads to the layer's file (#1265).
 //
 // The user's directory sits deeper than their link. The run is confined to the home and follows no absolute link, so
-// one of those is in the way.
+// one of those is in the way: `stop`, the default, refuses over it, and `skip` leaves out the file past it.
 func TestExecute_ALinkAboveAFilesDirectory(t *testing.T) {
 
-	for _, policy := range []op.ConflictPolicy{op.ConflictStop, op.ConflictSkip} {
-		for _, absolute := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, absolute: %t", policy, absolute), func(t *testing.T) {
+	cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
+	kept, absolute := filepath.Join(home, "code", "app"), filepath.Join(home, ".absolute")
+	if err := os.MkdirAll(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{".relative": filepath.Join("code", "app"), ".absolute": kept}
+	for name, endpoint := range links {
+		if err := os.Symlink(endpoint, filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-				cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh"})
-				kept, link := filepath.Join(home, "code", "app"), filepath.Join(home, ".app")
-				if err := os.MkdirAll(kept, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				endpoint := filepath.Join("code", "app")
-				if absolute {
-					endpoint = kept
-				}
-				if err := os.Symlink(endpoint, link); err != nil {
-					t.Fatal(err)
-				}
+	writeFile(t, filepath.Join(project, ".relative", "stop", "config"), "the layer's")
+	mustDeploy(t, cfg)
+	assertHolds(t, filepath.Join(home, ".relative", "stop", "config"), "the layer's")
 
-				writeFile(t, filepath.Join(project, ".app", "sub", "config"), "the layer's")
-				cfg.Conflict = policy
-				commitLayer(t, cfg)
-				_, err := deployOnce(t, cfg)
+	writeFile(t, filepath.Join(project, ".absolute", "sub", "config"), "the layer's")
+	writeFile(t, filepath.Join(project, ".relative", "skip", "config"), "the layer's")
+	commitLayer(t, cfg)
+	if _, err := deployOnce(t, cfg); err == nil || !strings.Contains(err.Error(), "over 1 ") ||
+		!strings.Contains(err.Error(), "  "+absolute+"\n") {
+		t.Errorf("the deploy: %v, want a refusal that names %s alone", err, absolute)
+	}
 
-				if refused := absolute && policy == op.ConflictStop; !refused {
-					if err != nil {
-						t.Errorf("the deploy: %v", err)
-					}
-				} else if err == nil || !strings.Contains(err.Error(), "  "+link+"\n") {
-					t.Errorf("the deploy: %v, want a refusal that names %s", err, link)
-				}
-				if absolute {
-					assertGone(t, filepath.Join(kept, "sub"))
-				} else {
-					assertHolds(t, filepath.Join(link, "sub", "config"), "the layer's")
-				}
-				if got, err := os.Readlink(link); err != nil || got != endpoint {
-					t.Errorf("%s links to %q (err %v), want the user's own link", link, got, err)
-				}
-			})
+	cfg.Conflict = op.ConflictSkip
+	mustDeploy(t, cfg)
+	assertHolds(t, filepath.Join(home, ".relative", "skip", "config"), "the layer's")
+	assertGone(t, filepath.Join(kept, "sub"))
+	for name, endpoint := range links {
+		if got, err := os.Readlink(filepath.Join(home, name)); err != nil || got != endpoint {
+			t.Errorf("%s links to %q (err %v), want the user's own link", name, got, err)
 		}
 	}
 }

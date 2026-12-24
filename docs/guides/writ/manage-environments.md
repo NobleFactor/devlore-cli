@@ -43,12 +43,7 @@ until the next deploy replaces it.
 
 ### Occupied targets
 
-When a target already exists and is not what the record says writ wrote, the
-`--conflict` policy decides. An occupant is writ's own when it matches the
-record: a symlink whose literal endpoint is the recorded source, resolved or
-dangling, or a file whose content is the recorded as-deployed content. A link
-left dangling by a file that moved between layers is therefore still writ's
-own, and a plain deploy re-points it.
+When a target already exists and isn't what the record says writ wrote, the `--conflict` policy decides. An occupant is writ's own when it matches the record: a symlink whose literal endpoint leads to the recorded source, resolved or dangling, or a file whose content is the recorded as-deployed content. A link left dangling by a file that moved between layers is therefore still writ's own, and a plain deploy re-points it.
 
 ```bash
 # Refuse when a target is occupied, listing the occupants (the default)

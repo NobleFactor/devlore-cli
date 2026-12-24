@@ -410,6 +410,22 @@ func copyCases(t *testing.T) []placement {
 	}
 }
 
+// sourcesOf returns the sources of some placements as files of a project, with one more file that stays a link.
+//
+// Parameters:
+//   - `cases`: the placements.
+//
+// Returns:
+//   - `map[string]string`: the files, content by path relative to the project.
+func sourcesOf(cases []placement) map[string]string {
+
+	files := map[string]string{".zshrc": "zsh"}
+	for _, c := range cases {
+		files[c.source] = c.content
+	}
+	return files
+}
+
 // --- Execute ---
 
 // TestExecute_RemovesALinkWhoseSourceLeft proves that a deploy removes a link whose source left its layer.
@@ -465,78 +481,80 @@ func TestExecute_LeavesALinkTheUserRepointed(t *testing.T) {
 func TestExecute_KeepsTheUsersLinkToADirectory(t *testing.T) {
 
 	cases := []struct {
-		name     string
-		kept     string // where the user keeps the directory, relative to the sandbox root
+		name     string // the directory, below the home
+		kept     string // where the user keeps it, relative to the sandbox root
 		absolute bool
 		removed  map[string]bool // the files that the deploy removes
 	}{
-		{name: "beside", kept: "home/kept", removed: map[string]bool{"link": true, "copy": true}},
-		{name: "one level down", kept: "home/code/app", removed: map[string]bool{"copy": true}},
-		{name: "by an absolute link", kept: "home/kept", absolute: true},
-		{name: "outside the home", kept: "disk/app", absolute: true},
+		{name: ".beside", kept: "home/beside", removed: map[string]bool{"link": true, "copy": true}},
+		{name: ".down", kept: "home/code/down", removed: map[string]bool{"copy": true}},
+		{name: ".absolute", kept: "home/absolute", absolute: true},
+		{name: ".outside", kept: "disk/outside", absolute: true},
 	}
+	files := map[string]string{".zshrc": "zsh"}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+		files[c.name+"/sub/link"], files[c.name+"/sub/copy.tmpl"] = "a link", "a copy"
+	}
+	cfg, project, home := departureFixture(t, files)
 
-			cfg, project, home := departureFixture(t, map[string]string{
-				".app/sub/link": "a link", ".app/sub/copy.tmpl": "a copy", ".zshrc": "zsh",
-			})
-			directory := filepath.Join(home, ".app")
-			kept := filepath.Join(filepath.Dir(home), filepath.FromSlash(c.kept))
-			if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(directory, kept); err != nil {
-				t.Fatal(err)
-			}
-			endpoint := kept
-			if !c.absolute {
-				endpoint = strings.TrimPrefix(kept, home+string(filepath.Separator))
-			}
-			if err := os.Symlink(endpoint, directory); err != nil {
-				t.Fatal(err)
-			}
+	endpoints := make(map[string]string)
+	for _, c := range cases {
+		kept := filepath.Join(filepath.Dir(home), filepath.FromSlash(c.kept))
+		if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(home, c.name), kept); err != nil {
+			t.Fatal(err)
+		}
+		endpoints[c.name] = kept
+		if !c.absolute {
+			endpoints[c.name] = strings.TrimPrefix(kept, home+string(filepath.Separator))
+		}
+		if err := os.Symlink(endpoints[c.name], filepath.Join(home, c.name)); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"link", "copy.tmpl"} {
+			removeFile(t, filepath.Join(project, c.name, "sub", name))
+		}
+	}
+	mustDeploy(t, cfg)
 
-			for _, name := range []string{"link", "copy.tmpl"} {
-				removeFile(t, filepath.Join(project, ".app", "sub", name))
+	for _, c := range cases {
+		directory := filepath.Join(home, c.name)
+		if got, err := os.Readlink(directory); err != nil || got != endpoints[c.name] {
+			t.Errorf("%s leads to %q (err %v), want the user's link to %s", directory, got, err, endpoints[c.name])
+		}
+		for _, name := range []string{"link", "copy"} {
+			_, err := os.Lstat(filepath.Join(filepath.Dir(home), filepath.FromSlash(c.kept), "sub", name))
+			if removed := errors.Is(err, os.ErrNotExist); removed != c.removed[name] {
+				t.Errorf("%s: the deploy removed the %s: %t (err %v), want %t", c.name, name, removed, err, c.removed[name])
 			}
-			mustDeploy(t, cfg)
-
-			if got, err := os.Readlink(directory); err != nil || got != endpoint {
-				t.Errorf("%s leads to %q (err %v), want the user's link to %s", directory, got, err, endpoint)
+			if target := filepath.Join(directory, "sub", name); recordHolds(t, target) {
+				t.Errorf("the record still holds %s, which the deploy no longer places", target)
 			}
-			for _, name := range []string{"link", "copy"} {
-				_, err := os.Lstat(filepath.Join(kept, "sub", name))
-				if removed := errors.Is(err, os.ErrNotExist); removed != c.removed[name] {
-					t.Errorf("the deploy removed the %s: %t (err %v), want %t", name, removed, err, c.removed[name])
-				}
-				if target := filepath.Join(directory, "sub", name); recordHolds(t, target) {
-					t.Errorf("the record still holds %s, which the deploy no longer places", target)
-				}
-			}
-		})
+		}
 	}
 }
 
 // TestExecute_RemovesACopyWhoseSourceLeft proves that a deploy removes a copy whose source left its layer.
 func TestExecute_RemovesACopyWhoseSourceLeft(t *testing.T) {
 
-	for _, c := range copyCases(t) {
-		t.Run(c.name, func(t *testing.T) {
+	cases := copyCases(t)
+	cfg, project, home := departureFixture(t, sourcesOf(cases))
+	for _, c := range cases {
+		if _, err := os.Stat(filepath.Join(home, c.target)); err != nil {
+			t.Fatalf("the first deploy placed no %s: %v", c.name, err)
+		}
+		removeFile(t, filepath.Join(project, c.source))
+	}
+	mustDeploy(t, cfg)
 
-			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", c.source: c.content})
-			target := filepath.Join(home, c.target)
-			if _, err := os.Stat(target); err != nil {
-				t.Fatalf("the first deploy placed no copy: %v", err)
-			}
-			removeFile(t, filepath.Join(project, c.source))
-			mustDeploy(t, cfg)
-
-			assertGone(t, target)
-			if recordHolds(t, target) {
-				t.Errorf("the record still holds %s", target)
-			}
-		})
+	for _, c := range cases {
+		target := filepath.Join(home, c.target)
+		assertGone(t, target)
+		if recordHolds(t, target) {
+			t.Errorf("the record still holds %s, a %s", target, c.name)
+		}
 	}
 }
 
@@ -545,23 +563,23 @@ func TestExecute_RemovesACopyWhoseSourceLeft(t *testing.T) {
 // The copy's digest isn't the recorded one, so the record stops claiming it.
 func TestExecute_LeavesAnEditedCopy(t *testing.T) {
 
-	for _, c := range copyCases(t) {
-		t.Run(c.name, func(t *testing.T) {
+	cases := copyCases(t)
+	cfg, project, home := departureFixture(t, sourcesOf(cases))
+	for _, c := range cases {
+		writeFile(t, filepath.Join(home, c.target), "edited by hand")
+		removeFile(t, filepath.Join(project, c.source))
+	}
+	mustDeploy(t, cfg)
 
-			cfg, project, home := departureFixture(t, map[string]string{".zshrc": "zsh", c.source: c.content})
-			target := filepath.Join(home, c.target)
-			writeFile(t, target, "edited by hand")
-			removeFile(t, filepath.Join(project, c.source))
-			mustDeploy(t, cfg)
-
-			content, err := os.ReadFile(target)
-			if err != nil || string(content) != "edited by hand" {
-				t.Errorf("the edited copy = %q (err %v), want the user's content left", content, err)
-			}
-			if recordHolds(t, target) {
-				t.Errorf("the record still claims %s, which the user edited", target)
-			}
-		})
+	for _, c := range cases {
+		target := filepath.Join(home, c.target)
+		content, err := os.ReadFile(target)
+		if err != nil || string(content) != "edited by hand" {
+			t.Errorf("the edited %s = %q (err %v), want the user's content left", c.name, content, err)
+		}
+		if recordHolds(t, target) {
+			t.Errorf("the record still claims %s, which the user edited", target)
+		}
 	}
 }
 
@@ -570,16 +588,14 @@ func TestExecute_LeavesAnEditedCopy(t *testing.T) {
 // It needs the digest of a decrypted secret in the record, as its removal does.
 func TestExecute_RedeploysOverItsOwnCopy(t *testing.T) {
 
-	for _, c := range copyCases(t) {
-		t.Run(c.name, func(t *testing.T) {
+	cases := copyCases(t)
+	cfg, _, home := departureFixture(t, sourcesOf(cases))
+	mustDeploy(t, cfg)
 
-			cfg, _, home := departureFixture(t, map[string]string{c.source: c.content})
-			mustDeploy(t, cfg)
-
-			if !recordHolds(t, filepath.Join(home, c.target)) {
-				t.Errorf("the record lost %s", c.target)
-			}
-		})
+	for _, c := range cases {
+		if !recordHolds(t, filepath.Join(home, c.target)) {
+			t.Errorf("the record lost %s, a %s", c.target, c.name)
+		}
 	}
 }
 
