@@ -379,7 +379,7 @@ func (j *journey) reconcile(t *testing.T) map[string][]string {
 }
 
 // deployedLinks walks the sandbox home and returns every symlink with the source it points at (resolved
-// lexically against the link's directory), and whether that source exists. It leaves out the home's recovery site alone,
+// lexically against the link's directory), and whether that source exists. It skips only the home's recovery site,
 // where writ archives each link it removes or replaces (#960).
 func (j *journey) deployedLinks(t *testing.T) map[string]linkState {
 

@@ -220,12 +220,7 @@ the repairing lifecycle command per finding. `writ reconcile` held the name unti
 lapses when the mutation is built, and the name returns with it
 ([#762](https://github.com/NobleFactor/devlore-cli/issues/762)).
 
-**Reconcile is valid only after deployment.** Before it there is nothing to compare against, and the answer
-is a not-found error rather than an empty report. That is what lets an exit code carry information: never
-deployed, deployed and clean, and deployed and drifted are three different answers, and
-[5.1](5.1-reconciliation.md) already requires the first of them: "A store with no current deployment is a hard error,
-not a silent rescan". The three (ruled 2026-09-23, [#756](https://github.com/NobleFactor/devlore-cli/issues/756)),
-gateable the way `git diff --exit-code` is:
+**Reconcile is valid only after deployment.** Before it there's nothing to compare against, and the answer is a not-found error rather than an empty report. That lets an exit code carry information: never deployed, deployed and clean, and deployed and drifted are three different answers, and [5.1](5.1-reconciliation.md) already requires the first of them: "A store with no current deployment is a hard error, not a silent rescan." A script can branch on the three (ruled 2026-09-23, [#756](https://github.com/NobleFactor/devlore-cli/issues/756)), as it can on `git diff --exit-code`:
 
 | Answer | Exit |
 | --- | --- |
@@ -262,13 +257,7 @@ finds themselves reaching for `readback.Fold` here has the wrong record in mind.
 
 ### `self upgrade` installs a fetched build
 
-**An upgrade is a `self install` of a fetched build** ([#947](https://github.com/NobleFactor/devlore-cli/issues/947)).
-`self upgrade` borrows the verb as `self install` does, and its effect on the record is install's, not `upgrade`'s
-above: it fetches a published build and hands each program to that build's own `self install`, which **replaces** the
-program's manifest. Nothing of the lifetime model applies. The delegation is the installers' ruling, held here too:
-"running each program's own `self install`, which is the one installer the suite has ... The scripts fetch and
-delegate; they do not re-implement" ([#798](https://github.com/NobleFactor/devlore-cli/issues/798), Ruling 1). Before
-that, the command fetched nothing: it ran the running binary's `self install` over itself.
+**An upgrade is a `self install` of a fetched build** ([#947](https://github.com/NobleFactor/devlore-cli/issues/947)). `self upgrade` borrows the verb as `self install` does, and its effect on the record is that of an install, not that of `upgrade`: it fetches a published build and hands each program to that build's own `self install`, which **replaces** the program's manifest. Nothing of the lifetime model applies. The delegation is the installers' ruling, held here too: a program's own `self install` "is the one installer the suite has" ([#798](https://github.com/NobleFactor/devlore-cli/issues/798), Ruling 1), so the command fetches and delegates, and installs nothing by itself. Before that, the command fetched nothing: it ran the running binary's `self install` over itself.
 
 **One run upgrades the suite** (ruled 2026-09-30, "1. all programs together"). The suite is every program a release
 carries -- `lore`, `star` and `writ` -- that the prefix owns by its manifest, `share/<program>/manifest.json`, and the
@@ -1300,10 +1289,7 @@ No deviation is sanctioned. Every row above is work, tracked by the plan in
 
 ## Design decisions
 
-Decisions 1 to 6 were settled on 2026-08-28, worked interactively against `az`, `docker`, and `kubectl` as prior art.
-Decisions 7 to 9 followed on 2026-09-02, when `star` moved onto the shared root and its own `config`, `self`, `version`
-and `docs man` collided with the shared ones. Decision 10 is of 2026-09-11, from the review of the rename of
-`writ verify`.
+Decisions 1 to 6 came on 2026-08-28, worked interactively against `az`, `docker`, and `kubectl` as prior art. Decisions 7 to 9 followed on 2026-09-02, when `star` moved onto the shared root and its own `config`, `self`, `version` and `docs man` collided with the shared ones. Decision 10 came on 2026-09-11, in the review of the rename of `writ verify`.
 
 1. **`--output` / `-o` selects the rendering** — not `--format`. Five tools were examined:
 

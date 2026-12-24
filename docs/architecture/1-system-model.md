@@ -254,9 +254,7 @@ The trace ([2](2-execution-graph.md), [5.2](5.2-recovery-serialization.md)) reco
 - **Checksum and signature** — the graph document's checksum covers canonical content; signing is
   `pkg/signing` + `writ workflow verify` ([5](5-graph-trace-integrity.md)).
 
-The run index (`cmd/internal/cli`) lists the records of every run over time; the fleet-level record graph above is the
-same idea at distributed scale. `writ reconcile` reads the runs of the current lifetime, and not the index
-([5.1](5.1-reconciliation.md) "What the fold does").
+The run index (`cmd/internal/cli`) lists the records of every run over time; the preceding fleet-level record graph is the same idea at distributed scale. `writ reconcile` reads the runs of the current lifetime, and not the index ([5.1](5.1-reconciliation.md) "What the fold does").
 
 ### 7.3 Drift Detection
 

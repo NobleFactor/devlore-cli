@@ -231,6 +231,7 @@ func TestExecute_ALinkAboveAFilesDirectory(t *testing.T) {
 		!strings.Contains(err.Error(), "  "+absolute+"\n") {
 		t.Errorf("the deploy: %v, want a refusal that names %s alone", err, absolute)
 	}
+	assertGone(t, filepath.Join(home, ".relative", "skip", "config"))
 
 	cfg.Conflict = op.ConflictSkip
 	mustDeploy(t, cfg)
