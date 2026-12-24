@@ -18,7 +18,7 @@ jobs:
     steps:
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_ID }}
           private-key: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_PRIVATE_KEY }}
@@ -26,12 +26,12 @@ jobs:
           repositories: devlore.noblefactor.com
 
       - name: Checkout CLI repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
 
       - name: Get version
         id: version
@@ -43,7 +43,7 @@ jobs:
         run: make docs DEVLORE_VERSION=${{ steps.version.outputs.version }}
 
       - name: Checkout site repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: NobleFactor/devlore.noblefactor.com
           token: ${{ steps.app-token.outputs.token }}
@@ -127,7 +127,7 @@ jobs:
       # never for Dependabot, on any event, and never on a pull request from a fork, whose runs get none, so that such a
       # failure raises no false alert. They are noblefactor-engprod's
       # workflow-templates/credentials-check.app-failure-steps.yml.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: >-
           failure() && github.actor != 'dependabot[bot]'
           && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

@@ -482,9 +482,9 @@ build-all: generate ## Compile every package under every supported GOOS (no bina
 # v2.13.1 found four real SA4023 defects that CI's v2.12.2 did not. This variable is the one place the
 # version is written: CI reads it through `make print-golangci-lint-version`, so a bump is one line.
 # The rule is the same version everywhere, not any particular version: CI and every developer machine run the
-# pin, and the pin moves to the latest release by #1020's monthly chore. v2.15.0 since 2026-10-25 (#1179, part of
-# #1020): Homebrew had moved the developer machines to it.
-GOLANGCI_LINT_VERSION ?= v2.15.0
+# pin, and the pin moves to the latest release in each month's update (#1019). v2.16.0 was the latest on 2026-12-23
+# (#1020).
+GOLANGCI_LINT_VERSION ?= v2.16.0
 
 print-golangci-lint-version: ## Print the pinned golangci-lint version, for CI to install the same one
 	@echo $(GOLANGCI_LINT_VERSION)

@@ -29,17 +29,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout devlore-cli
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         # One exact version, so a rerun builds with the toolchain the first run did and its archives are the same
-        # bytes (#980). '1.27' resolves to the newest 1.27 patch on the day of the run; 1.27.3 is what it resolved
-        # to for the last release before this was pinned.
+        # bytes (#980). '1.27' would resolve to the newest 1.27 patch on the day of the run. Every workflow names the
+        # version on go.mod's go line: setup-go sets GOTOOLCHAIN=local, under which an older Go stops with an error
+        # rather than download that version (#1021).
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.5'
 
       - name: Determine version and release type
         id: version
@@ -127,7 +128,7 @@ jobs:
     steps:
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_ID }}
           private-key: ${{ secrets.NOBLEFACTOR_AUTOMATION_APP_PRIVATE_KEY }}
@@ -135,10 +136,10 @@ jobs:
           repositories: devlore.noblefactor.com
 
       - name: Checkout devlore-cli
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout website repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: NobleFactor/devlore.noblefactor.com
           token: ${{ steps.app-token.outputs.token }}
@@ -236,7 +237,7 @@ jobs:
       # never for Dependabot, on any event, and never on a pull request from a fork, whose runs get none, so that such a
       # failure raises no false alert. They are noblefactor-engprod's
       # workflow-templates/credentials-check.app-failure-steps.yml.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: >-
           failure() && github.actor != 'dependabot[bot]'
           && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
