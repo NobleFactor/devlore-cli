@@ -20,9 +20,9 @@ func indexFixture() []IndexEntry {
 	at := func(hour int) time.Time { return time.Date(2026, 9, 11, hour, 0, 0, 0, time.UTC) }
 
 	return []IndexEntry{
-		{At: at(1), Event: IndexEventGraph, Tool: "writ", Scope: "home", GraphChecksum: "sha256:aaaa"},
+		{At: at(1), Event: IndexEventGraph, Tool: "writ", Scope: "Home", GraphChecksum: "sha256:aaaa"},
 		{At: at(2), Event: IndexEventTrace, GraphChecksum: "sha256:aaaa", TraceFile: "t1.yaml"},
-		{At: at(3), Event: IndexEventGraph, Tool: "writ", Scope: "system", GraphChecksum: "sha256:bbbb"},
+		{At: at(3), Event: IndexEventGraph, Tool: "writ", Scope: "System", GraphChecksum: "sha256:bbbb"},
 		{At: at(4), Event: IndexEventTrace, GraphChecksum: "sha256:aaaa", TraceFile: "t2.yaml"},
 		{At: at(5), Event: IndexEventGraph, Tool: "lore", Scope: "", GraphChecksum: "sha256:cccc"},
 		{At: at(6), Event: IndexEventTrace, GraphChecksum: "sha256:cccc", TraceFile: "t3.yaml"},
@@ -40,8 +40,8 @@ func TestListWorkflows_FoldsTheIndex(t *testing.T) {
 	at := func(hour int) time.Time { return time.Date(2026, 9, 11, hour, 0, 0, 0, time.UTC) }
 	want := []WorkflowRecord{
 		{Tool: "lore", Scope: "", Definition: "sha256:cccc", Runs: 1, LatestRun: at(6)},
-		{Tool: "writ", Scope: "home", Definition: "sha256:aaaa", Runs: 3, LatestRun: at(7)},
-		{Tool: "writ", Scope: "system", Definition: "sha256:bbbb", Runs: 0},
+		{Tool: "writ", Scope: "Home", Definition: "sha256:aaaa", Runs: 3, LatestRun: at(7)},
+		{Tool: "writ", Scope: "System", Definition: "sha256:bbbb", Runs: 0},
 	}
 	if !reflect.DeepEqual(records, want) {
 		t.Errorf("listWorkflows =\n%+v\nwant\n%+v", records, want)
@@ -73,11 +73,11 @@ func TestSelectDocuments_ResolvesByName(t *testing.T) {
 		selection workflowSelection
 		want      []string
 	}{
-		{"a scope: definition then every trace", workflowSelection{tool: "writ", scope: "home"},
+		{"a scope: definition then every trace", workflowSelection{tool: "writ", scope: "Home"},
 			[]string{definition, trace("t1.yaml"), trace("t2.yaml"), trace("t3.yaml")}},
-		{"kind definition", workflowSelection{tool: "writ", scope: "home", kind: "definition"},
+		{"kind definition", workflowSelection{tool: "writ", scope: "Home", kind: "definition"},
 			[]string{definition}},
-		{"kind trace, latest", workflowSelection{tool: "writ", scope: "home", kind: "trace", latest: true},
+		{"kind trace, latest", workflowSelection{tool: "writ", scope: "Home", kind: "trace", latest: true},
 			[]string{trace("t3.yaml")}},
 		{"every scope of a tool", workflowSelection{tool: "writ", kind: "definition"},
 			[]string{definition, filepath.Join(GraphsDir(), "sha256-bbbb.yaml")}},
@@ -98,7 +98,7 @@ func TestSelectDocuments_ResolvesByName(t *testing.T) {
 func TestVerifyPaths_OperandsAndSelectorsDoNotMix(t *testing.T) {
 
 	leaf := newWorkflowVerifyCmd("writ")
-	if err := leaf.Flags().Set("scope", "home"); err != nil {
+	if err := leaf.Flags().Set("scope", "Home"); err != nil {
 		t.Fatal(err)
 	}
 

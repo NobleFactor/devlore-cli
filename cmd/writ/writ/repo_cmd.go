@@ -103,12 +103,21 @@ no other git operations on the repository.`,
 //
 // No alias. `rm` and `ls` went with the rename: this is a greenfield product, and a second spelling of a verb
 // is a second thing to learn and to document.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled unset command.
 func newRepoUnsetCmd() *cobra.Command {
 
 	return &cobra.Command{
 		Use:   "unset <layer>",
 		Short: "Unregister a layer",
-		Args:  cobra.ExactArgs(1),
+		Long: `Unregister a layer.
+
+A clone that writ made goes with the registration; a working tree you registered by
+path stays. The files writ placed from the layer stay until the next deploy, which
+removes each one that still stands as writ made it. With no layer left there is
+nothing to deploy: remove the files with writ decommission.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRepoUnset(cmd, args[0])
 		},

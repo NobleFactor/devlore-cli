@@ -4,9 +4,9 @@
 package deploy
 
 import (
-	"strings"
-
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ/tree"
@@ -80,6 +80,82 @@ func reportManifests(duplicates []Duplicate, deferred []Deferred) {
 	}
 }
 
+// reportDepartures narrates what the deploy does with each file its plan no longer names (#960).
+//
+// It says one count line per fate, then one line per file.
+//
+// Parameters:
+//   - `departures`: the departures, in target order.
+func reportDepartures(departures []Departure) {
+
+	byFate := make(map[DepartureFate][]string)
+	for i := range departures {
+		byFate[departures[i].Fate] = append(byFate[departures[i].Fate], departures[i].Entry.Target)
+	}
+
+	reportTargets(cli.Note, byFate[DepartureRemoved],
+		"%d file(s) writ placed and no longer deploys, planned for removal and archived to the recovery site:")
+	reportTargets(cli.Warn, byFate[DepartureChanged],
+		"%d file(s) writ no longer deploys aren't as writ made them: this deploy leaves them, and stops recording them:")
+	reportTargets(cli.Note, byFate[DepartureGone],
+		"%d file(s) writ no longer deploys are already gone: this deploy stops recording them:")
+	reportTargets(cli.Note, byFate[DepartureKept],
+		"%d file(s) writ placed have sources that aren't committed yet (--allow-dirty): leaving them alone until they are:")
+}
+
+// reportSkipped names each target that a deploy under `skip` leaves out (#1262).
+//
+// Parameters:
+//   - `policy`: the deploy's --conflict policy; any other than `skip` says nothing.
+//   - `occupied`: the occupied targets, in order.
+func reportSkipped(policy op.ConflictPolicy, occupied []string) {
+
+	if policy == op.ConflictSkip {
+		reportTargets(cli.Warn, occupied,
+			"%d target(s) have something in the way that isn't as writ made it (--conflict=skip): this deploy leaves it "+
+				"alone, and neither places nor records them:")
+	}
+}
+
+// reportStanding names each file that a failed scope no longer deploys and didn't remove.
+//
+// A scope that fails unwinds, so it removes nothing, and its error may not name the file. For one, writ can't archive
+// anything under a Mac's `/`.
+//
+// Parameters:
+//   - `graph`: the failed scope's graph.
+func reportStanding(graph *op.Graph) {
+
+	var standing []string
+	for _, target := range removedTargets(graph) {
+		if _, err := os.Lstat(target); err == nil {
+			standing = append(standing, target)
+		}
+	}
+
+	reportTargets(cli.Warn, standing,
+		"%d file(s) writ no longer deploys are still in place, because the scope failed: fix the error and deploy again, "+
+			"or delete them yourself:")
+}
+
+// reportTargets says a count line, then one line per target; no targets says nothing.
+//
+// Parameters:
+//   - `say`: [cli.Note] or [cli.Warn].
+//   - `targets`: the targets to name.
+//   - `heading`: the count line's format, with one %d for the count.
+func reportTargets(say func(format string, args ...any), targets []string, heading string) {
+
+	if len(targets) == 0 {
+		return
+	}
+
+	say(heading, len(targets))
+	for _, target := range targets {
+		say("  %s", target)
+	}
+}
+
 // formatSummary renders a human-readable deployment summary from a trace's per-action tally.
 //
 // Parameters:
@@ -103,11 +179,15 @@ func formatSummary(s op.Summary) string {
 	secrets := completed(encryption.DecryptSopsFile)
 	copies := completed(file.Copy)
 	totalFiles := links + templates + secrets + copies
+	removed := completed(file.Remove)
 
 	packages := completed(pkg.Install) + completed(pkg.Upgrade) + completed(pkg.Remove)
 
 	if packages > 0 {
 		result := fmt.Sprintf("%d packages", packages)
+		if removed > 0 {
+			result += fmt.Sprintf(", %d files removed", removed)
+		}
 		if s.Skipped() > 0 {
 			result += fmt.Sprintf(", %d skipped", s.Skipped())
 		}
@@ -130,6 +210,9 @@ func formatSummary(s op.Summary) string {
 			result += fmt.Sprintf(", %d copies", copies)
 		}
 		result += ")"
+	}
+	if removed > 0 {
+		result += fmt.Sprintf(", %d removed", removed)
 	}
 	if s.Skipped() > 0 {
 		result += fmt.Sprintf(", %d skipped", s.Skipped())

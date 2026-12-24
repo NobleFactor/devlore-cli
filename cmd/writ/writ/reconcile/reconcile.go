@@ -129,11 +129,14 @@ func classifyEntry(entry readback.Entry) Entry {
 	return classified
 }
 
-// classifyLink judges a linked entry: absent, changed, dangling, stale, or linked.
+// classifyLink judges a linked entry: absent, changed, dangling, or linked.
+//
+// A link that leads to something is linked, whether that's a file or a directory (#1263). The record holds no digest of
+// a link's source, because an edit under a link is in the checkout and is the business of Git.
 //
 // Parameters:
 //   - `classified`: the report entry to fill; Target and Source are already set.
-//   - `entry`: the record entry, with its recorded digests.
+//   - `entry`: the record entry.
 func classifyLink(classified *Entry, entry readback.Entry) {
 
 	if _, err := os.Lstat(classified.Target); errors.Is(err, os.ErrNotExist) {
@@ -150,18 +153,10 @@ func classifyLink(classified *Entry, entry readback.Entry) {
 		return
 	}
 
-	referent, err := os.ReadFile(classified.Target)
-	if err != nil {
+	if _, err := os.Stat(classified.Target); err != nil {
 		classified.State = StateDangling
 		classified.Repair = "writ deploy"
 		classified.Message = "the recorded source does not resolve"
-		return
-	}
-
-	if entry.RecordedSourceDigest != "" && readback.ContentDigest(referent) != entry.RecordedSourceDigest {
-		classified.State = StateStale
-		classified.Repair = "writ upgrade"
-		classified.Message = "source changed since deployment"
 		return
 	}
 

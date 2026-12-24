@@ -15,9 +15,7 @@ The execution store persists two document kinds, each carrying its own integrity
 1. **Integrity** (tier 1): detect any modification to document contents — accidental or intentional.
 2. **Authenticity** (tier 2): prove who published the document, for sharing and verification.
 
-Drift detection and reconciliation read from these documents: one graph accumulates a stack of traces —
-one per execution — and `writ reconcile` classifies live state against the latest trace's recorded content
-identity ([5.1](5.1-reconciliation.md)).
+Drift detection and reconciliation read from these documents: one graph accumulates a stack of traces, one for each execution, and `writ reconcile` classifies live state against the content identity that the current lifetime's runs recorded ([5.1](5.1-reconciliation.md)).
 
 ## Value Encoding — the Type Envelope
 
@@ -146,7 +144,7 @@ signing. `writ workflow verify` performs signature verification against the veri
 Graphs and traces are distinct artifacts with one-graph-to-many-traces cardinality
 (`cmd/internal/cli/store.go`):
 
-```
+```text
 ${XDG_STATE_HOME:-~/.local/state}/devlore/
 ├── graphs/
 │   └── sha256-<hex>.yaml              # the immutable plan, written once, keyed by checksum
@@ -155,6 +153,9 @@ ${XDG_STATE_HOME:-~/.local/state}/devlore/
 │       ├── 20260807T041500Z.yaml      # one trace per execution, UTC-timestamped
 │       ├── 20260807T093012Z.yaml
 │       └── latest.yaml -> 20260807T093012Z.yaml
+├── lifetimes/
+│   ├── <id>.yaml                      # one deployment: its state, and the runs it refers to (5.1)
+│   └── current                        # the id of the current lifetime
 └── index.ndjson                        # the run index: one line per graph/trace event
 ```
 

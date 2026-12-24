@@ -3,11 +3,10 @@ title: "Writ Deploy Scenario"
 issue: https://github.com/NobleFactor/devlore-cli/issues/346
 status: complete
 created: 2026-08-08
-updated: 2026-09-07
+updated: 2026-12-22
 ---
 
 # Plan: Writ Deploy Scenario
-
 
 > **A second scenario sits beside this one since 2026-09-07:** the layer journey
 > ([feature/855-layer-move-scenario.md](./feature/855-layer-move-scenario.md)) — three layers, `self install`,
@@ -175,12 +174,7 @@ branch's content evolves, the fixture is refreshed deliberately.
       `pkg/op/inventory` import in their mains) — every real-binary layered deploy died
       planning `file.mkdir`. The in-process tests import the inventory themselves, which
       is why it went unseen.
-   2. Every deployed symlink dangled at command exit: multi-source deploy pinned layers
-      to cache-home git-worktree snapshots, planned link sources inside them, then
-      removed them (`defer cleanup()`). Ruled: links and recorded metadata carry the
-      **origin** path (`FileEntry.Origin`, `LayerSource.OriginRoot`), planning and
-      execution keep reading the snapshot, and the confinement root spans both. This
-      also made re-deploy idempotence real (`occupantIsOurs` compares origin to origin).
+   2. Every deployed symlink dangled at command exit: multi-source deploy pinned layers to cache-home git-worktree snapshots, planned link sources inside them, then removed them (`defer cleanup()`). Ruled: links and recorded metadata carry the **origin** path (`FileEntry.Origin`, `LayerSource.OriginRoot`), planning and execution keep reading the snapshot, and the confinement root spans both. This also made re-deploy idempotence real (`occupantIsOurs` compares origin to origin). Since 2026-12-22 (#960) the root is the target root, as 2.4 and 4.5 § 5 say, and it no longer spans the origin, because a run doesn't read a link's origin.
    3. Trace filenames had one-second resolution — two runs in the same second silently
       overwrote a trace (audit-trail loss). Store filenames now carry nanosecond
       precision.

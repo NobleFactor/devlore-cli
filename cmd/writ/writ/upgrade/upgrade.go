@@ -540,7 +540,8 @@ func runGraph(ctx context.Context, cfg *Config, graph *op.Graph, lifetime *cli.L
 
 	regenerated := 0
 	if trace := executor.Trace(); trace != nil {
-		if receiptPath, writeErr := cli.WriteLifetimeTrace(lifetime, cli.RunOperationUpgrade, trace); writeErr != nil {
+		receiptPath, writeErr := cli.WriteLifetimeTrace(lifetime, cli.RunOperationUpgrade, graph.Origin().Scope(), trace)
+		if writeErr != nil {
 			cli.Warn("failed to write receipt: %v", writeErr)
 		} else if cfg.Verbose {
 			cli.Note("Receipt: %s", receiptPath)

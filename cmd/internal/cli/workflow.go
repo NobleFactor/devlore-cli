@@ -100,7 +100,7 @@ recorded against it, and when the newest ran.`,
 		Example: `  writ workflow list
   writ workflow list -o table
   writ workflow list --tool lore
-  writ workflow list --jq '.[] | select(.scope == "home") | .definition' -o value`,
+  writ workflow list --jq '.[] | select(.scope == "Home") | .definition' -o value`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 
@@ -151,8 +151,8 @@ policy ladder:
                    machine's own store; own-store documents only report
   reject           Reject anything that is not valid`,
 		Example: `  writ workflow verify
-  writ workflow verify --scope home
-  writ workflow verify --scope home --kind trace --latest
+  writ workflow verify --scope Home
+  writ workflow verify --scope Home --kind trace --latest
   writ workflow verify -o table --signing-policy=reject
   writ workflow verify --signing-policy=reject_external ~/Downloads/shared-plan.yaml`,
 		RunE: func(cmd *cobra.Command, args []string) error {
