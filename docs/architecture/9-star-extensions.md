@@ -213,7 +213,7 @@ install` writes no extensions -- see **Packaging** below -- so it searched for s
 XDG was honored here before and the system half was not, so `/usr/share` was never searched and `XDG_DATA_DIRS` was
 ignored.
 
-The repository root is found by walking up from the working directory (`config.GitWorkspaceRoot`, which uses go-git's `DetectDotGit`), not from an environment variable. It resolves a linked worktree, whose `.git` is a **file** naming the real directory rather than a directory itself. go-git refuses to open some repositories that git accepts, a partial clone or a sparse checkout among them, and there the same walk finds the root without opening the repository.
+star finds the repository root by walking up from the working directory (`config.GitWorkspaceRoot`, which uses go-git's `DetectDotGit`), not from an environment variable. It resolves a linked worktree, whose `.git` is a **file** naming the real directory rather than a directory itself. go-git refuses to open some repositories that git accepts, a partial clone or a sparse checkout among them, and there the same walk finds the root without opening the repository.
 
 **star's data lives under `devlore/`, like writ's** (#918): star is one of devlore's products, and its config and
 cache already said so (`~/.config/devlore/config.d/star.yaml`, `~/.cache/devlore/star`). The two deprecated rows are
