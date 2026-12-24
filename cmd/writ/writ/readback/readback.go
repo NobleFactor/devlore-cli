@@ -27,6 +27,7 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/pkg/application"
 	"github.com/NobleFactor/devlore-cli/pkg/assert"
+	"github.com/NobleFactor/devlore-cli/pkg/fsroot"
 	"github.com/NobleFactor/devlore-cli/pkg/iox"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/encryption"
@@ -45,7 +46,7 @@ type Entry struct {
 	// Action is the target-producing action name (e.g. "file.link", "file.write_text").
 	Action string
 
-	// Scope is the graph origin's scope ("system" / "home", or "" for unscoped runs).
+	// Scope is the graph origin's scope ("System" / "Home", or "" for unscoped runs).
 	Scope string
 
 	// Project is the owning project recorded at plan time.
@@ -80,11 +81,12 @@ type Entry struct {
 
 // AsRecorded reports whether the occupant at the entry's target is what the record wrote (#883, ruled 2026-09-23).
 //
-// A link is as recorded when the target is a symlink whose literal endpoint, absolutized against the target's own
-// directory, is the recorded source -- whether or not that source still exists, so a link that dangles because its
-// source moved between layers is still writ's own. A copy is as recorded when the target's content digest is the
-// recorded as-deployed digest. Neither side is resolved: the source is never consulted, and a record that carries
-// no digest for a copy cannot vouch for it.
+// A link is as recorded when the target is a symlink whose literal endpoint leads to the recorded source -- whether or
+// not that source still exists, so a link that dangles because its source moved between layers is still writ's own. The
+// endpoint counts from the directory that holds the link, as the system reads it ([fsroot.LeadsTo], #1265); a link
+// whose directory the user moved out of the target root is not as recorded. A copy is as recorded when the target's
+// content digest is the recorded as-deployed digest. Neither side is resolved: the source is never consulted, and a
+// record that carries no digest for a copy cannot vouch for it.
 //
 // Returns:
 //   - `bool`: true when the occupant matches what the record wrote.
@@ -96,13 +98,7 @@ func (e Entry) AsRecorded() bool {
 			return false
 		}
 		endpoint, err := os.Readlink(e.Target)
-		if err != nil {
-			return false
-		}
-		if !filepath.IsAbs(endpoint) {
-			endpoint = filepath.Join(filepath.Dir(e.Target), endpoint)
-		}
-		return filepath.Clean(endpoint) == filepath.Clean(e.Source)
+		return err == nil && fsroot.LeadsTo(e.TargetRoot, filepath.Dir(e.Target), endpoint, e.Source)
 	}
 
 	if e.RecordedDigest == "" {
@@ -213,7 +209,12 @@ func Fold(ctx context.Context) (inventory *Inventory, err error) {
 			continue
 		}
 
-		foldRun(environment, run{checksum: owned.GraphChecksum, tracePath: tracePath, at: owned.At}, inventory)
+		located := run{checksum: owned.GraphChecksum, tracePath: tracePath, at: owned.At}
+		if len(owned.Targets) > 0 {
+			foldTargets(environment, located, owned.Targets, inventory)
+			continue
+		}
+		foldRun(environment, located, inventory)
 	}
 
 	return inventory, nil
@@ -328,6 +329,29 @@ func foldRun(environment *op.RuntimeEnvironment, r run, inventory *Inventory) {
 	inventory.Runs++
 }
 
+// foldTargets applies one run's outcomes to the inventory for some of its files alone (#960).
+//
+// The run may have made other files, which left the record since, and packages. Neither comes back with it.
+//
+// Parameters:
+//   - `environment`: the document-loading runtime environment.
+//   - `r`: the run to fold.
+//   - `targets`: the files the lifetime takes from the run.
+//   - `inventory`: the inventory to fold into.
+func foldTargets(environment *op.RuntimeEnvironment, r run, targets []string, inventory *Inventory) {
+
+	whole := &Inventory{Entries: make(map[string]Entry)}
+	foldRun(environment, r, whole)
+
+	inventory.Runs += whole.Runs
+	inventory.Findings = append(inventory.Findings, whole.Findings...)
+	for _, target := range targets {
+		if entry, held := whole.Entries[target]; held {
+			inventory.Entries[target] = entry
+		}
+	}
+}
+
 // fileMeta is one unit's plan-time file metadata from the graph origin's `files` annotation.
 type fileMeta struct {
 	target   string
@@ -421,7 +445,9 @@ func recordedIdentity(catalog *op.ResourceLedgerSnapshot) map[string]contentIden
 		if !ok {
 			continue
 		}
-		recorded[filepath.Join(catalog.Root, filepath.FromSlash(rel))] = contentIdentity{etag: entry.Etag, digest: entry.Digest}
+		recorded[filepath.Join(catalog.Root, filepath.FromSlash(rel))] = contentIdentity{
+			etag: entry.Etag, digest: entry.Digest,
+		}
 	}
 
 	return recorded
@@ -508,5 +534,3 @@ func loadingEnvironment(ctx context.Context) (*op.RuntimeEnvironment, error) {
 func safeChecksum(checksum string) string {
 	return strings.ReplaceAll(checksum, ":", "-")
 }
-
-// endregion

@@ -21,7 +21,7 @@ type Origin interface {
 	// Tool identifies which program produced the graph ("lore", "writ") — the trace-identity and filename key.
 	Tool() string
 
-	// Scope identifies the planning scope (writ: "system"/"home"; lore: package cache scope).
+	// Scope identifies the planning scope (writ: "System"/"Home"; lore: package cache scope).
 	//
 	// The only field the framework reads; it derives the graph filename from it.
 	Scope() string

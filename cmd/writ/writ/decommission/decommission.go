@@ -161,7 +161,7 @@ func runAll(ctx context.Context, cfg *Config, graphs []*op.Graph, lifetime *cli.
 // Parameters:
 //   - `ctx`: the planning context.
 //   - `cfg`: the decommission configuration (prune flag).
-//   - `scope`: the target scope ("system" / "home", or "" for unscoped runs).
+//   - `scope`: the target scope ("System" / "Home", or "" for unscoped runs).
 //   - `entries`: the scope's deployed entries to remove.
 //
 // Returns:
@@ -283,7 +283,9 @@ func runGraph(ctx context.Context, cfg *Config, graph *op.Graph, lifetime *cli.L
 	_, runErr := executor.Run(ctx, nil)
 
 	if trace := executor.Trace(); trace != nil {
-		if receiptPath, writeErr := cli.WriteLifetimeTrace(lifetime, cli.RunOperationDecommission, trace); writeErr != nil {
+		receiptPath, writeErr := cli.WriteLifetimeTrace(
+			lifetime, cli.RunOperationDecommission, graph.Origin().Scope(), trace)
+		if writeErr != nil {
 			cli.Warn("failed to write receipt: %v", writeErr)
 		} else if cfg.Verbose {
 			cli.Note("Receipt: %s", receiptPath)
@@ -351,8 +353,8 @@ func selectEntries(inventory *readback.Inventory, projects []string) []readback.
 
 // scopeOrder defines removal priority: System first, then Home, then unscoped.
 var scopeOrder = map[string]int{
-	"system": 0,
-	"home":   1,
+	"System": 0,
+	"Home":   1,
 }
 
 // scopesInOrder returns the populated scopes in deterministic removal order.
@@ -361,7 +363,7 @@ var scopeOrder = map[string]int{
 //   - `byScope`: the entries grouped by scope.
 //
 // Returns:
-//   - `[]string`: the scopes — system, home, then the rest lexically.
+//   - `[]string`: the scopes — System, Home, then the rest lexically.
 func scopesInOrder(byScope map[string][]readback.Entry) []string {
 
 	scopes := make([]string, 0, len(byScope))

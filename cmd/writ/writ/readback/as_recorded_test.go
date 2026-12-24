@@ -12,8 +12,8 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
 )
 
-// TestAsRecorded_Link pins #883: a link is as recorded when its literal endpoint is the recorded source, whether or
-// not that source exists; a link elsewhere and a non-link are not.
+// TestAsRecorded_Link pins #883: a link is as recorded when its literal endpoint leads to the recorded source, whether
+// or not that source exists; a link elsewhere and a non-link are not.
 func TestAsRecorded_Link(t *testing.T) {
 
 	root := t.TempDir()
@@ -22,7 +22,9 @@ func TestAsRecorded_Link(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	entry := readback.Entry{Target: target, Source: source, Action: string(file.Link)}
+	entry := readback.Entry{
+		Target: target, Source: source, Action: string(file.Link), TargetRoot: filepath.Dir(target),
+	}
 
 	if entry.AsRecorded() {
 		t.Error("an absent target reads as recorded")
@@ -32,7 +34,7 @@ func TestAsRecorded_Link(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !entry.AsRecorded() {
-		t.Error("a dangling link whose endpoint is the recorded source does not read as recorded (#883)")
+		t.Error("a dangling link whose endpoint leads to the recorded source does not read as recorded (#883)")
 	}
 
 	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
@@ -63,6 +65,51 @@ func TestAsRecorded_Link(t *testing.T) {
 	}
 	if entry.AsRecorded() {
 		t.Error("a regular file where the link was reads as recorded")
+	}
+}
+
+// TestAsRecorded_LinkInALinkedDirectory proves that a link's endpoint counts from the directory that holds the link
+// (#1265).
+//
+// The user keeps the directory of a target elsewhere, and links it back. The endpoint that would be right without the
+// user's link leads somewhere else now, and a link whose directory left the home isn't as recorded.
+func TestAsRecorded_LinkInALinkedDirectory(t *testing.T) {
+
+	for _, c := range []struct {
+		name     string
+		kept     string // where the user keeps the directory, relative to the sandbox root
+		endpoint string // the endpoint of the link in it
+		want     bool
+	}{
+		{"it leads to the source", "home/code/app", "../../../layer/file", true},
+		{"it led to the source before the move", "home/code/app", "../../layer/file", false},
+		{"the directory is outside the home", "disk/app", "../../layer/file", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+
+			root := t.TempDir()
+			home, kept := filepath.Join(root, "home"), filepath.Join(root, filepath.FromSlash(c.kept))
+			for _, directory := range []string{home, kept} {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for link, endpoint := range map[string]string{
+				filepath.Join(home, ".app"): kept, filepath.Join(kept, "config"): filepath.FromSlash(c.endpoint),
+			} {
+				if err := os.Symlink(endpoint, link); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			entry := readback.Entry{
+				Target: filepath.Join(home, ".app", "config"), Source: filepath.Join(root, "layer", "file"),
+				Action: string(file.Link), TargetRoot: home,
+			}
+			if got := entry.AsRecorded(); got != c.want {
+				t.Errorf("AsRecorded() = %t, want %t", got, c.want)
+			}
+		})
 	}
 }
 

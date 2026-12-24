@@ -20,6 +20,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 )
 
+// newDeployCmd builds `writ deploy [<project>...]`.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled deploy command.
 func newDeployCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deploy [flags] [<project>...]",
@@ -36,11 +40,18 @@ Platform-specific variants (e.g., project.Darwin) are selected automatically.
 If a project contains packages-manifest.yaml, the manifest is resolved through
 the lore Planner, adding package installation nodes to the execution graph.
 
+A deploy also removes each file writ placed that it no longer plans: one whose source
+left its layer, and one from a layer you unset or a segment you leave out. It archives
+the file to the recovery site, and removes each directory the removal leaves empty. A
+file you changed is left and reported. While a registered layer can't be read, deploy
+refuses to run and names the layer.
+
 Conflict handling (--conflict) — occupied targets (phase-8 step 49):
   stop     (default) Refuse foreign or locally-modified occupants, listing them;
            writ's own unmodified outputs are recognized and replaced, so
            redeploys flow without the flag
-  skip     Leave every occupied target untouched and continue
+  skip     Leave those occupants alone, name the targets they hold, and deploy
+           the rest; writ records nothing for a target it leaves
   replace  Archive each occupant to the recovery site and overwrite (restorable)`,
 		Example: `  writ deploy                    # the implicit set: common and the layer repositories' projects
   writ deploy noblefactor
@@ -62,6 +73,13 @@ Conflict handling (--conflict) — occupied targets (phase-8 step 49):
 //
 // Parsing stays here (cobra/viper are command-layer); planning and execution live in
 // [deploy.Execute] — tree walk, layer pinning, per-scope graphs, store persistence, and reporting.
+//
+// Parameters:
+//   - `cmd`: the command, its flags parsed.
+//   - `args`: the projects the user named.
+//
+// Returns:
+//   - `error`: non-nil when the configuration or the registry can't be read, or the deploy fails.
 func runDeployV2(cmd *cobra.Command, args []string) error {
 
 	cfg, err := parseDeployConfig(cmd, args)
@@ -105,6 +123,12 @@ func runDeployV2(cmd *cobra.Command, args []string) error {
 }
 
 // expandPath expands ~ to $HOME in paths.
+//
+// Parameters:
+//   - `path`: the path to expand.
+//
+// Returns:
+//   - `string`: the path with a leading ~ expanded; any other path as it is.
 func expandPath(path string) string {
 
 	if strings.HasPrefix(path, "~/") {
@@ -117,6 +141,10 @@ func expandPath(path string) string {
 	return path
 }
 
+// newDecommissionCmd builds `writ decommission <project>...`.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled decommission command.
 func newDecommissionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "decommission [flags] <project>...",
@@ -144,6 +172,13 @@ Signature-gated safety (refusing unsigned state) arrives with graph signing (ste
 }
 
 // runDecommission implements the decommission command on the decommission package (phase-8 step 47 slice 2).
+//
+// Parameters:
+//   - `cmd`: the command, its flags parsed.
+//   - `args`: the projects to decommission.
+//
+// Returns:
+//   - `error`: non-nil when the decommission fails.
 func runDecommission(cmd *cobra.Command, args []string) error {
 
 	cfg := parseDecommissionConfig(cmd, args)
@@ -165,6 +200,10 @@ func runDecommission(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// newUpgradeCmd builds `writ upgrade [<project>...]`.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled upgrade command.
 func newUpgradeCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
@@ -196,6 +235,13 @@ entries cannot be compared without decrypting and follow the same --force rule.`
 }
 
 // runUpgrade implements the upgrade command on the upgrade package (phase-8 step 47 slice 2).
+//
+// Parameters:
+//   - `cmd`: the command, its flags parsed.
+//   - `args`: the projects to upgrade; none means every project.
+//
+// Returns:
+//   - `error`: non-nil when the configuration can't be read, or the upgrade fails.
 func runUpgrade(cmd *cobra.Command, args []string) error {
 
 	cfg, err := parseUpgradeConfig(cmd, args)
@@ -222,6 +268,10 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// newReconcileCmd builds `writ reconcile [<project>...]`.
+//
+// Returns:
+//   - `*cobra.Command`: the assembled reconcile command.
 func newReconcileCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reconcile [<project>...]",
@@ -261,6 +311,13 @@ Exit status -- the answer, gateable like git diff --exit-code (#756):
 }
 
 // runReconcile implements the reconcile command on the reconcile package.
+//
+// Parameters:
+//   - `cmd`: the command, its flags parsed.
+//   - `args`: the projects to report; none means every project.
+//
+// Returns:
+//   - `error`: non-nil when the configuration or the record can't be read, or an entry drifted (#756).
 func runReconcile(cmd *cobra.Command, args []string) error {
 
 	cfg, err := parseReconcileConfig(cmd, args)

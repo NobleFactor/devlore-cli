@@ -523,14 +523,17 @@ func (r *sandboxedDir) Stat(p Path) (fs.FileInfo, error) { return r.inner.Stat(p
 
 // Symlink creates a symbolic link at link pointing to target, sandboxed to the root.
 //
+// The target can lie outside the root. On Windows, a link to a directory is of the kind for directories, wherever the
+// directory lies.
+//
 // Parameters:
 //   - `target`: the link destination.
 //   - `link`: the path at which to create the link.
 //
 // Returns:
-//   - `error`: any error from [os.Root.Symlink].
+//   - `error`: any error from [makeSymlink].
 func (r *sandboxedDir) Symlink(target string, link Path) error {
-	return r.inner.Symlink(target, link.rel)
+	return makeSymlink(r.inner, target, link)
 }
 
 // WriteFile writes data to the path, creating or truncating it, sandboxed to the root.
@@ -612,6 +615,53 @@ func RelWithin(rootName, path string) (string, bool) {
 	}
 
 	return canonical, true
+}
+
+// Endpoint returns what a link stores to lead to a target: the target's path, relative to the directory that holds the
+// link.
+//
+// The system reads a relative link from the real path of the directory that holds it. The link's own path can name that
+// directory by another path: /etc is itself a link on macOS, and a user can reach a home through one (#1265).
+//
+// Parameters:
+//   - `rootName`: the root's absolute path (matches [os.Root.Name]).
+//   - `directory`: the absolute path of the directory that holds the link: the root, or an existing one below it.
+//   - `target`: the absolute path that the link leads to; nothing need stand there.
+//
+// Returns:
+//   - `string`: the relative path.
+//   - `error`: when the directory leads nowhere or out of the root, or no relative path leads to the target, as between
+//     two volumes on Windows.
+func Endpoint(rootName, directory, target string) (string, error) {
+
+	from, to, err := realPaths(rootName, directory, target)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Rel(from, to)
+}
+
+// LeadsTo reports whether what a link stores leads to a target.
+//
+// The judgment is by path, so a link leads to its target also when nothing stands there.
+//
+// Parameters:
+//   - `rootName`: the root's absolute path (matches [os.Root.Name]).
+//   - `directory`: the absolute path of the directory that holds the link: the root, or an existing one below it.
+//   - `endpoint`: what the link stores, a relative or an absolute path.
+//   - `target`: the absolute path of the target.
+//
+// Returns:
+//   - `bool`: true when the link leads to the target. A relative endpoint in a directory outside the root never does.
+func LeadsTo(rootName, directory, endpoint, target string) bool {
+
+	if filepath.IsAbs(endpoint) {
+		return filepath.Clean(endpoint) == filepath.Clean(target)
+	}
+
+	from, to, err := realPaths(rootName, directory, target)
+	return err == nil && filepath.Join(from, endpoint) == to
 }
 
 // region EXPORTED METHODS
@@ -831,6 +881,69 @@ func makePath(rootName string, name []string) Path {
 //   - `string`: the slash-canonical relative path.
 func canonicalRel(rel string) string {
 	return slashpath.Clean(filepath.ToSlash(rel))
+}
+
+// follow returns the real path of a directory in a root, with every link on the way followed.
+//
+// Parameters:
+//   - `rootName`: the root's absolute path.
+//   - `directory`: the absolute path of an existing directory: the root, or one below it.
+//
+// Returns:
+//   - `string`: the directory's real path.
+//   - `error`: when either path leads nowhere, or the directory leads out of the root.
+func follow(rootName, directory string) (string, error) {
+
+	root, err := filepath.EvalSymlinks(rootName)
+	if err != nil {
+		return "", err
+	}
+
+	followed, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return "", err
+	}
+
+	if rel, err := filepath.Rel(root, followed); err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leads to %s, outside the root %s", directory, followed, rootName)
+	}
+
+	return followed, nil
+}
+
+// realPaths returns the real path of the directory that holds a link, and the path that leads from there to a target.
+//
+// The two paths part at the nearest directory above both. A link above that directory doesn't count, because each path
+// goes through it. So the target's path is real down to that directory, and below it as the caller spells it.
+//
+// Parameters:
+//   - `rootName`: the root's absolute path.
+//   - `directory`: the absolute path of an existing directory: the root, or one below it.
+//   - `target`: the absolute path of the target; nothing need stand there.
+//
+// Returns:
+//   - `from`: the directory's real path.
+//   - `to`: the target's path.
+//   - `err`: when the directory leads nowhere or out of the root, or the target is on another volume.
+func realPaths(rootName, directory, target string) (from, to string, err error) {
+
+	from, err = follow(rootName, directory)
+	if err != nil {
+		return "", "", err
+	}
+
+	shared := filepath.Clean(directory)
+	rest, err := filepath.Rel(shared, target)
+	for err == nil && (rest == ".." || strings.HasPrefix(rest, ".."+string(filepath.Separator))) {
+		shared = filepath.Dir(shared)
+		rest, err = filepath.Rel(shared, target)
+	}
+	if err != nil {
+		return "", "", err
+	}
+
+	shared, err = filepath.EvalSymlinks(shared)
+	return from, filepath.Join(shared, rest), err
 }
 
 // createTempIn creates a uniquely named file under `dir`, mirroring [os.CreateTemp] inside a root.

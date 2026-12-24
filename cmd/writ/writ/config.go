@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"filippo.io/age"
 	"github.com/spf13/cobra"
@@ -23,12 +24,6 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/selector"
 )
 
-// parseDeployConfig resolves all settings for a deploy operation.
-// Settings are resolved from (in priority order):
-// 1. Command-line flags
-// 2. Environment variables (WRIT_*)
-// 3. Config file (~/.config/devlore/config.yaml)
-// 4. Defaults
 // withCommonProject returns the selection with the reserved `common` project included — common holds
 // configuration that applies everywhere and is always matched (the platform-awareness guide's spec;
 // Ansible's `all` group is the pattern, renamed to kill the every-project misreading). An empty
@@ -45,9 +40,25 @@ func withCommonProject(projects []string) []string {
 	return append([]string{"common"}, projects...)
 }
 
+// parseDeployConfig resolves all settings for a deploy operation.
+//
+// A setting comes from the command line, else a WRIT_* environment variable, else the configuration file, else its
+// default. While a registered layer can't be read, nothing is resolved, and deploy refuses.
+//
+// Parameters:
+//   - `cmd`: the deploy command, whose flags are read.
+//   - `args`: the projects the user named.
+//
+// Returns:
+//   - `*DeployConfig`: the settings.
+//   - `error`: non-nil when a registered layer can't be read, no layer is registered, or a setting is invalid.
 func parseDeployConfig(cmd *cobra.Command, args []string) (*DeployConfig, error) {
 	cfg := &DeployConfig{}
 	cfg.Tool = "writ"
+
+	if err := refuseUnreadableLayers(); err != nil {
+		return nil, err
+	}
 
 	// The selection: the implicit set, what the record holds, and what was named (#843, #850).
 	selection, err := resolveSelection(cmd.Context(), args)
@@ -81,7 +92,8 @@ func parseDeployConfig(cmd *cobra.Command, args []string) (*DeployConfig, error)
 	if len(layerSources) == 0 {
 		sourceRoot := viper.GetString("writ.repo")
 		if sourceRoot == "" {
-			return nil, fmt.Errorf("no layer configured; use 'writ migrate <source>' to migrate your environment to a writ layer")
+			return nil, fmt.Errorf(
+				"no layer configured; use 'writ migrate <source>' to migrate your environment to a writ layer")
 		}
 		cfg.SourceRoot = expandPath(sourceRoot)
 	}
@@ -110,6 +122,36 @@ func parseDeployConfig(cmd *cobra.Command, args []string) (*DeployConfig, error)
 	}
 
 	return cfg, nil
+}
+
+// refuseUnreadableLayers refuses a deploy while a registered layer can't be read (ruled 2026-12-22, #960).
+//
+// Deploy removes the files of a layer that the user unset. A layer whose folder moved, or whose disk isn't mounted,
+// isn't unset, and its files stay until the user says otherwise.
+//
+// Returns:
+//   - `error`: non-nil, naming each such layer and where it points, when there is one.
+func refuseUnreadableLayers() error {
+
+	var unreadable []string
+	for _, name := range LayerOrder {
+		read := layer.Read(name)
+		if read.State != layer.Broken && read.State != layer.Unreadable {
+			continue
+		}
+		place := read.Target
+		if place == "" {
+			place = read.Path
+		}
+		unreadable = append(unreadable, fmt.Sprintf("%s: %s", name, place))
+	}
+	if len(unreadable) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("refusing to deploy without %d registered layer(s) that can't be read:\n  %s\n"+
+		"bring each one back, or run 'writ repo unset <layer>' to have the next deploy remove its files",
+		len(unreadable), strings.Join(unreadable, "\n  "))
 }
 
 // parseUpgradeConfig resolves all settings for an upgrade operation.

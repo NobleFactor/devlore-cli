@@ -132,7 +132,7 @@ func TestWorkflowVerify_ByPath(t *testing.T) {
 // TestWorkflowVerify_BySelection pins the selection form: with no path given, `--tool` defaulting to writ
 // resolves the deploy's definition and its trace from the index, `--kind trace --latest` narrows to the trace
 // alone, and a scope with no workflow is an empty result. The fixture is a single-source deploy, which records no
-// scope; a layered deploy records its scope name, and `--scope home` is the everyday form.
+// scope; a layered deploy records its scope name, and `--scope Home` is the everyday form.
 func TestWorkflowVerify_BySelection(t *testing.T) {
 
 	definitionPath, tracePath := storeFixture(t)

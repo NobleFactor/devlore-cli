@@ -89,8 +89,8 @@ program planned it, for which scope. `writ workflow list` shows what the store h
 ```bash
 writ workflow list                                   # tool, scope, definition, runs, latest run
 writ workflow verify                                 # every document of writ's workflows
-writ workflow verify --scope home                    # the Home workflow: definition and every trace
-writ workflow verify --scope home --kind trace --latest
+writ workflow verify --scope Home                    # the Home workflow: definition and every trace
+writ workflow verify --scope Home --kind trace --latest
 writ workflow verify --signing-policy=reject_external ~/Downloads/shared-plan.yaml
 ```
 

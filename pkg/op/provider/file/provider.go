@@ -45,7 +45,13 @@ type Provider struct {
 	op.ProviderBase
 }
 
-// NewProvider creates a file provider bound to the given context.
+// NewProvider creates a file provider bound to the given runtime environment.
+//
+// Parameters:
+//   - `runtimeEnvironment`: the environment whose root confines the provider.
+//
+// Returns:
+//   - `*Provider`: the provider.
 func NewProvider(runtimeEnvironment *op.RuntimeEnvironment) *Provider {
 
 	return &Provider{ProviderBase: op.NewProviderBase(runtimeEnvironment)}
@@ -280,8 +286,8 @@ func (p *Provider) Link(
 
 // existingLinkMatches reports whether the symlink at `linkPath` already stores the canonical name.
 //
-// The default path stores a relativized target (see [Provider.symlink]); the absolutized read is what
-// matches the canonical stored name. Verbatim links compare the stored target in canonical slash form —
+// The default path stores a relativized target (see [Provider.symlink]), so the link matches when it leads to the
+// canonical stored name ([fsroot.LeadsTo]). Verbatim links compare the stored target in canonical slash form —
 // Windows reads a link back with native separators, so a raw compare against the authored target never
 // matches there and every re-run would replace an already-correct link (#556).
 //
@@ -294,13 +300,15 @@ func (p *Provider) Link(
 //   - `bool`: true when the existing link already matches.
 func (p *Provider) existingLinkMatches(linkPath, storedName string, verbatim bool) bool {
 
+	existing, err := p.rawReadLink(linkPath)
+	if err != nil {
+		return false
+	}
 	if verbatim {
-		existing, readErr := p.rawReadLink(linkPath)
-		return readErr == nil && filepath.ToSlash(existing) == filepath.ToSlash(storedName)
+		return filepath.ToSlash(existing) == filepath.ToSlash(storedName)
 	}
 
-	existing, readErr := p.readLink(linkPath)
-	return readErr == nil && existing == storedName
+	return fsroot.LeadsTo(p.RuntimeEnvironment().Root().Name(), filepath.Dir(linkPath), existing, storedName)
 }
 
 // archiveOccupant archives whatever occupies the product's path ahead of a replace, minting the
@@ -2277,21 +2285,10 @@ func (p *Provider) read(resource Regular) (*bytes.Buffer, error) {
 	return bytes.NewBuffer(data), nil
 }
 
-// readLink reads the destination of the symlink at `abs`, resolving it to a cleaned absolute path.
-//
-// A relative link target is joined against the link's directory before cleaning.
-//
-// Parameters:
-//   - `abs`: the absolute path of the symlink.
-//
-// Returns:
-//   - `string`: the cleaned absolute path the symlink points to.
-//   - `error`: non-nil on readlink failure.
-//
 // rawReadLink returns the symlink target at `abs` exactly as stored — no absolutization, no cleaning.
 //
-// The verbatim counterpart of [Provider.readLink]: [Provider.Link]'s already-correct comparison matches the
-// stored name against what the link actually contains, which for a verbatim link is the literal archived string.
+// [Provider.Link]'s already-correct comparison matches the stored name against what the link actually contains, which
+// for a verbatim link is the literal archived string.
 //
 // Parameters:
 //   - `abs`: the absolute path of the symlink.
@@ -2302,22 +2299,6 @@ func (p *Provider) read(resource Regular) (*bytes.Buffer, error) {
 func (p *Provider) rawReadLink(abs string) (string, error) {
 	root := p.RuntimeEnvironment().Root()
 	return root.Readlink(root.NewPath(abs))
-}
-
-func (p *Provider) readLink(abs string) (string, error) {
-
-	root := p.RuntimeEnvironment().Root()
-	target, err := root.Readlink(root.NewPath(abs))
-
-	if err != nil {
-		return "", err
-	}
-
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(abs), target)
-	}
-
-	return filepath.Clean(target), nil
 }
 
 // remove deletes the file or empty directory at `abs`.
@@ -2360,22 +2341,23 @@ func (p *Provider) stat(abs string) (os.FileInfo, error) {
 
 // symlink creates a symbolic link at `linkAbs` pointing to `targetAbs`, stored as a path relative to the link.
 //
+// The path counts from the directory that holds the link, as the system reads it ([fsroot.Endpoint]).
+//
 // Parameters:
 //   - `targetAbs`: the absolute path the link should resolve to.
-//   - `linkAbs`: the absolute path at which the link is created.
+//   - `linkAbs`: the absolute path at which the link is created; its directory exists.
 //
 // Returns:
 //   - `error`: non-nil when the relative target cannot be computed or the link cannot be created.
 func (p *Provider) symlink(targetAbs, linkAbs string) error {
 
 	root := p.RuntimeEnvironment().Root()
-	relTarget, err := filepath.Rel(filepath.Dir(linkAbs), targetAbs)
-
+	endpoint, err := fsroot.Endpoint(root.Name(), filepath.Dir(linkAbs), targetAbs)
 	if err != nil {
 		return err
 	}
 
-	return root.Symlink(relTarget, root.NewPath(linkAbs))
+	return root.Symlink(endpoint, root.NewPath(linkAbs))
 }
 
 // symlinkRaw creates a symbolic link at `linkAbs` whose stored content is `target` exactly as given.
@@ -2514,7 +2496,8 @@ func (p *Provider) isIgnored(tracker *gitignore.Tracker, path string) bool {
 // pruneEmptyParents removes now-empty parent directories of `path`, stopping at `boundary`.
 //
 // Pruning is a no-op when `prune` is false. The boundary defaults to the scoped [Provider.Root] when `boundary` is
-// empty. Removal stops at the first non-empty directory (a failed remove ends the walk silently).
+// empty. Removal stops at the first non-empty directory (a failed remove ends the walk silently). It also stops at the
+// first parent that is a link to a directory, because removing that would delete the link and no directory (#1264).
 //
 // Parameters:
 //   - `path`: the absolute path whose parent chain is pruned.
@@ -2535,6 +2518,9 @@ func (p *Provider) pruneEmptyParents(path string, prune bool, boundary string) {
 	dir := filepath.Dir(path)
 
 	for dir != boundaryPath && dir != "." && dir != "/" {
+		if info, err := p.lstat(dir); err != nil || !info.IsDir() {
+			return
+		}
 		if err := p.remove(dir); err != nil {
 			return // not empty or permission error
 		}

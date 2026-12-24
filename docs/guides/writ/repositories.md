@@ -14,7 +14,7 @@ that individuals can override.
 
 ## Layer precedence
 
-```
+```text
 personal > team > base
 ```
 
@@ -74,12 +74,14 @@ removes the registration alone. `writ repo list` reports which is which in its
 `owner` column, and `--dry-run` on either verb says what would go without going
 near it.
 
-To also clean up deployed files, decommission projects first:
+The files writ placed from the layer stay until the next deploy, which removes each one that still stands as writ made it:
 
 ```bash
-writ decommission shared-tools backend-config
 writ repo unset team
+writ deploy
 ```
+
+With no layer left, there is nothing to deploy, and `writ deploy` refuses. Remove the files with `writ decommission` instead.
 
 ## Setting up a repository
 
@@ -104,7 +106,7 @@ A repository holds a `Home/` tree (deployed into `$HOME`) and optionally a
 **project**, with platform variants as dot-suffixed siblings — see
 [Platform awareness](/guides/writ/platform-awareness/) for the segment values:
 
-```
+```text
 environment/
 ├── .gitignore
 └── Home/

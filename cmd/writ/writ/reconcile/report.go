@@ -56,7 +56,7 @@ type Entry struct {
 	// Layer is the contributing layer, or "" in single-source mode.
 	Layer string `json:"layer,omitempty"`
 
-	// Scope is the target scope ("system" / "home", or "" for unscoped runs).
+	// Scope is the target scope ("System" / "Home", or "" for unscoped runs).
 	Scope string `json:"scope,omitempty"`
 
 	// Action is the target-producing action name.
