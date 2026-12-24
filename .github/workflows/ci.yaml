@@ -103,9 +103,11 @@ jobs:
       - name: Quality gate
         run: make quality-gate
 
+      # A report, not a check. scc is pinned for the reason the Makefile pins gocyclo: under GOTOOLCHAIN=local, a release
+      # that needs a newer Go than this job's would fail it. v4.1.0 was the latest on 2026-12-23 (#1020).
       - name: Code metrics
         run: |
-          go install github.com/boyter/scc/v3@latest
+          go install github.com/boyter/scc/v4@v4.1.0
           scc .
 
   # Every test on every platform (docs/plans/platform-test-matrix.md, #373). The unit suite used to

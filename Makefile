@@ -486,6 +486,11 @@ build-all: generate ## Compile every package under every supported GOOS (no bina
 # (#1020).
 GOLANGCI_LINT_VERSION ?= v2.16.0
 
+# gocyclo is pinned because CI's setup-go sets GOTOOLCHAIN=local, under which Go doesn't download a newer Go (#1021).
+# With `@latest`, the first release of gocyclo to need a newer Go than CI's would fail the gate on every pull request.
+# The pin moves to the latest release in each month's update too (#1019). v0.6.0 was the latest on 2026-12-23 (#1020).
+GOCYCLO_VERSION ?= v0.6.0
+
 print-golangci-lint-version: ## Print the pinned golangci-lint version, for CI to install the same one
 	@echo $(GOLANGCI_LINT_VERSION)
 
@@ -515,7 +520,7 @@ shell-lint: | $(STAR) ## Lint shell scripts through star, as CI does
 
 complexity: ## Check cyclomatic complexity (max 20)
 	echo "Checking cyclomatic complexity (max 20)..."
-	$(HOST_GO) install github.com/fzipp/gocyclo/cmd/gocyclo@latest
+	$(HOST_GO) install github.com/fzipp/gocyclo/cmd/gocyclo@$(GOCYCLO_VERSION)
 	gocyclo_bin="$$(go env GOPATH)/bin/gocyclo"
 	[ -x "$$gocyclo_bin" ] || { echo "ERROR: gocyclo not found at $$gocyclo_bin after 'go install'"; exit 1; }
 	violations="$$("$$gocyclo_bin" -over 20 . | grep -v '_test.go' || true)"
