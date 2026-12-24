@@ -3,7 +3,7 @@ title: "Star Extensions"
 description: "Architecture for extending star CLI with new capabilities via YAML specs, Starlark commands, and Go bindings"
 status: draft
 created: 2025-02-07
-updated: 2026-03-23
+updated: 2026-12-23
 ---
 
 # Star Extensions
@@ -83,7 +83,7 @@ and returns `*star.Extension` objects directly.
 
 ### Relationship
 
-```
+```text
 star.Extension (1) ──── (*) star.Command
      │                        │
      ├── Name (yaml)          ├── Name (yaml)
@@ -116,6 +116,7 @@ def run(command, ctx):
 ```
 
 **`command`** — the immutable `star.Command`, exposed as a starlark struct:
+
 - `command.name` — the command name (e.g., `lint.go`)
 - `command.extension` — the parent extension
 - `command.extension.name` — extension identifier
@@ -123,6 +124,7 @@ def run(command, ctx):
 - `command.extension.config()` — resolved config values
 
 **`ctx`** — per-invocation context from the starlark runtime:
+
 - `ctx.args` — resolved flag and positional argument values
 - `ctx.dry_run` — `True` when `--dry-run` is set
 
@@ -130,7 +132,7 @@ def run(command, ctx):
 
 Extensions use a reverse domain naming convention:
 
-```
+```text
 com.noblefactor.star.LintCopyright/
 ├── extension.yaml               # Manifest (single source of truth)
 └── commands/
@@ -211,9 +213,7 @@ install` writes no extensions -- see **Packaging** below -- so it searched for s
 XDG was honored here before and the system half was not, so `/usr/share` was never searched and `XDG_DATA_DIRS` was
 ignored.
 
-The repository root is found by walking up from the working directory (`config.GitWorkspaceRoot`, which uses go-git's
-`DetectDotGit`), not from an environment variable. It resolves a linked worktree, whose `.git` is a **file** naming the
-real directory rather than a directory itself.
+star finds the repository root by walking up from the working directory (`config.GitWorkspaceRoot`, which uses go-git's `DetectDotGit`), not from an environment variable. It resolves a linked worktree, whose `.git` is a **file** naming the real directory rather than a directory itself. go-git refuses to open some repositories that git accepts, a partial clone or a sparse checkout among them, and there the same walk finds the root without opening the repository.
 
 **star's data lives under `devlore/`, like writ's** (#918): star is one of devlore's products, and its config and
 cache already said so (`~/.config/devlore/config.d/star.yaml`, `~/.cache/devlore/star`). The two deprecated rows are
@@ -252,7 +252,7 @@ Order within the set is irrelevant for registration and activation.
 
 Config files are loaded in priority order (highest to lowest):
 
-```
+```text
 1. ./star/config.yaml                   # Project config
 2. ~/.config/star/config.yaml           # User config ($XDG_CONFIG_HOME)
 3. Built-in defaults from extension.yaml

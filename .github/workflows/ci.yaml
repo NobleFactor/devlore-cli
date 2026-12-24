@@ -25,11 +25,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
 
       # The Makefile requires GNU make 3.82+ for `.ONESHELL:`, and macOS ships 3.81 — the last
       # GPLv2 release, so it will never advance. Without this the multi-line recipes are split into
@@ -76,7 +76,7 @@ jobs:
       # No -Path and no exemption list. Ruled 2026-09-28: everything is linted, always, with no
       # exception absent a compelling argument -- which includes the two .ps1 test fixtures.
       - name: Checkout the base layer, pinned
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: NobleFactor/noblefactor-engprod
           ref: develop
@@ -103,9 +103,11 @@ jobs:
       - name: Quality gate
         run: make quality-gate
 
+      # A report, not a check. scc is pinned for the reason the Makefile pins gocyclo: under GOTOOLCHAIN=local, a release
+      # that needs a newer Go than this job's would fail it. v4.1.0 was the latest on 2026-12-23 (#1020).
       - name: Code metrics
         run: |
-          go install github.com/boyter/scc/v3@latest
+          go install github.com/boyter/scc/v4@v4.1.0
           scc .
 
   # Every test on every platform (docs/plans/platform-test-matrix.md, #373). The unit suite used to
@@ -150,11 +152,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
 
       # The Makefile requires GNU make 3.82+ for `.ONESHELL:`, and macOS ships 3.81 — the last
       # GPLv2 release, so it will never advance. Without this the multi-line recipes are split into
@@ -201,11 +203,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
 
       # The Makefile requires GNU make 3.82+ for `.ONESHELL:`, and macOS ships 3.81 — the last
       # GPLv2 release, so it will never advance. Without this the multi-line recipes are split into
@@ -251,7 +253,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Writ-deploy and layer-journey scenarios in ${{ matrix.image }}
         run: .github/scripts/scenario-in-container.sh "${{ matrix.image }}"

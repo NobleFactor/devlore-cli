@@ -12,8 +12,8 @@
 
 set -o errexit -o nounset
 
-GO_VERSION=1.27.3
-GO_SHA256=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40 # go1.27.3.linux-amd64.tar.gz, from go.dev
+GO_VERSION=1.27.5
+GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 # go1.27.5.linux-amd64.tar.gz, from go.dev
 
 echo "--- /etc/os-release"
 cat /etc/os-release

@@ -37,19 +37,19 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # As release.yaml checks out, so the build is the release job's.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
 
       - name: Build the release
         run: make dist DEVLORE_VERSION="$FAUX_TAG"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: faux-channel
           path: dist/
@@ -75,9 +75,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: faux-channel
           path: ${{ runner.temp }}/faux-channel
@@ -99,9 +99,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: faux-channel
           path: ${{ runner.temp }}/faux-channel
@@ -143,9 +143,9 @@ jobs:
           - { platform: windows-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: faux-channel
           path: ${{ runner.temp }}/faux-channel
