@@ -87,9 +87,13 @@ export PATH="$(brew --prefix)/opt/make/libexec/gnubin:$PATH"   # or invoke gmake
 ```
 
 ```bash
-make build   # Build binaries to bin/
+make build   # Build binaries to build/
 make test    # Run the test suite
+make check   # Run CI's quality gate, then the tests
 ```
+
+The Makefile installs no tools. `make check` also runs golangci-lint, gocyclo, shfmt, shellcheck, and PowerShell with
+PSScriptAnalyzer, from your `PATH`. [CI's workflow](.github/workflows/ci.yaml) installs each one at the version we use.
 
 All paths follow the
 [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html);
