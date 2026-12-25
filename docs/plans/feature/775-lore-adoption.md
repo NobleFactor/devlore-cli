@@ -3,7 +3,7 @@ title: "lore: the search table, three hand-rolled flag sets, and thirteen fmt.Pr
 issue: https://github.com/NobleFactor/devlore-cli/issues/775
 status: complete
 created: 2026-09-01
-updated: 2026-09-01
+updated: 2026-12-24
 ---
 
 # Plan: `lore` adopts the output convention
@@ -180,8 +180,9 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 7 — `onboard -o json` emits the discovery, `-o none` leaves only the file:
       `TestOnboardResult_EmitsThroughThePipeline` pins the shape (unit); the two-line wiring in `runOnboard`
       is read by eye, since `onboard.Run` needs an AI provider
-- [ ] 8 — the suite passes on all five platforms: darwin-arm64 locally; **checked on the pull request when
-      every `test (…)` leg is green** — no scenario touches `lore`, so the unit legs are the evidence
+- [x] 8 — the suite passes on all five platforms: darwin-arm64 locally, and every check of [#779](https://github.com/NobleFactor/devlore-cli/pull/779), all 12, before it merged on 2026-09-02
+
+**Since this plan:** [#776](https://github.com/NobleFactor/devlore-cli/issues/776) renamed `TestRoot_EverySubcommandAcceptsTheCommonSet` to `TestRoot_KeepsTheOutputConvention`, and two scenarios run `lore` itself, `TestSelfInstallScenario` and, since 2026-12-24, `TestCommandLineScenario`.
 
 **Gates**, every phase: `make build`, `make vet`, `make test`, `gofmt -l` empty, `Test-GuideFrontmatter.sh`.
 

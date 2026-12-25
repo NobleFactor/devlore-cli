@@ -36,12 +36,15 @@ type ManHeader struct {
 // NewManCmd creates the man command for displaying/installing man pages.
 // Usage:
 //
-//	tool man              # display man page with pager
-//	tool man --install    # install to ~/.local/share/man/man1/
-//	tool man deploy       # display man page for subcommand
+//	tool man                       # display man page with pager
+//	tool man deploy                # display man page for subcommand
+//	tool man --install             # install to $XDG_DATA_HOME/man/man1
+//	tool man --install <directory> # install to a directory of the user's choice
+//
+// The directory is an operand, because a destination is never a flag (10-command-line-interface.md §4). The command
+// is listed with the others the shared root carries, since it is the one route to the pages (§12).
 func NewManCmd(rootCmd *cobra.Command, header ManHeader) *cobra.Command {
 	var install bool
-	var installPath string
 
 	cmd := &cobra.Command{
 		Use:   "man [command]",
@@ -49,12 +52,14 @@ func NewManCmd(rootCmd *cobra.Command, header ManHeader) *cobra.Command {
 		Long: `Generate and display man pages for ` + rootCmd.Name() + ` commands.
 
 By default, displays the man page using your system pager.
-Use --install to install man pages to a directory.
+Use --install to install every page, into $XDG_DATA_HOME/man/man1 or the
+directory that you name. A directory is an absolute path.
 
 Examples:
-  ` + rootCmd.Name() + ` man              # display main man page
-  ` + rootCmd.Name() + ` man deploy       # display man page for deploy command
-  ` + rootCmd.Name() + ` man --install    # install all man pages
+  ` + rootCmd.Name() + ` man                          # display main man page
+  ` + rootCmd.Name() + ` man deploy                   # display man page for deploy command
+  ` + rootCmd.Name() + ` man --install                # install all man pages
+  ` + rootCmd.Name() + ` man --install /opt/man/man1  # install them to a directory
 `,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
@@ -67,10 +72,15 @@ Examples:
 			}
 
 			if install {
-				// The command owns the root: --path lets the operator name any directory, and OpenTree
-				// because it need not exist yet (#405, phase 2b). An operator naming a relative path is
-				// refused rather than resolved against the working directory.
-				manRoot, err := OpenTree(installPath)
+				directory := devlore.ManPath()
+				if len(args) == 1 {
+					directory = args[0]
+				}
+
+				// The command owns the root: the operator can name any directory, and OpenTree because it
+				// need not exist yet (#405, phase 2b). An operator naming a relative path is refused rather
+				// than resolved against the working directory.
+				manRoot, err := OpenTree(directory)
 				if err != nil {
 					return err
 				}
@@ -97,12 +107,7 @@ Examples:
 		},
 	}
 
-	defaultPath := devlore.ManPath()
-	cmd.Flags().BoolVar(&install, "install", false, "Install man pages to directory")
-	cmd.Flags().StringVar(&installPath, "path", defaultPath, "Installation directory for man pages")
-
-	// Hide from help output (like Cobra's built-in completion command)
-	cmd.Hidden = true
+	cmd.Flags().BoolVar(&install, "install", false, "Install every man page to a directory")
 
 	return cmd
 }

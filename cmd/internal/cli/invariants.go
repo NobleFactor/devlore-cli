@@ -31,6 +31,11 @@ var ReservedOutputFlagNames = []string{"filter", "format", "jq", "json", "output
 // [BuildPipeline], so a second importer is a second convention.
 const resultImportPath = "github.com/NobleFactor/devlore-cli/pkg/result"
 
+// runtimeResultFiles are the two importers of [resultImportPath] outside cmd/internal/cli that are not a second
+// convention. They carry the runtime environment's own result channel, which the control plane keeps for what a command
+// it runs writes (2.7-control-plane.md). No program renders a command's result through it.
+var runtimeResultFiles = []string{"pkg/op/runtime_environment.go", "pkg/process/runner.go"}
+
 // CheckNoOwnOutputFlag walks the command tree beneath root and reports three shapes: a subcommand that
 // defines a flag whose long name or shorthand an ancestor's persistent flags already carry -- cobra
 // calls the long-name case an override and says nothing, and panics on the shorthand case the first
@@ -263,7 +268,7 @@ func NoDirectStdout(dirs ...string) ([]string, error) {
 
 // NoPrivatePipeline parses every non-test Go file under the directories and reports each import of
 // pkg/result outside cmd/internal/cli: [BuildPipeline] is the one way to a rendering, and a second importer
-// is a second convention (10-command-line-interface.md §14).
+// is a second convention (10-command-line-interface.md §14). [runtimeResultFiles] are exempt, and say why.
 //
 // Parameters:
 //   - `dirs`: package directories to walk, recursively.
@@ -275,7 +280,11 @@ func NoPrivatePipeline(dirs ...string) ([]string, error) {
 
 	var violations []string
 	err := walkGoFiles(dirs, func(filename string, file *ast.File, fset *token.FileSet) {
-		if file.Name.Name == "cli" && strings.Contains(filepath.ToSlash(filename), "cmd/internal/cli/") {
+		name := filepath.ToSlash(filename)
+		if file.Name.Name == "cli" && strings.Contains(name, "cmd/internal/cli/") {
+			return
+		}
+		if slices.ContainsFunc(runtimeResultFiles, func(file string) bool { return strings.HasSuffix(name, "/"+file) }) {
 			return
 		}
 		for _, imp := range file.Imports {

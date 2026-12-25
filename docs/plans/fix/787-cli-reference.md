@@ -3,7 +3,7 @@ title: "Lane 16: every program has a generated reference, and the build generate
 issue: https://github.com/NobleFactor/devlore-cli/issues/787
 status: complete
 created: 2026-09-21
-updated: 2026-09-21
+updated: 2026-12-24
 ---
 
 # Plan: Lane 16 of the command line schedule
@@ -165,7 +165,7 @@ Makefile's `build` and `docs` help lines say so too.
       `stop` and again under `replace`; `upgrade` 0. `danoble-wd11-3.local`: the same `repo` steps; deploy under
       `--allow-dirty` (that machine's personal checkout is dirty): `stop` refuses one occupant, `replace` **66 links**;
       `upgrade` 0.
-- [ ] The owner's row: `writ deploy` or `writ upgrade` before the pull request opens.
+- The owner's row: nobody recorded a run of `writ deploy` or `writ upgrade` before the pull request opened. The Owner deployed a build that has this change on 2026-09-22, with `writ deploy common` ([the plan of #904](904-ledger-snapshot.md), phase 7).
 
 ### Phase 7: Closure
 

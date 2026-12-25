@@ -28,16 +28,16 @@ func inScopeDirs(t *testing.T) []string {
 	return dirs
 }
 
-// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture has six writes and two reads,
-// and the walk reports the six by line.
+// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture has seven writes and two reads,
+// and the walk reports the seven by line.
 func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 
 	violations, err := NoDirectStdout(filepath.Join("testdata", "direct_stdout"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 6 {
-		t.Fatalf("expected 6 writes reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
+	if len(violations) != 7 {
+		t.Fatalf("expected 7 writes reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
 	}
 	for _, unwanted := range []string{"Fd()", "Stat()", "Stderr"} {
 		for _, v := range violations {
@@ -76,10 +76,14 @@ func TestNoPrivatePipeline_IsRedOnTheFixture(t *testing.T) {
 }
 
 // TestNoPrivatePipeline_InScope is invariant 3's source half over the real tree: only cmd/internal/cli
-// imports pkg/result.
+// imports pkg/result. It walks the whole repository, because a library that rendered a result would bypass
+// the convention for every program that calls it.
 func TestNoPrivatePipeline_InScope(t *testing.T) {
 
-	violations, err := NoPrivatePipeline(inScopeDirs(t)...)
+	root := filepath.Join("..", "..", "..")
+	violations, err := NoPrivatePipeline(
+		filepath.Join(root, "cmd"), filepath.Join(root, "internal"), filepath.Join(root, "pkg"),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

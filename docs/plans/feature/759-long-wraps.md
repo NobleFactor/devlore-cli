@@ -3,7 +3,7 @@ title: "Lane 15: a command's Long wraps to the terminal, and keeps its shape"
 issue: https://github.com/NobleFactor/devlore-cli/issues/759
 status: complete
 created: 2026-09-21
-updated: 2026-09-21
+updated: 2026-12-24
 ---
 
 # Plan: Lane 15 of the command line schedule
@@ -145,7 +145,7 @@ only as a conformance measurement in §15).
       changes: [personal]` -- the machine's `Workspace\Personal` checkout is dirty, that checkout's state, not this
       lane's; rerun under `--allow-dirty` (`…-lane15-deploy.log`): under `stop` refused one occupant, `.minttyrc`;
       under `--conflict=replace` **74 links, 1 skipped**, exit 0; `upgrade` 0.
-- [ ] The owner's row: `writ deploy` or `writ upgrade` before the pull request opens.
+- The owner's row: nobody recorded a run of `writ deploy` or `writ upgrade` before the pull request opened. The Owner deployed a build that has this change on 2026-09-22, with `writ deploy common` ([the plan of #904](../fix/904-ledger-snapshot.md), phase 7).
 
 ### Phase 7: Closure
 

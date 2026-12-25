@@ -96,7 +96,7 @@ func ExitCode(err error) int {
 //
 // Cobra returns these as plain errors with no type to test, so the message is what there is to read. The
 // alternative, wrapping every one at its source, means editing a dependency; the alternative to that is a flag
-// value the shared root validates itself, which is what [AddOutputFlags] already does for `--output` and why
+// value the shared root validates itself, which is what [addOutputFlags] already does for `--output` and why
 // that one arrives here already coded.
 //
 // Parameters:
@@ -139,7 +139,7 @@ func isUsageError(err error) bool {
 // Output Flags
 // =============================================================================
 
-// SinkOptions captures the populated values from [AddOutputFlags]. The struct is the input to
+// SinkOptions captures the values of the output flags that [NewRootCmd] binds. The struct is the input to
 // [BuildPipeline], which composes a [result.Pipeline] from the flag values.
 type SinkOptions struct {
 	Format   string // bound to --output; the field names the concept, the flag names what users type

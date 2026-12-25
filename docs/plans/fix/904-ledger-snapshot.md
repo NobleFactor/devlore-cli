@@ -3,7 +3,7 @@ title: "Lane 17: the ledger snapshot compares etags and recomputes only what cha
 issue: https://github.com/NobleFactor/devlore-cli/issues/904
 status: complete
 created: 2026-09-21
-updated: 2026-11-15
+updated: 2026-12-24
 documents:
   - kind: "Design"
     path: "docs/architecture/4-resource-management.md"
@@ -33,14 +33,9 @@ snapshot never applies: "a changed Etag is the trigger for the full Digest compa
 
 ## Goals
 
-- [ ] A second `Snapshot` over an unchanged catalog computes no digest: every entry's etag matches the prior's and
-      the prior's digest is carried forward. `Trace()` after `Run` is 166 `lstat`s and no hashing.
-- [ ] A tree writ only found -- a `file.Directory` discovered as a creation boundary, no producer -- records its
-      etag in the ledger and no digest; a tree writ produced or moved keeps both tiers, so `reconcile` can still ask
-      whether a directory writ deployed has changed since. Nothing that reads a ledger loses anything: `readback`
-      looks up targets and sources by path, and a boundary is neither.
-- [ ] `writ deploy` (the bare form since #944) on this machine ends in under five seconds, the trace recorded, both VM
-      sequences green.
+- [x] A second `Snapshot` over an unchanged catalog computes no digest: every entry's etag matches the prior's and the prior's digest is carried forward. `Trace()` after `Run` is 166 `lstat`s and no hashing.
+- [x] A tree writ only found -- a `file.Directory` discovered as a creation boundary, no producer -- records its etag in the ledger and no digest; a tree writ produced or moved keeps both tiers, so `reconcile` can still ask whether a directory writ deployed has changed since. Nothing that reads a ledger loses anything: `readback` looks up targets and sources by path, and a boundary is neither.
+- [x] `writ deploy` (the bare form since #944) on this machine ends in under five seconds, the trace recorded, both VM sequences green. It took 3.4 and 4.0 seconds on 2026-09-22 (phase 7).
 
 ## Current State
 
@@ -159,8 +154,8 @@ door before it knew.
 
 ### Phase 5: Gates and the three numbers
 
-- [ ] `make check` and `make test-scenario`, both exit 0.
-- [ ] Coverage per package and total, complexity, code size.
+- [x] `make check` and `make test-scenario`, both exit 0. [#911](https://github.com/NobleFactor/devlore-cli/pull/911) records both.
+- [x] Coverage per package and total, complexity, code size. [#911](https://github.com/NobleFactor/devlore-cli/pull/911) has the figures.
 
 ### Phase 6: `Mkdir` claims truthfully
 

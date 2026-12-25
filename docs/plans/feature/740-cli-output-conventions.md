@@ -3,7 +3,7 @@ title: "One output convention, every app"
 issue: https://github.com/NobleFactor/devlore-cli/issues/740
 status: complete
 created: 2026-08-28
-updated: 2026-09-01
+updated: 2026-12-24
 ---
 
 # Plan: One output convention, every app
@@ -334,10 +334,7 @@ the four findings below are defects the rules exposed on their first contact wit
 assembles its own root inherits nothing later, and the reach of a fix in `cmd/internal/cli` is exactly the
 set of programs that route through it -- measured, not assumed, in §15.
 
-- [ ] `devlore-test` builds its root through `cli.NewRootCmd` rather than constructing a `cobra.Command`
-      directly. It has `AddOutputFlags` and therefore #753 and #754, and lacks #755's help wrapping for no
-      reason anyone chose: at `COLUMNS=70` its longest flag line is 389 columns where `writ` and `lore` are
-      at 70. This holds whether or not `devlore-test` ever ships.
+- [x] `devlore-test` builds its root through `cli.NewRootCmd` rather than constructing a `cobra.Command` directly. [#757](https://github.com/NobleFactor/devlore-cli/issues/757) did it, so it has #755's help wrapping, whether or not anybody ever ships it. `TestRoot_KeepsTheOutputConvention` in `cmd/devlore-test/devloretest` holds it. Ticked 2026-12-24.
 - [x] `star` uses `cmd/internal/cli` and `cmd/star/cli` is deleted -- the same task as #743, restated here
       because the duplication's cost is now demonstrated rather than argued: a defect fixed in the shared
       package is fixed once per package, and star got neither of this branch's three fixes. The deletion
@@ -438,4 +435,4 @@ governing principle forbids.
 - [x] `lore list` defaults to `table` today while the convention defaults to `json`. Settled 2026-09-18:
       json-always holds, no command takes an exception, and a domain rendering is an app-specific flag
       outside the common set (§7). `lore list` is a stub, so nothing in code changes.
-- [ ] Do `--filter` and `--jq` belong on every command, or only on those emitting collections?
+- [x] Do `--filter` and `--jq` belong on every command, or only on those emitting collections? On every command: §4 of the specification says so, and `CheckNoOwnOutputFlag` holds it. A result other than a list refuses `--filter` (§8). Answered 2026-12-24.

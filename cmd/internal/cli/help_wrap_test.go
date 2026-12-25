@@ -4,8 +4,11 @@
 package cli
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // region Tests
@@ -96,6 +99,52 @@ func TestWrapUsage_ANarrowWidthGivesTextTheWholeLine(t *testing.T) {
 			t.Errorf("continuation %d still hangs at the name column, leaving %d columns of text: %q",
 				i, 34-21, l)
 		}
+	}
+}
+
+// TestWrapCommand_HangsUnderTheDescription runs a program's help, so that it also fails when cobra changes the template
+// that [wrapHelp] rewrites. The longest name in a list has one space before its description, and the others have more.
+func TestWrapCommand_HangsUnderTheDescription(t *testing.T) {
+
+	t.Setenv("COLUMNS", "60")
+
+	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
+	for _, name := range []string{"reconcile", "decommission-everything"} {
+		root.AddCommand(&cobra.Command{
+			Use:   name,
+			Short: "Report deployed state: what should be present, from where, and what's missing or different",
+			Run:   func(*cobra.Command, []string) {},
+		})
+	}
+
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, list, found := strings.Cut(out.String(), "Available Commands:\n")
+	if !found {
+		t.Fatalf("the help lists no commands:\n%s", out.String())
+	}
+	list, _, _ = strings.Cut(list, "\n\n")
+
+	hang := strings.Repeat(" ", len("  decommission-everything "))
+	wrapped := 0
+	for _, line := range strings.Split(list, "\n") {
+		if len([]rune(line)) > 60 {
+			t.Errorf("a line is %d columns, want <= 60: %q", len([]rune(line)), line)
+		}
+		if strings.HasPrefix(line, "   ") {
+			wrapped++
+			if !strings.HasPrefix(line, hang) || strings.HasPrefix(line, hang+" ") {
+				t.Errorf("a continuation doesn't hang under the description: %q", line)
+			}
+		}
+	}
+	if wrapped < 2 {
+		t.Errorf("%d lines continue a description, want one or more for each command:\n%s", wrapped, list)
 	}
 }
 

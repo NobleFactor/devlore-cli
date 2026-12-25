@@ -438,6 +438,9 @@ test-scenario: build ## Run every scenario: the real binaries driven end to end 
 	# The layer-journey scenario (docs/plans/feature/855-layer-move-scenario.md): self install, repo set,
 	# deploy, and the move of 2026-09-07 -- the ruled interface, skipping by issue where unshipped.
 	WRIT_SCENARIO_RUN=1 go test -run TestWritLayerJourneyScenario -v -count=1 -timeout 900s ./cmd/writ
+	# The command line (#884, #828): each program, run as a script would, exits with the documented code, honors the
+	# output flags, and keeps its narration off stdout.
+	DEVLORE_SCENARIO_RUN=1 go test -run TestCommandLineScenario -v -count=1 -timeout 120s ./cmd/scenario
 	# Self install / uninstall, once per tool. Belongs to no single command, so it lives in cmd/scenario.
 	DEVLORE_SCENARIO_RUN=1 go test -run TestSelfInstallScenario -v -count=1 -timeout 600s ./cmd/scenario
 	# Self uninstall from the installed copy (#1003, #1045): the running image is the file removed, deferred on Windows.

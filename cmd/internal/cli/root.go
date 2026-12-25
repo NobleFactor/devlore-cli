@@ -205,7 +205,8 @@ func initRootConfig(cmd *cobra.Command, name string) error {
 // leading indent and gives the text the whole width instead.
 const helpMinimumTextWidth = 24
 
-// wrapHelp makes flag usage and a command's `Long` wrap to the terminal, keeping any structure the text has.
+// wrapHelp makes flag usage, a list of commands and a command's `Long` wrap to the terminal, keeping any structure the
+// text has.
 //
 // Cobra's default template calls [pflag.FlagSet.FlagUsages], which is `FlagUsagesWrapped(0)`, and zero means
 // no wrapping at all -- so without this every line's width is the author's to maintain by hand, correct only
@@ -233,6 +234,11 @@ func wrapHelp(cmd *cobra.Command) {
 	template := cmd.UsageTemplate()
 	template = strings.ReplaceAll(template, ".LocalFlags.FlagUsages", "wrappedFlagUsages .LocalFlags")
 	template = strings.ReplaceAll(template, ".InheritedFlags.FlagUsages", "wrappedFlagUsages .InheritedFlags")
+
+	cobra.AddTemplateFunc("wrappedCommand", func(listed *cobra.Command) string {
+		return wrapCommand(listed, displayWidth())
+	})
+	template = strings.ReplaceAll(template, "  {{rpad .Name .NamePadding }} {{.Short}}", "{{wrappedCommand .}}")
 	cmd.SetUsageTemplate(template)
 
 	cobra.AddTemplateFunc("wrappedLong", func(long string) string {
@@ -242,6 +248,28 @@ func wrapHelp(cmd *cobra.Command) {
 	help := cmd.HelpTemplate()
 	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}", "{{. | wrappedLong | trimTrailingWhitespaces}}")
 	cmd.SetHelpTemplate(help)
+}
+
+// wrapCommand lays out a command's line in its parent's list: its name, then its description, wrapped to width with
+// every continuation under the description.
+//
+// The line can't go through [wrapUsageLine], which finds the text by the two spaces before it: the longest name in a
+// list has one. No author can keep a description short enough, either, because the names beside it set the room it has.
+//
+// Parameters:
+//   - `cmd`: the command to list.
+//   - `width`: the column count to wrap to; zero or less leaves the line whole.
+//
+// Returns:
+//   - `string`: the line, broken across as many lines as it needs.
+func wrapCommand(cmd *cobra.Command, width int) string {
+
+	name := fmt.Sprintf("  %-*s ", cmd.NamePadding(), cmd.Name())
+	if width-len(name) < helpMinimumTextWidth {
+		return name + cmd.Short
+	}
+
+	return name + strings.Join(wrapProse(cmd.Short, width-len(name)), "\n"+strings.Repeat(" ", len(name)))
 }
 
 // wrapUsage wraps pflag's laid-out usage block to width, line by line.
