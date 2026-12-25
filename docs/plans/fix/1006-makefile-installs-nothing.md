@@ -14,7 +14,7 @@ documents:
 
 # Plan: the Makefile installs no tools, and runs commands
 
-`make complexity` installed gocyclo in the folder that `GOBIN` names, and looked for it in another. The Owner decided on 2026-12-25 that the Makefile installs no tools, that its recipes run commands without a shell program around them, and that whatever nothing uses goes. One pull request does that, and closes the issue. The Makefile goes from 1,030 lines to 437.
+`make complexity` installed gocyclo in the folder that `GOBIN` names, and looked for it in another. The Owner decided on 2026-12-25 that the Makefile installs no tools, that its recipes run commands without a shell program around them, and that whatever nothing uses goes. One pull request does that, and closes the issue. The Makefile goes from 1,028 lines to 437.
 
 ## Issue 1006
 
@@ -44,8 +44,8 @@ documents:
 | 10 | The gate compares only generated files with git, and asks `go mod tidy -diff` about `go.mod` | It failed on any edit that wasn't staged |
 | 11 | An old star is used only when `STAR` names it | `build/star.lkg` took star's place whenever the file existed, without a word |
 | 12 | `make dist` makes the checksums after the archives, and `make check` tests after the gate, under `-j` too | Nothing said that one comes after the other |
-| 13 | `verify-ldflags`, `build-all`, `star-lkg`, two tools and seven variables are gone, and `make docs` generates the reference once | Nothing used them. `verify-ldflags` checked the settings of GoReleaser, which nothing runs |
-| 14 | A comment says why, and not what happened when | 387 of the lines were comments |
+| 13 | `verify-ldflags`, `build-all`, `star-lkg`, two tools and four variables are gone, and `make docs` generates the reference once | Nothing used them. `verify-ldflags` checked the settings of GoReleaser, which nothing runs |
+| 14 | A comment says why, and not what happened when | 383 of the lines were comments, and 71 are now |
 | 15 | The manual, `docs/devlore-cli.1`, is in mdoc, and has every target and variable | It left out 7 targets and 3 variables |
 
 The issue proposed a `tool` directive in `go.mod` for gocyclo. That isn't needed when the machine has the tool. Every lint tool has a pin: golangci-lint and gocyclo in the Makefile, scc in CI's workflow, and the others in noblefactor-engprod's `Install-CITools.sh`, since noblefactor-engprod#712.
