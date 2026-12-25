@@ -41,7 +41,7 @@ Before completing any task:
 
 - `make build` — build with ldflags (version, commit, date)
 - `make test` — run tests with timeout
-- `make check` — vet, lint, shell-lint, complexity, test
+- `make check` — CI's quality gate, then the tests
 - `make vet` — go vet
 
 

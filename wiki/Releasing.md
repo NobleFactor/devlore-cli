@@ -164,8 +164,8 @@ verify an archive against before extracting it. Each archive holds `lore`, `star
 under `share/`.
 
 Nothing builds package-manager assets. `.goreleaser.yaml` (Homebrew, winget, `.deb`, `.rpm`) and
-`packaging/macports/` (a Portfile template and its generator) are kept, and nothing runs them: `make verify-ldflags`
-keeps `.goreleaser.yaml`'s version stamps correct for whoever adopts it.
+`packaging/macports/` (a Portfile template and its generator) are kept, and nothing runs or checks them: whoever adopts
+them compares the version stamps in `.goreleaser.yaml` with `LDFLAGS` in the `Makefile` first.
 
 ## Version Numbering
 

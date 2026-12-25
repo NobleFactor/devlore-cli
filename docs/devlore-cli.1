@@ -1,368 +1,305 @@
-.TH DEVLORE-CLI 1 "August 2026" "Noble Factor" "User Commands"
-.SH NAME
-make \- Build, test, and package the devlore command-line tools
-.SH SYNOPSIS
-.B make
-.I target
-.RI [ VAR=VALUE ... ]
-.SH DESCRIPTION
-The devlore-cli Makefile builds the product binaries and the development tools that act on this
-checkout, runs the test and quality gates, drives code generation, and produces distribution archives.
-.PP
-It is the only supported entry point. Recipes carry linker flags that stamp version information,
-resolve the code generator, and pin the host toolchain; invoking
-.BR go (1)
-directly bypasses all of that and produces binaries that report the wrong version.
-.PP
-Variables are supplied as
-.B VAR=VALUE
-assignments on the command line. Every variable listed below has a working default.
-.SH BUILD MODEL
-.SS Products and tools
-.B Products
+.\" SPDX-License-Identifier: Apache-2.0
+.\" Copyright (c) 2025-2026 Noble Factor. All rights reserved.
+.Dd December 25, 2026
+.Dt DEVLORE-CLI 1
+.Os Noble Factor
+.Sh NAME
+.Nm devlore-cli
+.Nd build, test and package the devlore programs with make
+.Sh SYNOPSIS
+.Nm make
+.Op Ar target ...
+.Op Ar VARIABLE Ns = Ns Ar value ...
+.Sh DESCRIPTION
+The Makefile of devlore-cli builds the programs that ship and the tools that act on this checkout.
+It runs the checks and the tests, generates code, and makes the release's archives.
+.Pp
+Use it in place of
+.Xr go 1 .
+Its recipes stamp the version into each program, find the code generator, and build what runs here for this machine.
+A program that
+.Xr go 1
+builds by itself reports the wrong version.
+.Pp
+It installs no tools.
+It runs each one by its name, from
+.Ev PATH ,
+and names the version that it expects when the tool is missing.
+.Ss Products and tools
+.Em Products
 ship:
-.BR lore ,
-.BR star ,
+.Xr lore 1 ,
+.Xr star 1
 and
-.BR writ .
-They are cross-compiled once per selected platform into
-.IR build/<goos>-<goarch>/ .
-.PP
-.B Tools
-are instruments of this checkout \(em
-.BR devlore-docs ,
-.BR devlore-index ,
-.BR devlore-inventory ,
+.Xr writ 1 .
+Each is built for every platform selected, as
+.Pa build/<goos>-<goarch>/<name> .
+.Pp
+.Em Tools
+act on this checkout:
+.Nm devlore-docs
 and
-.B devlore-test
-\(em and are built once for the host, staying flat at
-.IR build/<name> .
-A cross-compiled tool would be a binary nothing can run and nothing distributes.
-.PP
-.B lore
+.Nm devlore-test .
+Each is built for this machine alone, as
+.Pa build/<name> .
+.Xr lore 1
 and
-.B writ
-additionally keep a flat host copy at
-.IR build/<name> ,
-so the binary that runs on this machine has one path that does not shift with the host triple.
-.B build/star
-is the generator that codegen invokes; it is produced by the
-.B star
-target rather than by the build matrix, because it must exist before generation can begin.
-.SS Cross-compilation
-The codebase is pure Go, so every supported platform builds from any host with
-.B GOOS
+.Xr writ 1
+have a copy there too.
+.Pa build/star
+is the program that generates code, which has to exist before a build can start.
+.Pp
+The code is pure Go, so one machine builds for every platform.
+.Sh VARIABLES
+Give a variable on the command line.
+Each one has a default that works.
+.Bl -tag -width Ds
+.It Va PLATFORM
+The platforms to build for:
+.Ql host ,
+.Ql all ,
+or a list of
+.Ar goos Ns / Ns Ar goarch
+names, separated by spaces.
+The default is this machine for
+.Cm build ,
+and every platform for
+.Cm dist .
+The platforms are darwin, linux and windows, each on amd64 and arm64.
+.It Va TAGS
+Which tests
+.Cm test ,
+.Cm test-race
 and
-.B GOARCH
-alone \(em no per-platform toolchains and no build VMs. Build tools are always built for the
-.I host
-even while products are built for a target; without that split, cross-compiling the product would
-cross-compile the generator and the host would fail to execute it.
-.SH VARIABLES
-.TP
-.B PLATFORM
-Which platforms to build for: the literal
-.BR all ,
-or one or more
-.IR <goos>/<goarch>
-names separated by spaces.
-.B The default differs by target.
-.B make build
-defaults to this machine, because the inner loop should not pay to link platforms it is not about to
-run. \fBmake dist\fR defaults to every supported platform, because a release is not a selection.
-Supported values are
-.BR darwin/amd64 ,
-.BR darwin/arm64 ,
-.BR linux/amd64 ,
-.BR linux/arm64 ,
-.BR windows/amd64 ,
-and
-.BR windows/arm64 .
-.TP
-.B TAGS
-Which test suites run, on
-.B test
-and
-.BR test-race .
-.B all
-(the default) runs untagged, integration, and e2e tests. An empty value runs untagged tests only.
-.B integration
-and
-.B e2e
-each add their suite to the untagged set. The e2e suite requires a configured AI provider.
-.TP
-.B PREFIX
-Installation root for
-.BR "make install" ,
-defaulting to
-.IR ~/.local .
-Each tool's self install places binaries, man pages, completions, and configuration beneath it.
-.TP
-.B DEVLORE_VERSION
-The version stamped into every binary. Defaults to
-.BR "git describe --tags --match \(dqv*\(dq --always --dirty" .
-Set it to produce draft or pre-release builds, for example
-.BR "make dist DEVLORE_VERSION=v0.1.0-alpha" .
-.TP
-.B VERSION\fR, \fBCOMMIT\fR, \fBBUILD_DATE
-The three values stamped through
-.BR -ldflags .
-They default from
-.B DEVLORE_VERSION
-and from git, are frozen once per
-.B make
-run, and are exported so that sub-makes stamp identically. Override them only to reproduce a specific
-build.
-.TP
-.B CHANNEL\fR, \fBPRERELEASE
-The channel stamped into every binary, the one its
-.B self upgrade
-follows:
-.B develop
+.Cm cover
+run.
+.Ql all ,
+the default, runs every test.
+An empty value runs the untagged ones.
+.Ql integration
 or
-.BR release ,
-and whether the build takes that channel's pre-releases:
-.B true
+.Ql e2e
+adds the tests with that tag.
+The e2e tests need an AI provider that is set up.
+.It Va PREFIX
+Where
+.Cm install
+puts the programs, their manual pages, completions and configuration.
+The default is
+.Pa ~/.local .
+.It Va DEVLORE_VERSION
+The version that the programs carry.
+The default comes from the newest tag that starts with v.
+Give one for a draft or a pre-release.
+.It Va VERSION , COMMIT , BUILD_DATE
+The three values stamped into each program.
+They come from
+.Va DEVLORE_VERSION
+and from git, and hold for the whole run.
+Give them only to reproduce a build.
+.It Va CHANNEL , PRERELEASE
+The channel that the program's
+.Cm self upgrade
+follows,
+.Ql develop
 or
-.BR false .
-Both are empty unless given, because a local build has no channel; the release workflow gives both from
-the ref it builds, for example
-.BR "make dist CHANNEL=develop PRERELEASE=true" .
-Any other value is refused before anything is built. When
-.B CHANNEL
-is given,
-.B build
-proves the channel bound, as it proves the version.
-.TP
-.B STAR_LKG
-Path to the last-known-good
-.B star
-snapshot, defaulting to
-.IR build/star.lkg .
-When the file exists it becomes the generator, bypassing a rebuild. This is the escape hatch for when
-in-tree changes break
-.B star
-compilation or make it panic on startup \(em without it, code generation cannot run and generated files
-cannot be regenerated. Promote a snapshot with
-.B make star-lkg
-only after a known-green build.
-.TP
-.B STAR
-The generator binary itself. Resolves to
-.B STAR_LKG
-when that file exists and to
-.I build/star
-otherwise. Set it directly only to test an alternative generator.
-.TP
-.B HELP_COLWIDTH
-Column width for the
-.B help-short
-listing. Defaults to 24.
-.SH TARGETS
-.SS Help
-.TP
-.B help
-Alias for
-.BR help-short .
-.TP
-.B help-short
-List every annotated target with a one-line description.
-.TP
-.B help-full
-Display this manual.
-.SS Build
-.TP
-.B build
-Build every product for
-.BR PLATFORM ,
-plus the host tools. Runs code generation first. Verifies that the version stamp bound to real symbols,
-and the channel's when
-.B CHANNEL
-is given, by executing the host's own
-.B writ
-\(em a check that announces itself as skipped when
-.B PLATFORM
-excludes this machine, since a foreign binary cannot be run here.
-.TP
-.B star
-Build the code generator for the host.
-.TP
-.B star-lkg
-Snapshot
-.I build/star
-as the last-known-good generator. Run only after a green build.
-.TP
-.B install
-Install
-.BR lore ,
-.BR star ,
-and
-.B writ
-beneath
-.B PREFIX
-using each tool's own self install.
-.TP
-.B clean
+.Ql release ,
+and whether it takes that channel's pre-releases,
+.Ql true
+or
+.Ql false .
+Both are empty by default, because a local build has no channel.
+Any other value is refused before anything is built.
+.It Va STAR
+The program that generates code and runs the lint checks.
+The default is
+.Pa build/star ,
+built from this checkout.
+Name another one when that doesn't build.
+.It Va GOLANGCI_LINT_VERSION , GOCYCLO_VERSION
+The versions of golangci-lint and gocyclo that CI installs and this Makefile expects.
+.It Va BASE_LAYER
+The checkout of noblefactor-engprod that holds the check of PowerShell scripts.
+The default is the base layer that
+.Xr writ 1
+has registered.
+.It Va PSSCRIPTANALYZER_VERSION
+The version of PSScriptAnalyzer that
+.Cm powershell-lint
+loads.
+The default is the one that the base layer names.
+.It Va HELP_COLWIDTH
+The width of the first column of
+.Cm help-short .
+The default is 24.
+.El
+.Sh TARGETS
+.Ss Help
+.Bl -tag -width Ds
+.It Cm help , help-short
+List the targets, each with one line.
+.It Cm help-full
+Show this manual.
+.It Cm print- Ns Ar VARIABLE
+Print the value of a variable, for a script.
+Use it with
+.Fl s .
+.El
+.Ss Build
+.Bl -tag -width Ds
+.It Cm build , all
+Generate code, then build every product for
+.Va PLATFORM ,
+the tools, and the command line reference in
+.Pa docs/cli .
+Then ask this machine's own
+.Xr writ 1
+for its version, to prove that the stamps are in it.
+Without this machine in
+.Va PLATFORM ,
+it says that it skips that check.
+.It Cm star
+Build the program that generates code.
+.It Cm install
+Build, then have each product install itself below
+.Va PREFIX .
+.It Cm clean
 Remove
-.IR build/ .
-.SS Test
-.TP
-.B test
-Run the test suites selected by
-.BR TAGS .
-.TP
-.B test-race
-As
-.BR test ,
-under the race detector.
-.TP
-.B test-scenario
-Drive the real binaries end to end in a sandbox \(em the install path's only end-to-end coverage.
-.TP
-.B cover
-Report per-package and total coverage, writing
-.IR coverage.out .
-Not a gate; use
-.B test
-or
-.B check
-for that.
-.SS Quality
-.TP
-.B check
-Run every quality gate:
-.BR vet ,
-.BR lint ,
-.BR shell-lint ,
-.BR complexity ,
-.BR verify-ldflags ,
+.Pa build .
+.El
+.Ss Test
+.Bl -tag -width Ds
+.It Cm test
+Run the tests that
+.Va TAGS
+selects.
+.It Cm test-race
+The same, with the race detector where the platform has one.
+.It Cm test-scenario
+Drive the programs from end to end in a sandbox: every test of
+.Pa cmd/writ
 and
-.BR test .
-.TP
-.B vet\fR, \fBlint\fR, \fBshell-lint
+.Pa cmd/scenario .
+.It Cm cover
+Report the coverage of each package and the total, and write
+.Pa coverage.out .
+It passes even when a test fails.
+.El
+.Ss Quality
+.Bl -tag -width Ds
+.It Cm check
 Run
-.BR "go vet" ,
-golangci-lint, and the shell linter respectively.
-.TP
-.B vet-all\fR, \fBlint-all\fR, \fBbuild-all
-Run the corresponding check under every supported
-.BR GOOS .
-These compile without executing anything, so they cannot catch a defect that only appears when a binary
-runs.
-.TP
-.B complexity
-Fail if any function exceeds cyclomatic complexity 20.
-.TP
-.B verify-ldflags
-Assert that every build definition in the repository stamps the same package. A
-.B -X
-flag naming a symbol that does not exist is silently ignored by the linker, so agreement between
-definitions is the only available check.
-.SS Distribution
-.TP
-.B dist
-Build distribution archives for
-.B PLATFORM
-and generate checksums.
-.TP
-.B dist-all
-Build the archives without checksums.
-.TP
-.B checksums
-Generate SHA-256 checksums for the archives.
-.TP
-.B dist-clean
+.Cm quality-gate ,
+then
+.Cm test .
+.It Cm check-all
+Run everything of CI that this machine can, and name the rest.
+.It Cm quality-gate
+Run every check that CI requires before a merge.
+Stage the generated files that changed first, because it compares them with what git has.
+.It Cm vet , vet-all
+Run
+.Ic go vet
+for this system, or for every one that we support.
+.It Cm lint , lint-all
+Run golangci-lint through
+.Xr star 1 ,
+as CI does, or by itself for every system that we support.
+.It Cm golangci-lint-pinned
+Check that the golangci-lint on
+.Ev PATH
+is the version that CI uses.
+.It Cm shell-lint
+Check the shell scripts.
+.It Cm powershell-lint
+Check the PowerShell scripts.
+.It Cm complexity
+Name each function whose cyclomatic complexity is over 20, tests left out.
+.It Cm test-release
+Check that a second run of a release makes the same bytes.
+.It Cm test-installers
+Run the tests of both installers against this checkout's programs.
+.El
+.Ss Distribution
+.Bl -tag -width Ds
+.It Cm dist
+Make the archives for
+.Va PLATFORM ,
+then their checksums.
+.It Cm dist-all
+Make the archives alone.
+.It Cm checksums
+Write the SHA-256 checksums of the archives.
+.It Cm dist-clean
 Remove
-.IR dist/ .
-.SS Development
-.TP
-.B dev
-Activate the repository's git hooks.
-.TP
-.B docs
-Regenerate the CLI documentation under
-.IR docs/cli/ .
-.TP
-.B generate\fR, \fBinventory
-Run code generation, and regenerate the provider inventory from
-.B op.Announce*
-call sites.
-.SH EXAMPLES
-.PP
-Build for this machine, then run the gates:
-.PP
-.RS
-.EX
+.Pa dist .
+.El
+.Ss Development
+.Bl -tag -width Ds
+.It Cm dev
+Turn on the repository's git hooks.
+.It Cm docs
+Write the command line reference to
+.Pa docs/cli ,
+which every build does.
+.It Cm generate
+Generate the code of each provider whose sources are newer than it, then the inventory.
+.It Cm regenerate
+Generate all of it, whatever its age.
+.It Cm inventory
+Scan the code for its providers, and write the two inventory files.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa build/<goos>-<goarch>/
+The products for one platform.
+.It Pa build/<name>
+The tools, and this machine's copies of
+.Xr lore 1 ,
+.Xr star 1
+and
+.Xr writ 1 .
+.It Pa dist/
+The archives and their checksums.
+.It Pa coverage.out
+What
+.Cm cover
+measured.
+.El
+.Sh EXAMPLES
+Build for this machine, then run the checks and the tests:
+.Bd -literal -offset indent
 make build
 make check
-.EE
-.RE
-.PP
-Build every supported platform, then ship:
-.PP
-.RS
-.EX
-make build PLATFORM=all
-make dist
-.EE
-.RE
-.PP
-Build for two named platforms:
-.PP
-.RS
-.EX
-make build PLATFORM="linux/amd64 darwin/arm64"
-.EE
-.RE
-.PP
-Run only the unit tests, then only the integration suite:
-.PP
-.RS
-.EX
+.Ed
+.Pp
+Build for two platforms:
+.Pp
+.Dl make build PLATFORM=\(dqlinux/amd64 darwin/arm64\(dq
+.Pp
+Run the untagged tests alone, then add the integration tests:
+.Bd -literal -offset indent
 make test TAGS=
 make test TAGS=integration
-.EE
-.RE
-.PP
-Cut a pre-release:
-.PP
-.RS
-.EX
-make dist DEVLORE_VERSION=v0.1.0-alpha
-.EE
-.RE
-.SH FILES
-.TP
-.I build/<goos>-<goarch>/
-Products for one platform.
-.TP
-.I build/<name>
-Host tools, and the flat host copies of
-.B lore
-and
-.BR writ .
-.TP
-.I build/star
-The code generator that codegen invokes.
-.TP
-.I build/star.lkg
-The last-known-good generator, when one has been promoted.
-.TP
-.I dist/
-Distribution archives and checksums.
-.TP
-.I coverage.out
-Coverage profile written by
-.BR "make cover" .
-.SH REQUIREMENTS
-GNU make 3.82 or later, for
-.BR .ONESHELL .
-macOS ships 3.81; install a newer one with
-.BR "brew install make" ,
-which provides it as
-.BR gmake .
-.SH SEE ALSO
-.BR lore (1),
-.BR writ (1),
-.BR star (1),
-.BR go (1)
+.Ed
+.Pp
+Make the archives of a pre-release:
+.Pp
+.Dl make dist DEVLORE_VERSION=v0.1.0-alpha
+.Sh SEE ALSO
+.Xr go 1 ,
+.Xr lore 1 ,
+.Xr make 1 ,
+.Xr star 1 ,
+.Xr writ 1
+.Sh CAVEATS
+GNU make 3.82 or newer is required.
+macOS has 3.81, so a newer one has to come first on
+.Ev PATH
+there.
+.Pp
+.Cm dist
+needs GNU
+.Xr tar 1
+and GNU
+.Xr touch 1 .
