@@ -15,7 +15,7 @@ ifeq ($(OS),Windows_NT)
   ifneq ($(GIT_BASH),)
     SHELL := $(GIT_BASH)
   else ifeq ($(wildcard C:/Program?Files/Git/bin/bash.exe),)
-    $(error This Makefile runs under bash. Install Git for Windows, or put a bash on PATH)
+    $(error This Makefile runs under the bash of Git for Windows, and found none)
   else
     SHELL := bash
   endif
@@ -30,13 +30,11 @@ endif
 # `.ONESHELL:` arrived in 3.82. Older make ignores the directive SILENTLY and runs each recipe line
 # in its own shell, which splits multi-line `if` and `for` blocks mid-statement — the failure reads
 # `bash: -c: line 1: syntax error: unexpected end of file` and names nothing useful. macOS ships
-# 3.81 and always will (it is the last GPLv2 release), so `brew install make` is required there;
-# `$(brew --prefix)/opt/make/libexec/gnubin` on PATH makes plain `make` the right one.
+# 3.81 and always will (it is the last GPLv2 release).
 #
 # The comparison is lexical, which is exact for 3.x/4.x and would misjudge a hypothetical make 10.
 ifneq ($(firstword $(sort 3.82 $(MAKE_VERSION))),3.82)
-$(error GNU make 3.82+ required, found $(MAKE_VERSION). On macOS: brew install make, then put \
-$$(brew --prefix)/opt/make/libexec/gnubin on PATH — or invoke gmake)
+$(error GNU make 3.82+ required, found $(MAKE_VERSION))
 endif
 .SILENT:
 
@@ -274,7 +272,7 @@ HOST_COPIES := lore writ
 
 ## TARGETS
 
-.PHONY: all help help-short help-full build install clean test test-race cover vet vet-all lint lint-all build-all shell-lint complexity verify-ldflags check check-all quality-gate test-installers test-release powershell-lint psscriptanalyzer-pinned dev docs dist dist-all star star-lkg generate regenerate inventory help print-golangci-lint-version
+.PHONY: all help help-short help-full build install clean test test-race cover vet vet-all lint lint-all build-all shell-lint complexity verify-ldflags check check-all quality-gate test-installers test-release powershell-lint dev docs dist dist-all star star-lkg generate regenerate inventory help print-golangci-lint-version
 
 ##@ Help
 
@@ -395,7 +393,8 @@ else
 endif
 
 test: generate ## Run tests (TAGS=all|integration|e2e|"", default: all)
-	go test $(if $(_TAGS),-tags '$(_TAGS)') $$(go list ./... | grep -v '/pkg/op/provider$$') -timeout 60s
+	# -count=1, because some tests build a program and run it, and Go's test cache doesn't see that the program changed.
+	go test $(if $(_TAGS),-tags '$(_TAGS)') ./... -count=1 -timeout 60s
 
 # Whether this toolchain can instrument for the race detector. Asked of the toolchain rather than
 # transcribed from Go's own table (internal/platform.RaceDetectorSupported), which gains ports over
@@ -428,7 +427,7 @@ test-race: generate ## Run tests with race detector (TAGS=all|integration|e2e|""
 		race_flags="-race"
 		export CGO_ENABLED=1
 	fi
-	go test $(if $(_TAGS),-tags '$(_TAGS)') $$(go list ./... | grep -v '/pkg/op/provider$$') -count=1 $$race_flags -timeout 120s
+	go test $(if $(_TAGS),-tags '$(_TAGS)') ./... -count=1 $$race_flags -timeout 120s
 
 test-scenario: build ## Run every scenario: the real binaries driven end to end in a sandbox
 	# Every scenario is named here: TestScenarioTargetRunsEveryScenario (cmd/scenario), under `make test`, fails for one
@@ -447,7 +446,7 @@ test-scenario: build ## Run every scenario: the real binaries driven end to end 
 	DEVLORE_SCENARIO_RUN=1 go test -run TestSelfUpgradeScenario -v -count=1 -timeout 600s ./cmd/scenario
 
 cover: generate ## Report coverage (per-package inline + total); writes coverage.out. Not a gate — use test/check for that.
-	go test $(if $(_TAGS),-tags '$(_TAGS)') $$(go list ./... | grep -v '/pkg/op/provider$$') -coverprofile=coverage.out -timeout 120s || true
+	go test $(if $(_TAGS),-tags '$(_TAGS)') ./... -coverprofile=coverage.out -timeout 120s || true
 	go tool cover -func=coverage.out | tail -1
 
 ##@ Quality
@@ -486,26 +485,13 @@ build-all: generate ## Compile every package under every supported GOOS (no bina
 # (#1020).
 GOLANGCI_LINT_VERSION ?= v2.16.0
 
-# gocyclo is pinned because CI's setup-go sets GOTOOLCHAIN=local, under which Go doesn't download a newer Go (#1021).
-# With `@latest`, the first release of gocyclo to need a newer Go than CI's would fail the gate on every pull request.
-# The pin moves to the latest release in each month's update too (#1019). v0.6.0 was the latest on 2026-12-23 (#1020).
-GOCYCLO_VERSION ?= v0.6.0
-
 print-golangci-lint-version: ## Print the pinned golangci-lint version, for CI to install the same one
 	@echo $(GOLANGCI_LINT_VERSION)
 
 golangci-lint-pinned: ## Verify the pinned golangci-lint is the one on PATH
-	installed="$$(golangci-lint version --short 2>/dev/null || echo none)"
-	# `version --short` prints 2.13.1 while the pin is written v2.13.1 — the form the install URL
-	# and the install command both need. Strip a leading v from each side rather than from the
-	# variable, so the comparison survives golangci-lint changing which form it reports.
-	expected="$(GOLANGCI_LINT_VERSION)"
-	if [ "$${installed#v}" != "$${expected#v}" ]; then
-		echo "ERROR: golangci-lint $$installed on PATH, expected $(GOLANGCI_LINT_VERSION)."
-		echo "  Install: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_LINT_VERSION)/install.sh | \\"
-		echo "             sh -s -- -b \"\$$(go env GOPATH)/bin\" $(GOLANGCI_LINT_VERSION)"
-		exit 1
-	fi
+	installed="$$(golangci-lint version --short)"
+	[ "$${installed#v}" = "$(GOLANGCI_LINT_VERSION:v%=%)" ] ||
+		{ echo "ERROR: golangci-lint is $$installed, not $(GOLANGCI_LINT_VERSION)." >&2; exit 1; }
 
 # Routed through star, not a bare `golangci-lint run`, because that is the gate CI carries
 # (.github/workflows/ci.yaml "Lint Go"). star execs the same pinned binary against the same
@@ -519,17 +505,7 @@ shell-lint: | $(STAR) ## Lint shell scripts through star, as CI does
 	$(STAR) lint shell .
 
 complexity: ## Check cyclomatic complexity (max 20)
-	echo "Checking cyclomatic complexity (max 20)..."
-	$(HOST_GO) install github.com/fzipp/gocyclo/cmd/gocyclo@$(GOCYCLO_VERSION)
-	gocyclo_bin="$$(go env GOPATH)/bin/gocyclo"
-	[ -x "$$gocyclo_bin" ] || { echo "ERROR: gocyclo not found at $$gocyclo_bin after 'go install'"; exit 1; }
-	violations="$$("$$gocyclo_bin" -over 20 . | grep -v '_test.go' || true)"
-	if [ -n "$$violations" ]; then
-		echo "ERROR: Functions with complexity > 20:"
-		echo "$$violations"
-		exit 1
-	fi
-	echo "All functions below complexity threshold."
+	"$$(go env GOBIN)/gocyclo" -over 20 -ignore '_test\.go$$' .
 
 verify-ldflags: ## Assert every build definition stamps the same package
 	# .goreleaser.yaml carries its own -X flags and is NOT the release path — nothing runs it today
@@ -560,30 +536,9 @@ BASE_LAYER ?= $(shell writ repo list --filter layer=base --filter state=register
 PSSCRIPTANALYZER_VERSION ?= $(shell sed -n 's/^readonly PSSCRIPTANALYZER_VERSION=//p' \
 	'$(BASE_LAYER)/.github/scripts/Install-CITools.sh' 2>/dev/null)
 
-psscriptanalyzer-pinned: ## Verify the base layer's version of PSScriptAnalyzer is installed
-	if [ -z "$(BASE_LAYER)" ]; then
-		echo "ERROR: no base layer: set BASE_LAYER to a checkout of noblefactor-engprod, or register writ's base layer."
-		exit 1
-	fi
-	version="$(PSSCRIPTANALYZER_VERSION)"
-	if [ -z "$$version" ]; then
-		echo "ERROR: no PSScriptAnalyzer version in $(BASE_LAYER)/.github/scripts/Install-CITools.sh."
-		echo "  Bring the base layer up to date with its develop branch."
-		exit 1
-	fi
-	installed="$$(pwsh -NoProfile -Command '(Get-Module -ListAvailable -Name PSScriptAnalyzer).Version -join " "')"
-	case " $$installed " in
-		*" $$version "*) ;;
-		*)
-			echo "ERROR: PSScriptAnalyzer $$version is not installed (installed: $${installed:-none})."
-			echo "  Install it from pwsh:"
-			echo "    Install-PSResource -Name PSScriptAnalyzer -Version $$version -Repository PSGallery"
-			echo "        -TrustRepository -Scope CurrentUser"
-			exit 1
-			;;
-	esac
-
-powershell-lint: psscriptanalyzer-pinned ## Lint every PowerShell script with the base layer's gate and analyzer version
+powershell-lint: ## Lint every PowerShell script with the base layer's gate and analyzer version
+	[ -n "$(PSSCRIPTANALYZER_VERSION)" ] ||
+		{ echo "ERROR: BASE_LAYER must name an up-to-date checkout of noblefactor-engprod." >&2; exit 1; }
 	pwsh -NoProfile -Command "Import-Module -Name PSScriptAnalyzer -RequiredVersion $(PSSCRIPTANALYZER_VERSION) \
 		-ErrorAction Stop; & '$(BASE_LAYER)/.github/scripts/Test-PowerShell.ps1'"
 
