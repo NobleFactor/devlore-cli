@@ -8,7 +8,7 @@
 
 **Revised 2026-10-23** (plan [`1159-stream-rulings.md`](../plans/chore/1159-stream-rulings.md)): § 5's output model takes events as a fourth thing, for observers, through OpenTelemetry; diagnostics are events, not narration.
 
-**Revised 2026-12-24** (the last pull request of [#887](https://github.com/NobleFactor/devlore-cli/issues/887)): the document says what the programs do. Sections 1, 2, 5 and 9 pointed at the wrong section or named the old exit codes, section 15 described `star` before it had the shared root, and section 14 named no test for two of its rules. Section 8 says that a command's columns come in alphabetical order, and section 4 that nobody has built `--scope`.
+**Revised 2026-12-24** (the last pull request of [#887](https://github.com/NobleFactor/devlore-cli/issues/887)): the document says what the programs do. Sections 1, 2, 5 and 9 pointed at the wrong section or named the old exit codes, section 15 described `star` before it had the shared root, and section 14 named no test for two of its rules. Section 8 says that a command's columns come in alphabetical order. Section 4 says that nobody has built the `--scope` that selects what to deploy, and section 12 which programs' reference the site publishes.
 
 **State:** Specified 2026-08-28 against `aws`, `az`, `docker`, `gcloud`, and `kubectl`. All four programs register the common set on the shared root, `star` since 2026-09-03 ([#743](https://github.com/NobleFactor/devlore-cli/issues/743)).
 

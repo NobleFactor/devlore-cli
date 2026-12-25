@@ -4,9 +4,19 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/NobleFactor/devlore-cli/cmd/devlore-test/devloretest"
+	"github.com/NobleFactor/devlore-cli/cmd/lore/lore"
+	"github.com/NobleFactor/devlore-cli/cmd/star/star"
+	"github.com/NobleFactor/devlore-cli/cmd/writ/writ"
 )
 
 // TestRun_EveryProgramHasATree is #787's guard: the reference covers the four programs of the suite, by name,
@@ -34,5 +44,54 @@ func TestRun_EveryProgramHasATree(t *testing.T) {
 	// exists where noblefactor-ops is deployed and nowhere in CI.
 	if _, err := os.Stat(filepath.Join(out, "star", "lint", "go.md")); err != nil {
 		t.Errorf("star's tree has no page for a bundled extension command: %v", err)
+	}
+}
+
+// TestHelp_FitsANarrowTerminal asks every command of every program for its help in a terminal of 32 columns. No line
+// may be wider, unless it is one word, the name of a flag, or a command line for the reader to copy.
+//
+// The tests in cmd/internal/cli hold the layout. This one holds the programs to it, with the names and the descriptions
+// that they have: a program with a template of its own, or a list that no wrapper sees, fails here.
+func TestHelp_FitsANarrowTerminal(t *testing.T) {
+
+	const width = 32
+	t.Setenv("COLUMNS", strconv.Itoa(width))
+
+	starRoot, starApplication := star.NewRootCmd()
+	t.Cleanup(func() {
+		if err := starApplication.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	var check func(cmd *cobra.Command)
+	check = func(cmd *cobra.Command) {
+		var help bytes.Buffer
+		cmd.SetOut(&help)
+		if err := cmd.Help(); err != nil {
+			t.Fatalf("%s: %v", cmd.CommandPath(), err)
+		}
+		copied := false
+		for _, line := range strings.Split(help.String(), "\n") {
+			switch line {
+			case "Usage:", "Aliases:", "Examples:":
+				copied = true
+			case "Available Commands:", "Flags:", "Global Flags:":
+				copied = false
+			}
+			text := strings.TrimSpace(line)
+			whole := copied || strings.HasPrefix(text, "-") || strings.HasPrefix(text, cmd.Root().Name()+" ")
+			if len([]rune(line)) > width && strings.Contains(text, " ") && !whole {
+				t.Errorf("%s: a line of its help has %d columns: %q", cmd.CommandPath(), len([]rune(line)), line)
+			}
+		}
+		for _, sub := range cmd.Commands() {
+			check(sub)
+		}
+	}
+	for _, root := range []*cobra.Command{
+		writ.NewRootCmd(), lore.NewRootCmd(), starRoot, devloretest.NewRootCmd(),
+	} {
+		check(root)
 	}
 }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Noble Factor. All rights reserved.
 
-// Package bad is a fixture: every way a command package can reach stdout without the sink, and the two
-// reads of os.Stdout that are not writes. NoDirectStdout must report the seven and not the two.
+// Package bad is a fixture: ways a command package can reach stdout without the sink, each numbered in a comment, and
+// the questions to os.Stdout that write nothing. NoDirectStdout must report the numbered lines and no other.
 package bad
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 
@@ -27,7 +28,12 @@ func writes() {
 	command := &cobra.Command{}
 	fmt.Fprintln(command.OutOrStdout(), "a result") // 7: stdout under another name (#794)
 
+	_, _ = io.WriteString(os.Stdout, "a result") // 8: any function that takes a writer
+	var out io.Writer = os.Stdout                // 9: a name that writes later
+	_ = []io.Writer{out, os.Stdout}              // 10: one of several
+
 	_ = os.Stdout.Fd()                   // a read: not reported
+	_ = os.Stdout.Name()                 // a read: not reported
 	_, _ = os.Stdout.Stat()              // a read: not reported
 	fmt.Fprintln(os.Stderr, "narration") // stderr: not reported
 }

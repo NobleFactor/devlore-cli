@@ -119,8 +119,12 @@ func TestOutputFormats_EveryFormatRenders(t *testing.T) {
 		}},
 
 		{"terminal", func(t *testing.T, out string) {
-			if strings.Contains(out, "| --- |") || !strings.Contains(out, "unit_count") {
-				t.Errorf("not a rendered document:\n%s", out)
+			if !strings.Contains(out, "─┼─") || !strings.Contains(out, "unit_count") {
+				t.Errorf("not a rendered table:\n%s", out)
+			}
+			// The columns come in alphabetical order, so unit_count is the last.
+			if !strings.HasSuffix(strings.TrimSpace(out), "│ 2") {
+				t.Errorf("the row doesn't end with a unit_count of 2:\n%s", out)
 			}
 		}},
 	} {

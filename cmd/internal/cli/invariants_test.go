@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,23 +31,32 @@ func inScopeDirs(t *testing.T) []string {
 	return dirs
 }
 
-// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture has seven writes and two reads,
-// and the walk reports the seven by line.
+// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture numbers each of its writes in a comment,
+// and the walk reports those lines, each once, and no other.
 func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 
-	violations, err := NoDirectStdout(filepath.Join("testdata", "direct_stdout"))
+	directory := filepath.Join("testdata", "direct_stdout")
+	source, err := os.ReadFile(filepath.Join(directory, "bad.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 7 {
-		t.Fatalf("expected 7 writes reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
-	}
-	for _, unwanted := range []string{"Fd()", "Stat()", "Stderr"} {
-		for _, v := range violations {
-			if strings.Contains(v, unwanted) {
-				t.Errorf("a read or a stderr write was reported: %s", v)
-			}
+	var want []int
+	numbered := regexp.MustCompile(`// \d+(:|$)`)
+	for i, line := range strings.Split(string(source), "\n") {
+		if numbered.MatchString(line) {
+			want = append(want, i+1)
 		}
+	}
+	if len(want) != 10 {
+		t.Fatalf("the fixture numbers %d writes, want 10", len(want))
+	}
+
+	violations, err := NoDirectStdout(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reportedLines(t, violations); !slices.Equal(got, want) {
+		t.Errorf("reported lines %v, want %v:\n%s", got, want, strings.Join(violations, "\n"))
 	}
 }
 
@@ -63,15 +75,26 @@ func TestNoDirectStdout_InScope(t *testing.T) {
 	}
 }
 
-// TestNoPrivatePipeline_IsRedOnTheFixture shows the walk can fail.
+// TestNoPrivatePipeline_IsRedOnTheFixture shows the walk can fail, in whatever folder an importer is, and that an
+// exemption is one path: a longer path that ends the same is reported.
 func TestNoPrivatePipeline_IsRedOnTheFixture(t *testing.T) {
 
-	violations, err := NoPrivatePipeline(filepath.Join("testdata", "private_pipeline"))
+	root := filepath.Join("testdata", "private_pipeline")
+	violations, err := NoPrivatePipeline(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 1 {
-		t.Fatalf("expected the one import reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
+
+	var got []string
+	for _, violation := range violations {
+		file, _, _ := strings.Cut(filepath.ToSlash(violation), ".go:")
+		got = append(got, strings.TrimPrefix(file, filepath.ToSlash(root)+"/"))
+	}
+	want := []string{
+		"bad", "pkg/op/other", "schema/schema", "tools/cmd/internal/cli/output", "tools/pkg/op/runtime_environment",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("reported %v, want %v", got, want)
 	}
 }
 
@@ -80,10 +103,7 @@ func TestNoPrivatePipeline_IsRedOnTheFixture(t *testing.T) {
 // the convention for every program that calls it.
 func TestNoPrivatePipeline_InScope(t *testing.T) {
 
-	root := filepath.Join("..", "..", "..")
-	violations, err := NoPrivatePipeline(
-		filepath.Join(root, "cmd"), filepath.Join(root, "internal"), filepath.Join(root, "pkg"),
-	)
+	violations, err := NoPrivatePipeline(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +241,32 @@ func TestRunInteractive_HandsOverWithATerminal(t *testing.T) {
 	if child.Stdout != os.Stdout || child.Stdin != os.Stdin {
 		t.Error("the child did not receive the process's terminal")
 	}
+}
+
+// reportedLines returns the line of each violation, in the order of the walk.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `violations`: the report, each entry `file:line:column: what`.
+//
+// Returns:
+//   - `[]int`: one line number per violation.
+func reportedLines(t *testing.T, violations []string) []int {
+
+	t.Helper()
+
+	var lines []int
+	for _, violation := range violations {
+		_, rest, _ := strings.Cut(violation, ".go:")
+		number, _, _ := strings.Cut(rest, ":")
+		line, err := strconv.Atoi(number)
+		if err != nil {
+			t.Fatalf("no line number in %q: %v", violation, err)
+		}
+		lines = append(lines, line)
+	}
+
+	return lines
 }
 
 // hasPrefix reports whether any line starts with the prefix.

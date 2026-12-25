@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +37,10 @@ func TestCommandLineScenario(t *testing.T) {
 
 			t.Run("exit codes", func(t *testing.T) { checkExitCodes(t, binary, environment) })
 			t.Run("output flags", func(t *testing.T) { checkOutputFlags(t, binary, environment) })
-			t.Run("narration", func(t *testing.T) { checkNarration(t, tool, binary, environment) })
+			t.Run("narration", func(t *testing.T) { checkNarration(t, binary, environment) })
+			if tool == "lore" {
+				t.Run("an empty search", func(t *testing.T) { checkEmptySearch(t, binary, environment) })
+			}
 		})
 	}
 }
@@ -116,35 +120,76 @@ func checkOutputFlags(t *testing.T, binary string, environment []string) {
 	}
 }
 
-// checkNarration checks that narration never reaches stdout, whatever the rendering, and that `--silent` stops it.
+// checkNarration checks that narration never reaches stdout, whatever the rendering, and that `--silent` stops it and
+// leaves the result as it was.
 //
-// star narrates as it starts, before it has parsed its arguments, so for star the check also proves that there was
-// something to keep off stdout. That is the fifth invariant of the convention (10-command-line-interface.md §14).
+// `--verbose` has every program say which configuration file it read, once it has parsed its arguments, so each run has
+// something to keep off stdout. A narrator can write text with no prefix, so the check is not for a prefix: stdout has
+// to be the same, byte for byte, with the narration and without it. That is the fifth invariant of the convention
+// (10-command-line-interface.md §14).
 //
 // Parameters:
 //   - `t`: the test harness.
-//   - `tool`: the program's name, which starts each line that it narrates.
 //   - `binary`: the executable to run.
 //   - `environment`: the subprocess environment.
-func checkNarration(t *testing.T, tool, binary string, environment []string) {
+func checkNarration(t *testing.T, binary string, environment []string) {
 
 	t.Helper()
 
-	prefix := "[" + tool + "]"
+	const narrated = "Using config:"
+
 	for _, rendering := range []string{
 		"csv", "json", "list", "markdown", "none", "table", "template={{.os}}", "terminal", "value", "yaml",
 	} {
-		code, stdout, stderr := runApart(t, binary, environment, "version", "--output", rendering)
-		if code != cli.ExitOK || strings.Contains(stdout, prefix) {
-			t.Errorf("--output %s exits %d, want %d, with this on stdout:\n%s", rendering, code, cli.ExitOK, stdout)
+		line := []string{"version", "--verbose", "--output", rendering}
+
+		code, silent, stderr := runApart(t, binary, environment, append(line, "--silent")...)
+		if code != cli.ExitOK || stderr != "" {
+			t.Errorf("--output %s --silent exits %d, want %d, and writes to stderr:\n%s", rendering, code, cli.ExitOK, stderr)
 		}
-		if tool == "star" && !strings.Contains(stderr, prefix) {
-			t.Errorf("--output %s: star narrated nothing, so this proves nothing:\n%s", rendering, stderr)
+		if (silent == "") != (rendering == "none") {
+			t.Errorf("--output %s --silent gives the result %q", rendering, silent)
+		}
+
+		code, stdout, stderr := runApart(t, binary, environment, line...)
+		if code != cli.ExitOK || !strings.Contains(stderr, narrated) {
+			t.Errorf("--output %s exits %d, want %d, and stderr has no %q, so this proves nothing:\n%s",
+				rendering, code, cli.ExitOK, narrated, stderr)
+		}
+		if stdout != silent {
+			t.Errorf("--output %s: narration changes the result to\n%s\nfrom\n%s", rendering, stdout, silent)
 		}
 	}
+}
 
-	if code, _, stderr := runApart(t, binary, environment, "--silent", "version"); code != cli.ExitOK || stderr != "" {
-		t.Errorf("--silent version exits %d, want %d, and writes to stderr:\n%s", code, cli.ExitOK, stderr)
+// checkEmptySearch checks that a search which finds nothing still gives a script its result, an empty list, and tells a
+// person so on stderr alone. The sandbox has no registry, so no package can match.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `binary`: the executable to run, lore's.
+//   - `environment`: the subprocess environment.
+func checkEmptySearch(t *testing.T, binary string, environment []string) {
+
+	t.Helper()
+
+	search := []string{"search", "no-such-package", "--lore-only"}
+	for _, line := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"--output json", []string{"--output", "json"}, "[]"},
+		{"--jq length", []string{"--jq", "length", "--output", "value"}, "0"},
+		{"--output none", []string{"--output", "none"}, ""},
+	} {
+		code, stdout, stderr := runApart(t, binary, environment, slices.Concat(search, line.args)...)
+		if got := strings.TrimSpace(stdout); code != cli.ExitOK || got != line.want {
+			t.Errorf("%s: exits %d and gives %q, want %d and %q:\n%s", line.name, code, got, cli.ExitOK, line.want, stderr)
+		}
+		if !strings.Contains(stderr, "No packages found") {
+			t.Errorf("%s: stderr doesn't say that nothing was found:\n%s", line.name, stderr)
+		}
 	}
 }
 

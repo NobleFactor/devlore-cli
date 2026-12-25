@@ -360,9 +360,7 @@ repurpose them:
 | `--output` | `-o` | string | How the result is rendered; `NAME` or `NAME=ARGUMENT`. §7, §8 |
 | `--store` | | string | The execution store's root. §6 |
 
-`--scope` is reserved too, and is not in that table because it is not shared: only `writ` binds it, and a
-name reserved for one program is a different promise from one every program keeps. No other program may
-take the name for something else. See §4.1.
+The convention reserves `--scope` too, for the name of a deployment's scope. That flag isn't in the table, because most commands don't have it. On all four programs, `workflow verify --scope` picks the documents of one scope. The selector that says which scopes an operation runs on is `writ`'s alone, and nobody has built it (§4.1). No command may take the name for anything else.
 
 `--output` / `-o` selects the **rendering**, matching `az` and `kubectl`. It is deliberately not a
 destination: a user typing `-o json` must never be silently creating a file named `json`. See Design
@@ -384,9 +382,7 @@ format, which is why two `writ` commands cannot emit YAML today.
 
 **Not built.** [#762](https://github.com/NobleFactor/devlore-cli/issues/762) owns the change, and until it lands `writ` takes `--target`, with one value.
 
-`--scope` is `writ`'s alone. `lore` deploys into a package's own execution scope
-([2.4](2.4-hermeticity-guarantees.md) §Lore Package Scope); `star` and `devlore-test` have no deployment
-surface. It is persistent on `writ`'s root, because all four lifecycle verbs take it.
+This selector is `writ`'s alone, and a different flag from the filter of the same name on `workflow verify`. `lore` deploys into a package's own execution scope ([2.4](2.4-hermeticity-guarantees.md) §Lore Package Scope). `star` and `devlore-test` have no deployment surface. It's persistent on `writ`'s root, because all four lifecycle verbs take it.
 
 | Flag | Short | Type | Meaning |
 | --- | --- | --- | --- |
@@ -607,7 +603,7 @@ rendering presents the JSON directly.
 the filter stage's work, and they compose with every format. `aws`, `az`, and `gcloud` all take this shape --
 a query language reshapes, a format renders, and neither borrows the other's job.
 
-**`--filter` selects from a list.** A result that isn't one refuses it, and the command exits `1`. `--jq` takes any result.
+**`--filter` selects from a list.** A null result stays null. Any other result that isn't a list refuses the filter, and the command exits `1`. `--jq` takes any result.
 
 ### From a Go value to a presentation
 
@@ -848,7 +844,7 @@ An error message names what failed, what was expected, and what the user can do.
 errors are rewritten at the boundary rather than surfaced raw; a Go error string is a diagnostic, not a
 message.
 
-**No usage text on an error (ruled 2026-09-02).** Not after a command that ran and failed, and not for a bad flag, a wrong argument count or an unknown subcommand either. Cobra funnels every error through one exit and, by default, follows each with the full usage block; that block knows nothing of the context and gives no specific guidance, so it's noise in every case. [NewRootCmd] sets `SilenceUsage: true`, which cobra honors for every command beneath it, and no program sets it on its own. The guidance a user needs is in the message: a usage error, `64`, names the flag or the subcommand, and nothing more.
+**No usage text on an error (ruled 2026-09-02).** Not after a command that ran and failed, and not for a bad flag, a wrong argument count or an unknown subcommand either. Cobra funnels every error through one exit and, by default, follows each with the full usage block; that block knows nothing of the context and gives no specific guidance, so it's noise in every case. [NewRootCmd] sets `SilenceUsage: true`, which cobra honors for every command beneath it, and no program sets it on its own. The guidance a user needs is in the message. A usage error, `64`, names the flag or the command. For a command that doesn't exist, the message also suggests a name that's close, and the line after it says which help to read: ``Run 'writ repo --help' for usage.``
 
 ## 10. Interactivity and TTY
 
@@ -1057,17 +1053,11 @@ rule segments do not -- override the root of a builtin that resolves here, never
 Help text is the specification a user reads. It states what the command does, what its flags mean, and what
 its output is — including, for a multi-artifact command, the names of the artifacts it writes.
 
-**Help wraps to the terminal, and an indent keeps its line.** Flag usage and a list of commands wrap to the width the program reports, with continuations hanging under the text they continue ([#755](https://github.com/NobleFactor/devlore-cli/issues/755)). That width is `COLUMNS`, else the terminal capped at 120, else 100. A command's `Long` wraps under one convention ([#759](https://github.com/NobleFactor/devlore-cli/issues/759)). A line without an indent is prose and joins its neighbors into a paragraph. An indented line is structure, such as a policy ladder, a table, a list or an example: it keeps its break and its indent, and wraps only when it's too long itself. So an author's breaks in prose carry no meaning, and an author who wants to keep a line indents it. Man pages and the generated reference read `Long` as its author wrote it.
+**Help wraps to the terminal, and an indent keeps its line.** Flag usage and a list of commands wrap to the width the program reports, with continuations hanging under the text they continue ([#755](https://github.com/NobleFactor/devlore-cli/issues/755)). That width is `COLUMNS`, else the terminal capped at 120, else 100. Where a name leaves its description fewer than 24 columns, the description goes on the line below, four columns further in than the name. A name, a usage line and an example never break, because readers copy them. A command's `Long` wraps under one convention ([#759](https://github.com/NobleFactor/devlore-cli/issues/759)). A line without an indent is prose and joins its neighbors into a paragraph. An indented line is structure, such as a policy ladder, a table, a list or an example: it keeps its break and its indent, and wraps only when it's too long itself. So an author's breaks in prose carry no meaning, and an author who wants to keep a line indents it. Man pages and the generated reference read `Long` as its author wrote it.
 
 **`man` is the one route to man pages (ruled 2026-09-02).** The shared `man [command]` from [NewRootCmd] generates the pages and displays them, and `man --install [<directory>]` installs them, the same on all four programs. The help of each program lists it. `self install` writes the pages under the prefix. `star docs man` duplicated that route and `star docs markdown` duplicated `make docs`; [#743](https://github.com/NobleFactor/devlore-cli/issues/743) removed both. `star docs starlark`, the authoring guide, is star's own and stays.
 
-`docs/cli/**` is generated from the command trees of all four programs by `devlore-docs`, which builds each
-tree in-process from its `NewRootCmd` — star's included, extensions and all, since #787 made star's root an
-importable package like the other three — and `make build` generates it on every build, so a checkout that
-built has a current reference. It is **gitignored in this repository and published from it**:
-`.github/workflows/docs-publish.yaml` runs `make docs` on every push to `develop`,
-`main`, or `release/*`, copies `docs/cli/` and `docs/guides/` into `NobleFactor/devlore.noblefactor.com`, and
-**opens and merges** the site PR unattended.
+`devlore-docs` generates `docs/cli/**` from the command trees of all four programs. It builds each tree in-process from the program's `NewRootCmd`, star's with its extensions, since [#787](https://github.com/NobleFactor/devlore-cli/issues/787) made star's root an importable package like the other three. `make build` runs it on every build, so a checkout that has built has a current reference. **Git ignores the folder, and CI publishes from it**: `.github/workflows/docs-publish.yaml` runs `make docs` on every push to `develop`, `main`, or `release/*`, copies `docs/guides/` and the reference of `writ`, `lore` and `star` into `NobleFactor/devlore.noblefactor.com`, and **opens and merges** the site PR unattended. Those three are the programs that ship. The pages of `devlore-test` stay in the checkout that generated them ([#956](https://github.com/NobleFactor/devlore-cli/issues/956)).
 
 Two consequences follow, and the second is the one that bites.
 
@@ -1130,15 +1120,15 @@ Each rule below has a test, except the sixth, which takes a reader. These are th
 
 | # | Invariant | Enforced by |
 | --- | --- | --- |
-| 1 | No in-scope command package writes to stdout directly: neither to `os.Stdout`, nor through `cmd.OutOrStdout()`, which is the same stream under another name ([#794](https://github.com/NobleFactor/devlore-cli/issues/794)). The two seams are [RunInteractive] and [Emit] | `TestNoDirectStdout_InScope`, a source walk over `cmd/internal/cli` and the four programs |
+| 1 | No in-scope command package writes to stdout directly: neither to `os.Stdout`, nor through `cmd.OutOrStdout()`, which is the same stream under another name ([#794](https://github.com/NobleFactor/devlore-cli/issues/794)). The two seams are [RunInteractive] and [Emit] | `TestNoDirectStdout_InScope`, a source walk over `cmd/internal/cli` and the four programs. It reports every mention of `os.Stdout` but a question to it, such as `Fd()` |
 | 2 | No command registers `--output`, `--store`, or `--json` itself, and no command shadows any flag it inherits, by name or shorthand | [CheckNoOwnOutputFlag], called from every program's root test |
-| 3 | All four in-scope roots are the shared root, which registers the common set once; nothing outside `cmd/internal/cli` builds a rendering of a command's result. The runtime environment in `pkg/op` has a result channel of its own, which the control plane keeps for what a command it runs writes ([2.7](2.7-control-plane.md)) | [CheckSharedSetOnRoot] from every root test; `TestNoPrivatePipeline_InScope`, a source walk of the whole repository for importers of `pkg/result` |
+| 3 | All four in-scope roots are the shared root, which registers the common set once; nothing outside `cmd/internal/cli` builds a rendering of a command's result. The runtime environment in `pkg/op` has a result channel of its own, which the control plane keeps for what a command it runs writes ([2.7](2.7-control-plane.md)) | [CheckSharedSetOnRoot] from every root test; `TestNoPrivatePipeline_InScope`, a source walk from the repository's root for importers of `pkg/result`. The runtime's two files are exempt by their exact paths |
 | 4 | `--store` relocates both subdirectories and the run index together | `TestStoreRoot_RelocatesTheWholeStore` in `cmd/internal/cli`; `TestCommandLineScenario` in `cmd/scenario`, where `lore`, `star` and `writ` each read the index of another store |
-| 5 | Narration is absent from stdout under every format | `TestCommandLineScenario` for `lore`, `star` and `writ`, and `TestOutputFormats_EveryFormatRenders` for `devlore-test`. Each runs the program under every format and captures both streams |
+| 5 | Narration is absent from stdout under every format | `TestCommandLineScenario` for `lore`, `star` and `writ`, and `TestOutputFormats_EveryFormatRenders` for `devlore-test`. Each runs the program under every format and captures both streams. The first compares stdout with what `--silent` gives, byte for byte |
 | 6 | Help strings read as published prose; they ship unreviewed | `make docs` and read it, in the flag-changing work |
 | 7 | A subcommand group takes no action; it prints help when invoked bare (§3) | [CheckGroupsTakeNoAction], from every root test whose tree satisfies it: writ, lore, devlore-test; star's when #841 lets an extension declare a group |
 | 8 | A group refuses a verb it does not have, exiting 64 (§3, §9) | every program calls [cli.ValidateCommandLine] before [cobra.Command.Execute]; `TestValidateCommandLine_*` in `cmd/internal/cli` pin the refusal, the bare group, and the flag that is not a verb; `TestCommandLineScenario` asks `lore`, `star` and `writ` |
-| 9 | Each program exits with the codes of §9 when a script runs it: `64` for a bad flag, an unknown command and a bad `--output`, `65` for a configuration key that doesn't exist | `TestCommandLineScenario` for `lore`, `star` and `writ`; the tests in `cmd/devlore-test` for its own |
+| 9 | Each program exits with the codes of §9 when a script runs it: `64` for a bad flag, an unknown command and a bad `--output`, `65` for a configuration key that doesn't exist | `TestCommandLineScenario` for `lore`, `star` and `writ`; the `TestCLI_Unknown*` tests in `cmd/devlore-test` for its own |
 
 Invariants 1 to 3 are the ones that prevent regression, because all three are mechanical. Invariants 1 and 2
 were red when this was written; they went green with #774, #775 and #743, and invariant 1 went red once more

@@ -5,6 +5,8 @@ package cli
 
 import (
 	"bytes"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -145,6 +147,55 @@ func TestWrapCommand_HangsUnderTheDescription(t *testing.T) {
 	}
 	if wrapped < 2 {
 		t.Errorf("%d lines continue a description, want one or more for each command:\n%s", wrapped, list)
+	}
+}
+
+// TestHelp_FitsANarrowTerminal runs a program's help where a name leaves its description too little room: a list of
+// commands with a long extension name in it, and the flags, `--output`'s renderings among them. No line may be wider
+// than the terminal unless it is one word, and every word of the help is there, in its order, at any width.
+func TestHelp_FitsANarrowTerminal(t *testing.T) {
+
+	help := func(width int) string {
+		t.Setenv("COLUMNS", strconv.Itoa(width))
+		root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
+		for _, name := range []string{"reconcile", "com.example.operations.release-notes"} {
+			root.AddCommand(&cobra.Command{
+				Use:   name,
+				Short: "Report deployed state: what should be present, from where, and what's missing or different",
+				Run:   func(*cobra.Command, []string) {},
+			})
+		}
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs([]string{"--help"})
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	words := strings.Fields(help(1000))
+	for _, width := range []int{32, 40, 60, 80} {
+		got := help(width)
+		for _, line := range strings.Split(got, "\n") {
+			if len([]rune(line)) > width && len(strings.Fields(line)) > 1 {
+				t.Errorf("at %d columns a line has %d: %q", width, len([]rune(line)), line)
+			}
+		}
+		if !slices.Equal(strings.Fields(got), words) {
+			t.Errorf("at %d columns the help says something else:\n%s", width, got)
+		}
+	}
+
+	// The description goes below its name and further in, so a reader can tell the two apart.
+	want := "  reconcile\n      Report deployed state:"
+	if got := help(32); !strings.Contains(got, want) {
+		t.Errorf("at 32 columns the list has no %q:\n%s", want, got)
+	}
+	// A list inside a usage keeps its levels: a group, a rendering in it, and what that's for.
+	want = "      Nothing\n        none\n          nothing at all; when you want\n"
+	if got := help(40); !strings.Contains(got, want) {
+		t.Errorf("at 40 columns the renderings have no %q:\n%s", want, got)
 	}
 }
 
