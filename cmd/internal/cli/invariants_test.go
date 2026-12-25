@@ -40,9 +40,11 @@ func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout may have rewritten the fixture's line endings.
+	text := strings.ReplaceAll(string(source), "\r\n", "\n")
 	var want []int
 	numbered := regexp.MustCompile(`// \d+(:|$)`)
-	for i, line := range strings.Split(string(source), "\n") {
+	for i, line := range strings.Split(text, "\n") {
 		if numbered.MatchString(line) {
 			want = append(want, i+1)
 		}
