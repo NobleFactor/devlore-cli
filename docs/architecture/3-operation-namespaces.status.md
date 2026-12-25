@@ -7,7 +7,7 @@ hand-written `actions_gen.go` `Do`/`Undo` wrappers, `op.Announce` descriptors wi
 callbacks, `SetSlotImmediate`, the `plan.package.*` examples, and the stale namespace tables (which listed
 `flow.elevate`/`flow.fatal`, `ui.success`, `shell.power_shell`, and pre-taxonomy file actions) — is replaced by the
 landed authoring workflow: hand-written provider (ProviderBase, access directive, activation-first, receipt-paired
-compensation) → `make generate` (star-LKG codegen: `AnnounceProvider` metadata + typed `ActionName` constants +
+compensation) → `make generate` (star generates `AnnounceProvider` metadata + typed `ActionName` constants +
 `New-OpInventory` blank-import rosters) → tests (unit + fixture + the announce-in-test pattern) → catalog row +
 3.5.x design doc. The provider inventory is no longer duplicated here — [3.5](3.5-provider-catalog.md) owns it.
 The "object of the action" contract section is kept, restated on current signatures.

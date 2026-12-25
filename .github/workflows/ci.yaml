@@ -47,7 +47,7 @@ jobs:
         # not hangs. Observed 2026-08-18: this step sat 20+ minutes while every other leg finished (#439).
         run: |
           # The version is the Makefile's, read rather than copied: one pin, one place to bump it.
-          version="$(make -s print-golangci-lint-version)"
+          version="$(make -s print-GOLANGCI_LINT_VERSION)"
           for attempt in 1 2 3; do
             curl -sSfL --connect-timeout 15 --max-time 120 \
               "https://raw.githubusercontent.com/golangci/golangci-lint/${version}/install.sh" |
@@ -57,14 +57,14 @@ jobs:
           done
           golangci-lint version
 
-      # The Makefile installs no tools (#1006), so CI brings this one too. It is pinned because setup-go sets
-      # GOTOOLCHAIN=local, under which Go doesn't download a newer Go (#1021): with `@latest`, the first release to need
-      # a newer Go than this job's would fail every pull request. v0.6.0 was the latest on 2026-12-23 (#1020).
+      # The Makefile installs no tools (#1006), so CI brings this one too, at the version that the Makefile names. It is
+      # pinned because setup-go sets GOTOOLCHAIN=local, under which Go doesn't download a newer Go (#1021): with
+      # `@latest`, the first release to need a newer Go than this job's would fail every pull request.
       - name: Install gocyclo
-        run: go install github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0
+        run: go install "github.com/fzipp/gocyclo/cmd/gocyclo@$(make -s print-GOCYCLO_VERSION)"
 
       # PowerShell (#964). install.ps1 ships to users and was checked by nothing, while
-      # noblefactor-engprod has had this gate since its #218 and personal since its #216.
+      # noblefactor-engprod has had this gate since its #218.
       #
       # These are steps of quality-gate rather than a job of their own, deliberately. The develop
       # ruleset requires exactly one check, `quality-gate`, so a separate job could not block a merge
