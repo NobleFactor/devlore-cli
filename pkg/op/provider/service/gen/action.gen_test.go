@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/service/gen"
 )
 
-// TestActionNames asserts every announced service action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced service action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Disable,
@@ -35,8 +37,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the service provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every service action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Disable,
@@ -52,6 +56,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Disable ---
 
 // TestDisableAction_DryRun asserts Disable plans and narrates without executing.
 func TestDisableAction_DryRun(t *testing.T) {
@@ -77,6 +83,14 @@ func TestDisableAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestDisableAction_CompensableInterface asserts Disable satisfies op.CompensableAction.
+func TestDisableAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Disable)
+}
+
+// --- Enable ---
+
 // TestEnableAction_DryRun asserts Enable plans and narrates without executing.
 func TestEnableAction_DryRun(t *testing.T) {
 
@@ -100,6 +114,14 @@ func TestEnableAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// TestEnableAction_CompensableInterface asserts Enable satisfies op.CompensableAction.
+func TestEnableAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Enable)
+}
+
+// --- Enabled ---
 
 // TestEnabledAction_DryRun asserts Enabled plans and narrates without executing.
 func TestEnabledAction_DryRun(t *testing.T) {
@@ -125,6 +147,8 @@ func TestEnabledAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Exists ---
+
 // TestExistsAction_DryRun asserts Exists plans and narrates without executing.
 func TestExistsAction_DryRun(t *testing.T) {
 
@@ -148,6 +172,8 @@ func TestExistsAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Restart ---
 
 // TestRestartAction_DryRun asserts Restart plans and narrates without executing.
 func TestRestartAction_DryRun(t *testing.T) {
@@ -173,6 +199,14 @@ func TestRestartAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestRestartAction_CompensableInterface asserts Restart satisfies op.CompensableAction.
+func TestRestartAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Restart)
+}
+
+// --- Running ---
+
 // TestRunningAction_DryRun asserts Running plans and narrates without executing.
 func TestRunningAction_DryRun(t *testing.T) {
 
@@ -196,6 +230,8 @@ func TestRunningAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Start ---
 
 // TestStartAction_DryRun asserts Start plans and narrates without executing.
 func TestStartAction_DryRun(t *testing.T) {
@@ -221,6 +257,14 @@ func TestStartAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestStartAction_CompensableInterface asserts Start satisfies op.CompensableAction.
+func TestStartAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Start)
+}
+
+// --- Stop ---
+
 // TestStopAction_DryRun asserts Stop plans and narrates without executing.
 func TestStopAction_DryRun(t *testing.T) {
 
@@ -245,35 +289,13 @@ func TestStopAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestDisableAction_CompensableInterface asserts Disable satisfies op.CompensableAction.
-func TestDisableAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Disable)
-}
-
-// TestEnableAction_CompensableInterface asserts Enable satisfies op.CompensableAction.
-func TestEnableAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Enable)
-}
-
-// TestRestartAction_CompensableInterface asserts Restart satisfies op.CompensableAction.
-func TestRestartAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Restart)
-}
-
-// TestStartAction_CompensableInterface asserts Start satisfies op.CompensableAction.
-func TestStartAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Start)
-}
-
 // TestStopAction_CompensableInterface asserts Stop satisfies op.CompensableAction.
 func TestStopAction_CompensableInterface(t *testing.T) {
 
 	_ = getCompensable(t, provider.Stop)
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable service action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

@@ -41,9 +41,10 @@ func providerReceiverType(t *testing.T) op.ProviderReceiverType {
 	return providerReceiverType
 }
 
-// newCtx creates a test context with a discarding status narrator. Use when the test does not
-// assert on what was narrated; for narration-asserting tests, use [dryRunCtx] which returns the
-// captured-bytes buffer alongside the context.
+// newCtx creates a test context with a discarding status narrator.
+//
+// Use it when the test does not assert on what was narrated. For narration-asserting tests, use [dryRunCtx], which
+// returns the captured-bytes buffer alongside the context.
 //
 // Parameters:
 //   - `t`: the test.
@@ -62,11 +63,10 @@ func newCtx(t *testing.T) *op.RuntimeEnvironment {
 
 // dryRunCtx creates a test context with dry-run enabled and a buffer-backed status narrator.
 //
-// The Status field is a *status.Narrator wrapping a captured-bytes [sink.Sink] so dry-run
-// narration emitted by the action layer (which calls ctx.Status.Note) is observable for assertions
-// against the returned buffer. Dry-run is set via the [application.Application]'s Flags map under the
-// canonical snake-case key "dry_run" (normalized from cobra's "dry-run" at
-// [application.NewApplication] time); the framework reads it via [application.Application.DryRun].
+// The Status field is a *status.Narrator wrapping a captured-bytes [sink.Sink] so dry-run narration emitted by the
+// action layer (which calls ctx.Status.Note) is observable for assertions against the returned buffer. Dry-run is set
+// via the [application.Application]'s Flags map under the canonical snake-case key "dry_run" (normalized from cobra's
+// "dry-run" at [application.NewApplication] time); the framework reads it via [application.Application.DryRun].
 //
 // Parameters:
 //   - `t`: the test.
@@ -125,6 +125,8 @@ func getCompensable(t *testing.T, name op.ActionName) op.CompensableAction {
 	}
 	return ca
 }
+
+// --- ReceiverType ---
 
 // TestReceiverType_Name asserts the staranalysis provider is registered under its own name.
 func TestReceiverType_Name(t *testing.T) {

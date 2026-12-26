@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/flow/gen"
 )
 
-// TestActionNames asserts every announced flow action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced flow action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Choose,
@@ -34,8 +36,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the flow provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every flow action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Choose,
@@ -50,6 +54,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Choose ---
 
 // TestChooseAction_DryRun asserts Choose plans and narrates without executing.
 func TestChooseAction_DryRun(t *testing.T) {
@@ -75,6 +81,14 @@ func TestChooseAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestChooseAction_CompensableInterface asserts Choose satisfies op.CompensableAction.
+func TestChooseAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Choose)
+}
+
+// --- Complete ---
+
 // TestCompleteAction_DryRun asserts Complete plans and narrates without executing.
 func TestCompleteAction_DryRun(t *testing.T) {
 
@@ -98,6 +112,8 @@ func TestCompleteAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Degraded ---
 
 // TestDegradedAction_DryRun asserts Degraded plans and narrates without executing.
 func TestDegradedAction_DryRun(t *testing.T) {
@@ -123,6 +139,8 @@ func TestDegradedAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Failed ---
+
 // TestFailedAction_DryRun asserts Failed plans and narrates without executing.
 func TestFailedAction_DryRun(t *testing.T) {
 
@@ -146,6 +164,8 @@ func TestFailedAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Gather ---
 
 // TestGatherAction_DryRun asserts Gather plans and narrates without executing.
 func TestGatherAction_DryRun(t *testing.T) {
@@ -171,6 +191,14 @@ func TestGatherAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestGatherAction_CompensableInterface asserts Gather satisfies op.CompensableAction.
+func TestGatherAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Gather)
+}
+
+// --- Subgraph ---
+
 // TestSubgraphAction_DryRun asserts Subgraph plans and narrates without executing.
 func TestSubgraphAction_DryRun(t *testing.T) {
 
@@ -194,6 +222,14 @@ func TestSubgraphAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// TestSubgraphAction_CompensableInterface asserts Subgraph satisfies op.CompensableAction.
+func TestSubgraphAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Subgraph)
+}
+
+// --- WaitUntil ---
 
 // TestWaitUntilAction_DryRun asserts WaitUntil plans and narrates without executing.
 func TestWaitUntilAction_DryRun(t *testing.T) {
@@ -219,29 +255,13 @@ func TestWaitUntilAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestChooseAction_CompensableInterface asserts Choose satisfies op.CompensableAction.
-func TestChooseAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Choose)
-}
-
-// TestGatherAction_CompensableInterface asserts Gather satisfies op.CompensableAction.
-func TestGatherAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Gather)
-}
-
-// TestSubgraphAction_CompensableInterface asserts Subgraph satisfies op.CompensableAction.
-func TestSubgraphAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Subgraph)
-}
-
 // TestWaitUntilAction_CompensableInterface asserts WaitUntil satisfies op.CompensableAction.
 func TestWaitUntilAction_CompensableInterface(t *testing.T) {
 
 	_ = getCompensable(t, provider.WaitUntil)
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable flow action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

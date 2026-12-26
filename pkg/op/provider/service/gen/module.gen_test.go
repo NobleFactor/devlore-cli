@@ -15,8 +15,11 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op/starlarkbridge"
 )
 
+// --- Module ---
+
 // TestModule_AttrNames asserts the service module advertises exactly its announced attributes.
 func TestModule_AttrNames(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
@@ -34,6 +37,7 @@ func TestModule_AttrNames(t *testing.T) {
 
 // TestModule_Attr asserts every advertised service attribute resolves.
 func TestModule_Attr(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
@@ -50,8 +54,8 @@ func TestModule_Attr(t *testing.T) {
 	}
 }
 
-// TestModule_Attr_Unknown asserts an attribute the service module does not have is an error.
-func TestModule_Attr_Unknown(t *testing.T) {
+// TestModule_AttrUnknown asserts an attribute the service module does not have is an error.
+func TestModule_AttrUnknown(t *testing.T) {
 
 	var r starlark.HasAttrs
 	var err error
@@ -59,14 +63,15 @@ func TestModule_Attr_Unknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
 	}
-	_, err = r.Attr("nonexistent_method")
-	if err == nil {
-		t.Error("Attr(nonexistent_method) error = nil, want error")
+	const unknown = "no such method" // Go gives no method a name with blanks.
+	if _, err = r.Attr(unknown); err == nil {
+		t.Errorf("Attr(%q) error = nil, want error", unknown)
 	}
 }
 
 // TestModule_Type asserts the service module reports its own Starlark type name.
 func TestModule_Type(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)

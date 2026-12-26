@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/pkg/gen"
 )
 
-// TestActionNames asserts every announced pkg action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced pkg action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Install,
@@ -35,8 +37,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the pkg provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every pkg action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Install,
@@ -52,6 +56,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Install ---
 
 // TestInstallAction_DryRun asserts Install plans and narrates without executing.
 func TestInstallAction_DryRun(t *testing.T) {
@@ -77,6 +83,14 @@ func TestInstallAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestInstallAction_CompensableInterface asserts Install satisfies op.CompensableAction.
+func TestInstallAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Install)
+}
+
+// --- Installed ---
+
 // TestInstalledAction_DryRun asserts Installed plans and narrates without executing.
 func TestInstalledAction_DryRun(t *testing.T) {
 
@@ -100,6 +114,8 @@ func TestInstalledAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- NotInstalled ---
 
 // TestNotInstalledAction_DryRun asserts NotInstalled plans and narrates without executing.
 func TestNotInstalledAction_DryRun(t *testing.T) {
@@ -125,6 +141,8 @@ func TestNotInstalledAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Observe ---
+
 // TestObserveAction_DryRun asserts Observe plans and narrates without executing.
 func TestObserveAction_DryRun(t *testing.T) {
 
@@ -148,6 +166,8 @@ func TestObserveAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Remove ---
 
 // TestRemoveAction_DryRun asserts Remove plans and narrates without executing.
 func TestRemoveAction_DryRun(t *testing.T) {
@@ -173,6 +193,14 @@ func TestRemoveAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestRemoveAction_CompensableInterface asserts Remove satisfies op.CompensableAction.
+func TestRemoveAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Remove)
+}
+
+// --- Update ---
+
 // TestUpdateAction_DryRun asserts Update plans and narrates without executing.
 func TestUpdateAction_DryRun(t *testing.T) {
 
@@ -196,6 +224,8 @@ func TestUpdateAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Upgrade ---
 
 // TestUpgradeAction_DryRun asserts Upgrade plans and narrates without executing.
 func TestUpgradeAction_DryRun(t *testing.T) {
@@ -221,6 +251,14 @@ func TestUpgradeAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestUpgradeAction_CompensableInterface asserts Upgrade satisfies op.CompensableAction.
+func TestUpgradeAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Upgrade)
+}
+
+// --- VersionGTE ---
+
 // TestVersionGTEAction_DryRun asserts VersionGTE plans and narrates without executing.
 func TestVersionGTEAction_DryRun(t *testing.T) {
 
@@ -245,23 +283,7 @@ func TestVersionGTEAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestInstallAction_CompensableInterface asserts Install satisfies op.CompensableAction.
-func TestInstallAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Install)
-}
-
-// TestRemoveAction_CompensableInterface asserts Remove satisfies op.CompensableAction.
-func TestRemoveAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Remove)
-}
-
-// TestUpgradeAction_CompensableInterface asserts Upgrade satisfies op.CompensableAction.
-func TestUpgradeAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Upgrade)
-}
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable pkg action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

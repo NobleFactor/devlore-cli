@@ -10,8 +10,8 @@ import "github.com/NobleFactor/devlore-cli/pkg/op"
 // Action-name constants for the starstats provider's plan-mode actions.
 //
 // Each constant is the short dotted action label its method dispatches under. Pass these to plan.Plan,
-// op.ReceiverRegistry().BuildAction, RuntimeEnvironment.ActionByName, or WithActionNamed in place of a string
-// literal so a typo is a compile error and rename / find-references work through the constant.
+// op.ReceiverRegistry().BuildAction, RuntimeEnvironment.ActionByName, or WithActionNamed in place of a string literal
+// so a typo is a compile error and rename / find-references work through the constant.
 const (
 	ComputeStats op.ActionName = "starstats.compute_stats"
 )

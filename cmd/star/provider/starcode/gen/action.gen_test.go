@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced starcode action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced starcode action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Capture,
@@ -28,8 +30,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the starcode provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every starcode action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Capture,
@@ -38,6 +42,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Capture ---
 
 // TestCaptureAction_DryRun asserts Capture plans and narrates without executing.
 func TestCaptureAction_DryRun(t *testing.T) {
@@ -62,6 +68,8 @@ func TestCaptureAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable starcode action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

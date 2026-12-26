@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/file/gen"
 )
 
-// TestActionNames asserts every announced file action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced file action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Backup,
@@ -52,8 +54,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the file provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every file action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Backup,
@@ -87,6 +91,8 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+// --- Backup ---
+
 // TestBackupAction_DryRun asserts Backup plans and narrates without executing.
 func TestBackupAction_DryRun(t *testing.T) {
 
@@ -110,6 +116,8 @@ func TestBackupAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Copy ---
 
 // TestCopyAction_DryRun asserts Copy plans and narrates without executing.
 func TestCopyAction_DryRun(t *testing.T) {
@@ -135,6 +143,8 @@ func TestCopyAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Discover ---
+
 // TestDiscoverAction_DryRun asserts Discover plans and narrates without executing.
 func TestDiscoverAction_DryRun(t *testing.T) {
 
@@ -158,6 +168,8 @@ func TestDiscoverAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Exists ---
 
 // TestExistsAction_DryRun asserts Exists plans and narrates without executing.
 func TestExistsAction_DryRun(t *testing.T) {
@@ -183,6 +195,8 @@ func TestExistsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Find ---
+
 // TestFindAction_DryRun asserts Find plans and narrates without executing.
 func TestFindAction_DryRun(t *testing.T) {
 
@@ -206,6 +220,8 @@ func TestFindAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Glob ---
 
 // TestGlobAction_DryRun asserts Glob plans and narrates without executing.
 func TestGlobAction_DryRun(t *testing.T) {
@@ -231,6 +247,8 @@ func TestGlobAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- IsDir ---
+
 // TestIsDirAction_DryRun asserts IsDir plans and narrates without executing.
 func TestIsDirAction_DryRun(t *testing.T) {
 
@@ -254,6 +272,8 @@ func TestIsDirAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- IsFile ---
 
 // TestIsFileAction_DryRun asserts IsFile plans and narrates without executing.
 func TestIsFileAction_DryRun(t *testing.T) {
@@ -279,6 +299,8 @@ func TestIsFileAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Join ---
+
 // TestJoinAction_DryRun asserts Join plans and narrates without executing.
 func TestJoinAction_DryRun(t *testing.T) {
 
@@ -302,6 +324,8 @@ func TestJoinAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Link ---
 
 // TestLinkAction_DryRun asserts Link plans and narrates without executing.
 func TestLinkAction_DryRun(t *testing.T) {
@@ -327,6 +351,8 @@ func TestLinkAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Mkdir ---
+
 // TestMkdirAction_DryRun asserts Mkdir plans and narrates without executing.
 func TestMkdirAction_DryRun(t *testing.T) {
 
@@ -350,6 +376,8 @@ func TestMkdirAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Move ---
 
 // TestMoveAction_DryRun asserts Move plans and narrates without executing.
 func TestMoveAction_DryRun(t *testing.T) {
@@ -375,6 +403,8 @@ func TestMoveAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Name ---
+
 // TestNameAction_DryRun asserts Name plans and narrates without executing.
 func TestNameAction_DryRun(t *testing.T) {
 
@@ -398,6 +428,8 @@ func TestNameAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Observe ---
 
 // TestObserveAction_DryRun asserts Observe plans and narrates without executing.
 func TestObserveAction_DryRun(t *testing.T) {
@@ -423,6 +455,8 @@ func TestObserveAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Parent ---
+
 // TestParentAction_DryRun asserts Parent plans and narrates without executing.
 func TestParentAction_DryRun(t *testing.T) {
 
@@ -446,6 +480,8 @@ func TestParentAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- ReadBytes ---
 
 // TestReadBytesAction_DryRun asserts ReadBytes plans and narrates without executing.
 func TestReadBytesAction_DryRun(t *testing.T) {
@@ -471,6 +507,8 @@ func TestReadBytesAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- ReadText ---
+
 // TestReadTextAction_DryRun asserts ReadText plans and narrates without executing.
 func TestReadTextAction_DryRun(t *testing.T) {
 
@@ -494,6 +532,8 @@ func TestReadTextAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Remove ---
 
 // TestRemoveAction_DryRun asserts Remove plans and narrates without executing.
 func TestRemoveAction_DryRun(t *testing.T) {
@@ -519,6 +559,8 @@ func TestRemoveAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- RemoveAll ---
+
 // TestRemoveAllAction_DryRun asserts RemoveAll plans and narrates without executing.
 func TestRemoveAllAction_DryRun(t *testing.T) {
 
@@ -542,6 +584,8 @@ func TestRemoveAllAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Resolve ---
 
 // TestResolveAction_DryRun asserts Resolve plans and narrates without executing.
 func TestResolveAction_DryRun(t *testing.T) {
@@ -567,6 +611,8 @@ func TestResolveAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Root ---
+
 // TestRootAction_DryRun asserts Root plans and narrates without executing.
 func TestRootAction_DryRun(t *testing.T) {
 
@@ -590,6 +636,8 @@ func TestRootAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- WalkTree ---
 
 // TestWalkTreeAction_DryRun asserts WalkTree plans and narrates without executing.
 func TestWalkTreeAction_DryRun(t *testing.T) {
@@ -615,6 +663,14 @@ func TestWalkTreeAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestWalkTreeAction_CompensableInterface asserts WalkTree satisfies op.CompensableAction.
+func TestWalkTreeAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.WalkTree)
+}
+
+// --- WriteBytes ---
+
 // TestWriteBytesAction_DryRun asserts WriteBytes plans and narrates without executing.
 func TestWriteBytesAction_DryRun(t *testing.T) {
 
@@ -638,6 +694,8 @@ func TestWriteBytesAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- WriteFile ---
 
 // TestWriteFileAction_DryRun asserts WriteFile plans and narrates without executing.
 func TestWriteFileAction_DryRun(t *testing.T) {
@@ -663,6 +721,8 @@ func TestWriteFileAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- WriteText ---
+
 // TestWriteTextAction_DryRun asserts WriteText plans and narrates without executing.
 func TestWriteTextAction_DryRun(t *testing.T) {
 
@@ -687,11 +747,7 @@ func TestWriteTextAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestWalkTreeAction_CompensableInterface asserts WalkTree satisfies op.CompensableAction.
-func TestWalkTreeAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.WalkTree)
-}
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable file action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

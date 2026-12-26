@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced starindex action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced starindex action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.IndexFiles,
@@ -28,8 +30,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the starindex provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every starindex action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.IndexFiles,
@@ -38,6 +42,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- IndexFiles ---
 
 // TestIndexFilesAction_DryRun asserts IndexFiles plans and narrates without executing.
 func TestIndexFilesAction_DryRun(t *testing.T) {
@@ -62,6 +68,8 @@ func TestIndexFilesAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable starindex action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

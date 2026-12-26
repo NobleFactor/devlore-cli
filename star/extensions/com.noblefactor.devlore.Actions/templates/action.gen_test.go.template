@@ -16,8 +16,10 @@ import (
 {{- end}}
 )
 
-// TestActionNames asserts every announced {{.provider}} action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced {{.provider}} action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 {{- range .methods}}
@@ -32,8 +34,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the {{.provider}} provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every {{.provider}} action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 {{- range .methods}}
@@ -46,6 +50,8 @@ func TestRegister(t *testing.T) {
 }
 
 {{range .methods}}
+// --- {{.name}} ---
+
 // Test{{.name}}Action_DryRun asserts {{.name}} plans and narrates without executing.
 func Test{{.name}}Action_DryRun(t *testing.T) {
 
@@ -69,14 +75,15 @@ func Test{{.name}}Action_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
-{{end}}
-{{range .methods}}{{if .compensable}}
+{{if .compensable}}
 // Test{{.name}}Action_CompensableInterface asserts {{.name}} satisfies op.CompensableAction.
 func Test{{.name}}Action_CompensableInterface(t *testing.T) {
 
 	_ = getCompensable(t, provider.{{.name}})
 }
 {{end}}{{end}}
+// --- CompensableActions ---
+
 // TestCompensableActions_UndoNil asserts every compensable {{.provider}} action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {
 

@@ -12,9 +12,11 @@ import (
 	provider "github.com/NobleFactor/devlore-cli/pkg/op/provider/file"
 )
 
-// init announces the Regular resource to the receiver registry, with the discovery function that
-// turns an identity into one. Registration happens on import.
+// init announces the Regular resource to the receiver registry.
+//
+// The announcement holds the function that turns an identity into a resource. It happens on import.
 func init() {
+
 	op.AnnounceResource(
 		reflect.TypeFor[provider.Regular](),
 		func(runtimeEnvironment *op.RuntimeEnvironment, identity any) (op.Resource, error) {

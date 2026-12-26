@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/template/gen"
 )
 
-// TestActionNames asserts every announced template action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced template action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.RenderBytes,
@@ -29,8 +31,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the template provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every template action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.RenderBytes,
@@ -40,6 +44,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- RenderBytes ---
 
 // TestRenderBytesAction_DryRun asserts RenderBytes plans and narrates without executing.
 func TestRenderBytesAction_DryRun(t *testing.T) {
@@ -65,6 +71,8 @@ func TestRenderBytesAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- RenderText ---
+
 // TestRenderTextAction_DryRun asserts RenderText plans and narrates without executing.
 func TestRenderTextAction_DryRun(t *testing.T) {
 
@@ -88,6 +96,8 @@ func TestRenderTextAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable template action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

@@ -12,10 +12,12 @@ import (
 	provider "github.com/NobleFactor/devlore-cli/pkg/op/provider/template"
 )
 
-// init announces the template provider to the receiver registry, with its flags, its constructor and
-// the metadata of every method it offers. Registration happens on import, which is why a provider is reached
-// by a blank import of its gen package.
+// init announces the template provider to the receiver registry.
+//
+// The announcement holds the provider's flags, its constructor and the metadata of every method that it offers. It
+// happens on import, so a blank import of a provider's gen package makes that provider available.
 func init() {
+
 	op.AnnounceProvider(reflect.TypeFor[provider.Provider](),
 		op.NewProviderFlags(op.SurfaceScript|op.SurfaceWorkflow, op.PlacementQualified),
 		func(ctx *op.RuntimeEnvironment) (any, error) { return provider.NewProvider(ctx), nil },

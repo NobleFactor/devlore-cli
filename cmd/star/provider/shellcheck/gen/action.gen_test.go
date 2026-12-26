@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced shellcheck action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced shellcheck action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Complexity,
@@ -31,8 +33,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the shellcheck provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every shellcheck action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Complexity,
@@ -44,6 +48,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Complexity ---
 
 // TestComplexityAction_DryRun asserts Complexity plans and narrates without executing.
 func TestComplexityAction_DryRun(t *testing.T) {
@@ -69,6 +75,8 @@ func TestComplexityAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Format ---
+
 // TestFormatAction_DryRun asserts Format plans and narrates without executing.
 func TestFormatAction_DryRun(t *testing.T) {
 
@@ -92,6 +100,8 @@ func TestFormatAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Lint ---
 
 // TestLintAction_DryRun asserts Lint plans and narrates without executing.
 func TestLintAction_DryRun(t *testing.T) {
@@ -117,6 +127,8 @@ func TestLintAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Parse ---
+
 // TestParseAction_DryRun asserts Parse plans and narrates without executing.
 func TestParseAction_DryRun(t *testing.T) {
 
@@ -140,6 +152,8 @@ func TestParseAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable shellcheck action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

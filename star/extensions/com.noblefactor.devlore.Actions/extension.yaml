@@ -12,22 +12,10 @@ commands:
       - name: source
         help: The provider's Go package, slash-separated as Go writes it; the generated files land inside it, under gen/ and at its root
     flags:
-      - name: package
+      - name: imports
         type: string
         default: ""
-        help: Override the Go package name for generated files
-      - name: methods
-        type: string
-        default: ""
-        help: Comma-separated list of methods to include (default all public)
-      - name: templates
-        type: string
-        default: ""
-        help: "Comma-separated templates (default: auto-detected from provider announcements)"
-      - name: extra-attrs
-        type: string
-        default: ""
-        help: Comma-separated extra attribute names from companion query files
+        help: "Write the folders of the packages that the provider needs from its own module to this file (default: none)"
 
   - name: devlore.actions.validate
     help: Validate Starlark API contract against resource provider source

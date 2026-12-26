@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced lint action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced lint action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.EnsureTools,
@@ -32,8 +34,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the lint provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every lint action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.EnsureTools,
@@ -46,6 +50,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- EnsureTools ---
 
 // TestEnsureToolsAction_DryRun asserts EnsureTools plans and narrates without executing.
 func TestEnsureToolsAction_DryRun(t *testing.T) {
@@ -71,6 +77,8 @@ func TestEnsureToolsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Go ---
+
 // TestGoAction_DryRun asserts Go plans and narrates without executing.
 func TestGoAction_DryRun(t *testing.T) {
 
@@ -94,6 +102,8 @@ func TestGoAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Markdown ---
 
 // TestMarkdownAction_DryRun asserts Markdown plans and narrates without executing.
 func TestMarkdownAction_DryRun(t *testing.T) {
@@ -119,6 +129,8 @@ func TestMarkdownAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Shell ---
+
 // TestShellAction_DryRun asserts Shell plans and narrates without executing.
 func TestShellAction_DryRun(t *testing.T) {
 
@@ -143,6 +155,8 @@ func TestShellAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Starlark ---
+
 // TestStarlarkAction_DryRun asserts Starlark plans and narrates without executing.
 func TestStarlarkAction_DryRun(t *testing.T) {
 
@@ -166,6 +180,8 @@ func TestStarlarkAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable lint action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {
