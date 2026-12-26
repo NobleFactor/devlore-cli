@@ -3,8 +3,9 @@
 
 // Command devlore-inventory links the packages that announce themselves to the engine into a program.
 //
-// It scans Go code for calls to op.AnnounceProvider and op.AnnounceResource, and writes a file of blank imports, one
-// for each package with such a call. A program that uses pkg/op imports the package of that file.
+// It scans Go code for calls to op.AnnounceProvider and op.AnnounceResource, by any name that a file gives to pkg/op,
+// and writes a file of blank imports, one for each package with such a call. A program that uses pkg/op imports the
+// package of that file.
 //
 // Usage:
 //
@@ -20,9 +21,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -44,7 +48,12 @@ func main() {
 	module := os.Args[2]
 	roots := os.Args[3:]
 
-	packages := findAnnouncingPackages(roots)
+	packages, err := findAnnouncingPackages(roots, output, module+"/pkg/op")
+	if err != nil {
+		//nolint:gosec // G705: terminal text output; no HTML sink.
+		fmt.Fprintf(os.Stderr, "scan for op.Announce*() call sites: %v\n", err)
+		os.Exit(65) // EX_DATAERR
+	}
 	if len(packages) == 0 {
 		fmt.Fprintf(os.Stderr, "no op.Announce*() call sites found\n")
 		os.Exit(66) // EX_NOINPUT
@@ -75,96 +84,144 @@ func main() {
 
 // region HELPER FUNCTIONS
 
-// containsOpAnnounce reports whether a file calls one of the functions that announce a package.
+// announces reports whether a file uses one of the functions that announce a package.
+//
+// A file can import pkg/op by another name, or with a dot, which puts the functions into the file's own scope.
 //
 // Parameters:
-//   - `f`: the parsed file.
+//   - `file`: the parsed file.
+//   - `framework`: the import path of pkg/op.
 //
 // Returns:
-//   - `bool`: true when it has such a call.
-func containsOpAnnounce(f *ast.File) bool {
+//   - `bool`: true when it does.
+func announces(file *ast.File, framework string) bool {
+
+	names := map[string]bool{}
+	for _, spec := range file.Imports {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || imported != framework {
+			continue
+		}
+		name := path.Base(framework)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		names[name] = true
+	}
 
 	found := false
-	ast.Inspect(f, func(n ast.Node) bool {
-		if found {
-			return false
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.Ident:
+			found = found || names["."] && announceSelectors[node.Name]
+		case *ast.SelectorExpr:
+			qualifier, ok := node.X.(*ast.Ident)
+			found = found || ok && names[qualifier.Name] && announceSelectors[node.Sel.Name]
 		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		ident, ok := sel.X.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		if ident.Name == "op" && announceSelectors[sel.Sel.Name] {
-			found = true
-		}
-		return true
+		return !found
 	})
 	return found
 }
 
-// findAnnouncingPackages lists the folders whose Go code announces a package, tests left out.
+// findAnnouncingPackages lists the folders whose Go code announces a package.
+//
+// It doesn't read the inventory that it's for. That has blank imports alone, and a merge can leave a conflict in it.
 //
 // Parameters:
 //   - `roots`: the folders to search, with all that is below them.
+//   - `output`: the inventory's file.
+//   - `framework`: the import path of pkg/op, which declares the functions that announce.
 //
 // Returns:
 //   - `[]string`: each folder once, sorted.
-func findAnnouncingPackages(roots []string) []string {
+//   - `error`: a folder or a file that can't be read, or a syntax error, with its place.
+func findAnnouncingPackages(roots []string, output, framework string) ([]string, error) {
 
-	seen := map[string]bool{}
-	fset := token.NewFileSet()
-
+	var folders []string
 	for _, root := range roots {
-		// The walk skips what it can't read, so its error is always nil. gosec's G703 is about the path, which is an
-		// argument of this local tool.
-		//nolint:errcheck,gosec // diagnose-ignored-error: skipped; see docs/architecture/2.8-eventing-infrastructure.md
-		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			//nolint:nilerr // the walker skips unreadable entries by design; nothing to propagate.
-			if err != nil || d.IsDir() {
-				return nil
+		names, err := goFiles(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if name == filepath.Clean(output) {
+				continue
 			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
+			file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return nil, err
 			}
-
-			f, parseErr := parser.ParseFile(fset, path, nil, 0)
-			if parseErr != nil {
-				//nolint:nilerr // unparsable files are skipped by design; the inventory covers what parses.
-				return nil
+			if announces(file, framework) && !isLeftOver(name) {
+				folders = append(folders, filepath.Dir(name))
 			}
-
-			if containsOpAnnounce(f) {
-				seen[filepath.Dir(path)] = true
-			}
-			return nil
-		})
+		}
 	}
 
-	dirs := make([]string, 0, len(seen))
-	for dir := range seen {
-		dirs = append(dirs, dir)
+	slices.Sort(folders)
+	return slices.Compact(folders), nil
+}
+
+// goFiles lists the files from which Go builds the packages in a folder and in all folders below it.
+//
+// As Go does, it leaves out tests, testdata, and each name that begins with a dot or an underscore.
+//
+// Parameters:
+//   - `root`: the folder.
+//
+// Returns:
+//   - `[]string`: the files' paths, which begin with the folder's.
+//   - `error`: a folder that can't be read.
+func goFiles(root string) ([]string, error) {
+
+	var names []string
+	//nolint:gosec // G703: repo path from the local tool's argv.
+	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		ignored := name != root && (entry.Name() == "testdata" || strings.ContainsRune("._", rune(entry.Name()[0])))
+		if ignored && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if !ignored && !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			names = append(names, name)
+		}
+		return nil
+	})
+	return names, err
+}
+
+// isLeftOver reports whether a file is what star generated for a provider that is gone.
+//
+// star deletes such a file. But that takes a star, and none can be built that still imports the file's package.
+//
+// Parameters:
+//   - `name`: a file that announces a package.
+//
+// Returns:
+//   - `bool`: true for generated code in a folder called gen, when nobody wrote Go code in the folder above it.
+func isLeftOver(name string) bool {
+
+	folder := filepath.Dir(name)
+	if filepath.Base(folder) != "gen" || !strings.HasSuffix(name, ".gen.go") {
+		return false
 	}
-	sort.Strings(dirs)
-	return dirs
+	sources, err := filepath.Glob(filepath.Join(filepath.Dir(folder), "*.go"))
+	return err == nil && !slices.ContainsFunc(sources, func(source string) bool {
+		return !strings.HasSuffix(source, ".gen.go") && !strings.HasSuffix(source, "_test.go")
+	})
 }
 
 // writeInventory writes the file of blank imports, with the header that `star lint copyright` asks for.
 //
 // Parameters:
-//   - `path`: the file to write.
+//   - `output`: the file to write.
 //   - `packageName`: the name of its package.
 //   - `imports`: the import paths, sorted.
 //
 // Returns:
 //   - `error`: why the file couldn't be written.
-func writeInventory(path, packageName string, imports []string) error {
+func writeInventory(output, packageName string, imports []string) error {
 
 	var b strings.Builder
 
@@ -184,7 +241,7 @@ func writeInventory(path, packageName string, imports []string) error {
 	b.WriteString(")\n")
 
 	//nolint:gosec // G306: the generated inventory document is shared content (0o644).
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return os.WriteFile(output, []byte(b.String()), 0o644)
 }
 
 // endregion

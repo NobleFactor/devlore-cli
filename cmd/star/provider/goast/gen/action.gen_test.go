@@ -24,8 +24,10 @@ func TestActionNames(t *testing.T) {
 		provider.Composites,
 		provider.ConstGroups,
 		provider.Deps,
+		provider.EmbeddedTypes,
 		provider.Format,
 		provider.Funcs,
+		provider.GeneratedMark,
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
@@ -33,9 +35,11 @@ func TestActionNames(t *testing.T) {
 		provider.Render,
 		provider.ReturnString,
 		provider.ReturnStrings,
+		provider.Signature,
 		provider.SortDeclarations,
 		provider.Structs,
 		provider.TypeDoc,
+		provider.Types,
 	}
 	for _, name := range names {
 		a := getAction(t, name)
@@ -55,8 +59,10 @@ func TestRegister(t *testing.T) {
 		provider.Composites,
 		provider.ConstGroups,
 		provider.Deps,
+		provider.EmbeddedTypes,
 		provider.Format,
 		provider.Funcs,
+		provider.GeneratedMark,
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
@@ -64,9 +70,11 @@ func TestRegister(t *testing.T) {
 		provider.Render,
 		provider.ReturnString,
 		provider.ReturnStrings,
+		provider.Signature,
 		provider.SortDeclarations,
 		provider.Structs,
 		provider.TypeDoc,
+		provider.Types,
 	}
 	for _, name := range expected {
 		_ = getAction(t, name)
@@ -217,6 +225,30 @@ func TestDepsAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestEmbeddedTypesAction_DryRun asserts EmbeddedTypes plans and narrates without executing.
+func TestEmbeddedTypesAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.EmbeddedTypes)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.EmbeddedTypes)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
 // TestFormatAction_DryRun asserts Format plans and narrates without executing.
 func TestFormatAction_DryRun(t *testing.T) {
 
@@ -260,6 +292,30 @@ func TestFuncsAction_DryRun(t *testing.T) {
 	}
 
 	wantSubstring := "[dry-run] " + string(provider.Funcs)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
+// TestGeneratedMarkAction_DryRun asserts GeneratedMark plans and narrates without executing.
+func TestGeneratedMarkAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.GeneratedMark)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.GeneratedMark)
 	if !strings.Contains(buf.String(), wantSubstring) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
@@ -433,6 +489,30 @@ func TestReturnStringsAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestSignatureAction_DryRun asserts Signature plans and narrates without executing.
+func TestSignatureAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.Signature)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.Signature)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
 // TestSortDeclarationsAction_DryRun asserts SortDeclarations plans and narrates without executing.
 func TestSortDeclarationsAction_DryRun(t *testing.T) {
 
@@ -500,6 +580,30 @@ func TestTypeDocAction_DryRun(t *testing.T) {
 	}
 
 	wantSubstring := "[dry-run] " + string(provider.TypeDoc)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
+// TestTypesAction_DryRun asserts Types plans and narrates without executing.
+func TestTypesAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.Types)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.Types)
 	if !strings.Contains(buf.String(), wantSubstring) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}

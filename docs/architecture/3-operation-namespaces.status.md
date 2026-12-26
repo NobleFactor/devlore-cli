@@ -16,12 +16,12 @@ This page records which parts of [action namespaces](3-operation-namespaces.md) 
 | Part | State |
 | --- | --- |
 | A provider announces its surfaces, its placement and what each method takes and claims | Built |
-| Two files of blank imports, the inventory, link every announced provider into the programs | Built |
+| Two files of blank imports, the inventory, link every announced provider into the programs | Built. Since [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006), a file can import `pkg/op` by any name |
 | Each action's name is a constant that the compiler checks | Built |
 | An action that a run can undo takes the activation record first, and so does its companion | Built. `star` checks it, and `op.NewMethod` checks it again |
-| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the names, and a test the Go types |
+| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the types that the package declares, and a test the Go types of every announced method |
 | Scripts and workflows call an announced method by the names in the document | Built |
-| make generates the code of what changed, and `star` deletes files that a provider no longer needs | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
+| make generates the code of what changed. `star` deletes its files that a provider no longer needs, and all of them when a package has lost both its provider and its resources | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
 
 <a id="document-discrepancies"></a>
 

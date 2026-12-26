@@ -4,6 +4,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +15,8 @@ import (
 )
 
 var (
-	// alwaysRuns matches a line of a recipe that make runs in a dry run too: one with a plus sign, or a call of make.
-	alwaysRuns = regexp.MustCompile(`^[@-]*\+|\$[({]MAKE[)}]`)
+	// alwaysRuns matches a recipe that make runs in a dry run too: one that starts with a plus sign, or calls make.
+	alwaysRuns = regexp.MustCompile(`^[ \t@-]*\+|\$[({]MAKE[)}]`)
 
 	// internalTargets are the targets that only the Makefile's own rules ask for, so nobody has to find them.
 	internalTargets = []string{
@@ -23,14 +24,17 @@ var (
 		"ci-only", "committed-code", "committed-files", "host-build", "other-star",
 	}
 
+	// makeCall matches a command that runs make for some targets, and does nothing else.
+	makeCall = regexp.MustCompile(`^\$[({]MAKE[)}]( [\w=-]+)+$`)
+
 	// makefilePath is the repository's Makefile.
 	makefilePath = filepath.Join("..", "..", "Makefile")
 
-	// makeCall matches a line of a recipe that runs make for some targets, and does nothing else.
-	makeCall = regexp.MustCompile(`^\$\(MAKE\)( [\w=-]+)+$`)
-
 	// manualPath is the Makefile's manual, which `make help-full` shows.
 	manualPath = filepath.Join("..", "..", "docs", "devlore-cli.1")
+
+	// recipeLine matches the line before a recipe in make's list of its rules, and captures the recipe's first line.
+	recipeLine = regexp.MustCompile(`^# {2}recipe to execute \(from .*, line (\d+)\):$`)
 
 	// ruleLine matches the first line of a rule. It captures the rule's targets, and all that follows their colon.
 	ruleLine = regexp.MustCompile(`^(\w[\w./%-]*(?: [\w./%-]+)*|\$\(\w+\)):(.*)$`)
@@ -38,6 +42,60 @@ var (
 	// variableLine matches the definition of a variable that someone can give, and captures its name.
 	variableLine = regexp.MustCompile(`^(\w+) \?=`)
 )
+
+// region HELPER FUNCTIONS
+
+// dryRunCommands lists the commands that make runs even in a dry run, the calls of make itself left out.
+//
+// make runs a recipe that starts with a plus sign, or that calls make. Because the Makefile has .ONESHELL, it runs all
+// of that recipe, whatever else is in it.
+//
+// Parameters:
+//   - `t`: the test, which stops when make fails, or has no recipe.
+//   - `folder`: the folder of a Makefile with .ONESHELL and a target `help`.
+//
+// Returns:
+//   - `[]string`: each command after its recipe's first line, as `line 12: touch file`.
+func dryRunCommands(t *testing.T, folder string) []string {
+
+	t.Helper()
+
+	// make knows best where a recipe ends. A blank line, for one, doesn't end it.
+	recipes := map[string][]string{}
+	recipe, continued := "", false
+	for line := range strings.Lines(runMake(t, folder, "--dry-run", "--print-data-base", "help")) {
+		line = strings.TrimRight(line, "\r\n")
+		command, found := strings.CutPrefix(line, "\t")
+		match := recipeLine.FindStringSubmatch(line)
+		switch {
+		case recipe != "" && continued:
+			recipes[recipe][len(recipes[recipe])-1] += "\n" + line
+		case match != nil: // Each target of a rule shows the recipe again.
+			recipe, recipes[match[1]] = match[1], nil
+		case recipe != "" && found:
+			recipes[recipe] = append(recipes[recipe], command)
+		default:
+			recipe = ""
+		}
+		continued = strings.HasSuffix(line, `\`)
+	}
+	if len(recipes) == 0 {
+		t.Fatalf("make shows no recipe of the Makefile in %s", folder)
+	}
+
+	var run []string
+	for _, line := range slices.Sorted(maps.Keys(recipes)) {
+		if !alwaysRuns.MatchString(strings.Join(recipes[line], "\n")) {
+			continue
+		}
+		for _, command := range recipes[line] {
+			if !makeCall.MatchString(command) && !strings.HasPrefix(command, "#") {
+				run = append(run, "line "+line+": "+command)
+			}
+		}
+	}
+	return run
+}
 
 // helpEntries lists the targets that `make help` shows.
 //
@@ -50,23 +108,9 @@ func helpEntries(t *testing.T) []string {
 
 	t.Helper()
 
-	// GNU make is gmake on a Mac, whose own make is too old for this Makefile.
-	program, err := exec.LookPath("gmake")
-	if err != nil {
-		program = "make"
-	}
-	help := exec.CommandContext(t.Context(), program, "--directory", filepath.Dir(makefilePath), "--silent", "help")
-	// The make that runs this test has options of its own, and they aren't for this one.
-	help.Env = append(os.Environ(), "MAKEFLAGS=")
-	var problems, output strings.Builder
-	help.Stderr, help.Stdout = &problems, &output
-	if err := help.Run(); err != nil {
-		t.Fatalf("%s: %v\n%s", help, err, &problems)
-	}
-
 	var entries []string
 	heading := ""
-	for line := range strings.Lines(output.String()) {
+	for line := range strings.Lines(runMake(t, filepath.Dir(makefilePath), "help")) {
 		line = strings.TrimRight(line, "\r\n")
 		if entry, found := strings.CutPrefix(line, "  "); found {
 			target, _, _ := strings.Cut(entry, " ")
@@ -158,32 +202,123 @@ func publicTargets(t *testing.T) []string {
 	return targets
 }
 
+// runMake runs make in a folder.
+//
+// Parameters:
+//   - `t`: the test, which stops when make fails.
+//   - `folder`: the Makefile's folder.
+//   - `arguments`: make's options and targets.
+//
+// Returns:
+//   - `string`: what make and its commands print, without their messages.
+func runMake(t *testing.T, folder string, arguments ...string) string {
+
+	t.Helper()
+
+	// GNU make is gmake on a Mac, whose own make is too old for this Makefile.
+	program, err := exec.LookPath("gmake")
+	if err != nil {
+		program = "make"
+	}
+	arguments = append([]string{"--directory", folder, "--no-print-directory"}, arguments...)
+	command := exec.CommandContext(t.Context(), program, arguments...)
+	// The make that runs this test has options of its own, and they aren't for this one. In C, make speaks English.
+	command.Env = append(os.Environ(), "MAKEFLAGS=", "LC_ALL=C")
+	var problems, output strings.Builder
+	command.Stderr, command.Stdout = &problems, &output
+	if err := command.Run(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, &problems)
+	}
+	return output.String()
+}
+
+// endregion
+
 // --- Dry run ---
+
+// TestDryRun_FindsEachCommand proves that dryRunCommands lists what a dry run runs, and nothing else.
+//
+// Each command of this Makefile leaves a file when make runs it.
+func TestDryRun_FindsEachCommand(t *testing.T) {
+
+	const makefile = `SHELL := bash
+.ONESHELL:
+help:
+all: after-blank after-comment continued later-plus plain plus safe
+after-blank:
+	$(MAKE) help
+
+	touch after-blank
+after-comment:
+	${MAKE} help
+# This comment is the Makefile's.
+	touch after-comment
+continued:
+	touch \
+		continued
+	$(MAKE) help
+later-plus:
+	touch later-plus
+	+touch later-plus
+plain:
+	touch plain
+plus:
+	  @+touch plus
+safe:
+	# This comment is the shell's.
+	$(MAKE) help
+`
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "Makefile"), []byte(makefile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := dryRunCommands(t, folder)
+	want := []string{
+		"line 10: touch after-comment", "line 14: touch \\\n\t\tcontinued", "line 23:   @+touch plus",
+		"line 6: touch after-blank",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("a dry run runs\n%q, want\n%q", got, want)
+	}
+
+	runMake(t, folder, "--dry-run", "all")
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	if want := []string{"Makefile", "after-blank", "after-comment", "continued", "plus"}; !slices.Equal(left, want) {
+		t.Errorf("a dry run left %v, want %v", left, want)
+	}
+}
 
 // TestDryRun_RunsNoCommand proves that `make --dry-run` changes nothing.
 //
-// Even then, make runs a line that starts with a plus sign, or that calls make. The Makefile has .ONESHELL, so all the
-// other lines of that recipe run with it: such a recipe may call make, and do nothing else.
+// A recipe that calls make may do nothing else, because a dry run runs all of it. That of dist goes through several
+// such recipes. The last command that it shows would write a file with the version in its name.
 func TestDryRun_RunsNoCommand(t *testing.T) {
 
-	recipes := map[string][]string{}
-	rule := ""
-	for _, line := range linesOf(t, makefilePath) {
-		if command, found := strings.CutPrefix(line, "\t"); found {
-			recipes[rule] = append(recipes[rule], command)
-		} else {
-			rule = line
-		}
+	folder := filepath.Dir(makefilePath)
+	for _, command := range dryRunCommands(t, folder) {
+		t.Errorf("a dry run runs a command of the Makefile, %s: give that command a target of its own", command)
+	}
+	if t.Failed() {
+		return // The dry run of dist could run that command, in this checkout.
 	}
 
-	for rule, commands := range recipes {
-		if !slices.ContainsFunc(commands, alwaysRuns.MatchString) {
-			continue
-		}
-		for _, command := range commands {
-			if !makeCall.MatchString(command) && !strings.HasPrefix(command, "#") {
-				t.Errorf("a dry run of the rule %q runs %q: give that command a target of its own", rule, command)
-			}
+	const version = "0.0.0-dry-run-of-dist"
+	output := runMake(t, folder, "--dry-run", "dist", "VERSION="+version)
+	if want := ">devlore-cli_" + version + "_checksums.txt"; !strings.Contains(output, want) {
+		t.Errorf("the dry run of dist doesn't show the command that writes the checksums, with %s:\n%s", want, output)
+	}
+	for _, place := range []string{"", "build", "dist"} {
+		written, err := filepath.Glob(filepath.Join(folder, place, "*"+version+"*"))
+		if err != nil || len(written) > 0 {
+			t.Errorf("the dry run of dist wrote %v (%v)", written, err)
 		}
 	}
 }

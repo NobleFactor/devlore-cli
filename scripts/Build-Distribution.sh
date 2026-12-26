@@ -191,10 +191,12 @@ for platform in "${platforms[@]}"; do
         listed="$(unzip -Z1 "dist/${archive}")"
     fi
 
-    # The archive holds the products and the tracked extensions, and nothing else.
+    # The archive holds the products and the tracked extensions, and nothing else. comm lists what is missing and, after
+    # a tab, what doesn't belong there. Not every system has a diff.
     expected="$(printf '%s\n' "${binaries[@]}" "${extensions}" | LC_ALL=C sort)"
     found="$(grep -v '/$' <<<"${listed}" | LC_ALL=C sort)"
-    diff --unified --label expected --label found <(echo "${expected}") <(echo "${found}") >&2 ||
-        error $EX_SOFTWARE "dist/${archive} doesn't hold exactly the products and star's extensions"
+    wrong="$(LC_ALL=C comm -3 <(echo "${expected}") <(echo "${found}"))"
+    [[ -z "${wrong}" ]] ||
+        error $EX_SOFTWARE "dist/${archive} lacks these files or, after a tab, has them besides:"$'\n'"${wrong}"
     rm -rf "${stage}"
 done

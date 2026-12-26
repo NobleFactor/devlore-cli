@@ -113,8 +113,10 @@ PRODUCTS := lore star writ
 TOOLS := devlore-docs devlore-test
 HOST_COPIES := lore writ
 
-# Compares what a command prints with what it should print: <command> | $(COMPARE) <(echo '<expected>') -
-COMPARE := diff --unified --label expected --label found
+# Fails unless a command ends well and prints what it should: $(call expect,<what it tells>,<expected>,<command>)
+# The shell compares, because Fedora's container has no diff, and Alpine's diff takes other options.
+expect = found="$$($(3))"; [[ "$$found" == '$(2)' ]] || \
+	{ echo "ERROR: $(1): expected '$(2)', found '$$found'" >&2; exit 1; }
 
 ## TARGETS
 
@@ -177,9 +179,9 @@ $(PLATFORM_BUILDS): products/%: generate
 build: $(PLATFORM_BUILDS) ## Build every product for PLATFORM (default: this machine), the tools and the CLI reference
 	$(HOST_GO) build $(LDFLAGS) -o build/ $(addprefix ./cmd/,$(TOOLS) $(HOST_COPIES))
 	build/devlore-docs$(HOST_GOEXE) --output-dir=docs/cli --version=$(VERSION)
-	build/writ$(HOST_GOEXE) version --short --output value | $(COMPARE) <(echo '$(VERSION)') -
-	$(if $(CHANNEL),build/writ$(HOST_GOEXE) version --output 'template={{.channel}} {{.prerelease}}{{"\n"}}' | \
-		$(COMPARE) <(echo '$(CHANNEL) $(or $(PRERELEASE),false)') -)
+	$(call expect,the version of build/writ,$(VERSION),build/writ$(HOST_GOEXE) version --short --output value)
+	$(if $(CHANNEL),$(call expect,the channel of build/writ,$(CHANNEL) $(or $(PRERELEASE),false),\
+		build/writ$(HOST_GOEXE) version --output 'template={{.channel}} {{.prerelease}}'))
 
 host-build:
 	$(MAKE) build PLATFORM=host
@@ -245,7 +247,7 @@ lint-all: golangci-lint-pinned ## Run golangci-lint under every supported GOOS
 	GOOS=windows golangci-lint run
 
 golangci-lint-pinned: ## Verify the pinned golangci-lint is the one on PATH
-	golangci-lint version --short | $(COMPARE) <(echo '$(GOLANGCI_LINT_VERSION:v%=%)') -
+	$(call expect,the version of golangci-lint,$(GOLANGCI_LINT_VERSION:v%=%),golangci-lint version --short)
 
 lint: golangci-lint-pinned | $(STAR_RULE) ## Run golangci-lint through star, as CI does
 	"$(STAR)" lint go ./...
@@ -258,7 +260,8 @@ starlark-lint: | $(STAR_RULE) ## Lint star's own scripts through star, as CI doe
 
 # gocyclo can't name its version, but Go writes the module's into each program.
 gocyclo-pinned: ## Verify the pinned gocyclo is the one on PATH
-	go version -m "$$(type -P gocyclo)" | awk '$$1 == "mod" { print $$3 }' | $(COMPARE) <(echo '$(GOCYCLO_VERSION)') -
+	$(call expect,the version of gocyclo,$(GOCYCLO_VERSION),\
+		go version -m "$$(type -P gocyclo)" | awk '$$1 == "mod" { print $$3 }')
 
 complexity: gocyclo-pinned ## Check cyclomatic complexity (max 20)
 	gocyclo -over 20 -ignore '_test\.go$$' .
@@ -295,8 +298,8 @@ committed-files:
 	echo "Comparing what git holds with what the build wrote"
 	go mod tidy -diff
 	git --no-pager diff --exit-code -- '*.gen.go' '*.gen_test.go'
-	git ls-files --others -- 'cmd/*.gen.go' 'cmd/*.gen_test.go' 'pkg/*.gen.go' 'pkg/*.gen_test.go' | \
-		diff --unified --label committed --label 'missing from git' /dev/null -
+	$(call expect,generated files that git lacks,,\
+		git ls-files --others -- 'cmd/*.gen.go' 'cmd/*.gen_test.go' 'pkg/*.gen.go' 'pkg/*.gen_test.go')
 	./scripts/Test-GuideFrontmatter.sh
 
 test-release: ## Check that a rerun of a release run produces the release the first run made
@@ -353,10 +356,12 @@ dist-clean: ## Remove distribution archives
 
 ##@ Code generation
 
-# Every folder with a provider.go, or with only a resource.go, as mem has. star can't generate the code of elevator,
-# whose compensation takes no activation record.
-PROVIDERS := $(filter-out $(P)/elevator,$(patsubst %/,%,$(sort $(dir \
-	$(wildcard $(P)/*/provider.go $(P)/*/resource.go $(SP)/*/provider.go $(SP)/*/resource.go)))))
+# Every folder with a provider.go, or with only a resource.go, as mem has. One with generated code alone has lost its
+# provider, and star deletes that code. star can't generate the code of elevator, whose compensation takes no activation
+# record.
+PROVIDER_FILES := provider.go resource.go *.gen.go *.gen_test.go gen/*.gen.go gen/*.gen_test.go
+PROVIDERS := $(filter-out $(P)/elevator,$(sort $(patsubst %/gen,%,$(patsubst %/,%,$(dir \
+	$(wildcard $(PROVIDER_FILES:%=$(P)/*/%) $(PROVIDER_FILES:%=$(SP)/*/%)))))))
 NO_PROVIDERS := $(filter-out $(PROVIDERS),$(patsubst %/.,%,$(wildcard $(P)/*/. $(SP)/*/.)))
 
 # What decides a provider's code: its Go files, those that star generates included, and its folders, whose time shows
@@ -371,7 +376,7 @@ inputs = $(foreach folder,$(call folders,$(1)),$(folder)/. $(wildcard $(folder)/
 
 # star writes a provider's files, and then this makes its record in build/generated. So a run that stops halfway
 # leaves no record, and the next one generates that provider again. XDG_DATA_HOME names a folder that doesn't exist,
-# which hides the commands installed for you: loading them makes each run take five times as long.
+# which hides the commands installed for you: loading them can make each run take over four times as long.
 GENERATED := $(PROVIDERS:%=build/generated/%)
 .SECONDEXPANSION:
 $(GENERATED): build/generated/%: $$(call inputs,$$*) $(GENERATOR) go.mod build/generated/star

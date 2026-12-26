@@ -61,7 +61,7 @@ func (p *Provider) CompensatePull(
 These rules hold for every provider:
 
 1. The struct embeds `op.ProviderBase`. Its constructor, `NewProvider`, takes the `*op.RuntimeEnvironment`, which a method finds with `p.RuntimeEnvironment()`.
-2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, because neither the engine nor a caller has one to give. `star` refuses each one that the package's own files name, and a test finds the others by their Go types.
+2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, or a pointer, a list, a map or a channel of them, or a type that embeds one, because neither the engine nor a caller has one to give. `star` refuses each one that it finds through the package's own types, and a test finds the others by their Go types.
 3. An action that a run can undo returns a receipt. The engine undoes it through the compensating action that the receipt names, as the methods of `file` do when they share `CompensateFileMutation`. Otherwise it calls `Compensate<Method>`.
 4. A resource type embeds `op.ResourceBase` and has a constructor that takes the runtime environment, as [resource registration](4.3-resource-registration.md) explains. A package that has only resources, such as `mem`, needs no provider.
 
@@ -79,9 +79,9 @@ These rules hold for every provider:
 | `action_names.gen.go` | A constant for each action's name, such as `docker.Pull` for `docker.pull`, so that the compiler checks the names. Only a provider that reaches workflows has it |
 | `gen/*.gen_test.go` | Tests that the announcement has every method, on each surface that the provider reaches |
 
-`star` deletes a file of its own that the package no longer needs. It knows its files by the line that it puts into each, so the files of other generators stay.
+These names are `star`'s, so it overwrites whatever has one. It deletes a file of its own that the package no longer needs, and all of them when the package has neither a provider nor a resource any more. It knows its files by the comment before the `package` line, which names their generator, so files of other generators and handwritten ones stay. At a syntax error in a handwritten file of the package, `star` names the place, and changes nothing.
 
-Then make runs `cmd/devlore-inventory`. It scans the Go code for announcements, and writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
+Then make runs `cmd/devlore-inventory`. It scans the Go code for the two functions that announce, `op.AnnounceProvider` and `op.AnnounceResource`, by any name that a file gives to `pkg/op`. It stops at a syntax error, so that no package gets lost without a word. It leaves out a package with nothing but generated code, because that code doesn't build without a provider. It writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
 
 `star` contains the code that it generates, so a change can leave a tree whose `star` doesn't build. `make star-lkg` saves one that works as the last known good `star`. It generates the code from then on, and a broken tree can't strand that code. `make help-full` says when make generates the code of a provider again.
 

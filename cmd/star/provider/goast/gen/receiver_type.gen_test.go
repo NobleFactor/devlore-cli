@@ -156,8 +156,10 @@ func TestReceiverType_Methods(t *testing.T) {
 		"Composites",
 		"ConstGroups",
 		"Deps",
+		"EmbeddedTypes",
 		"Format",
 		"Funcs",
+		"GeneratedMark",
 		"LoadSourceFile",
 		"Methods",
 		"Metrics",
@@ -165,9 +167,11 @@ func TestReceiverType_Methods(t *testing.T) {
 		"Render",
 		"ReturnString",
 		"ReturnStrings",
+		"Signature",
 		"SortDeclarations",
 		"Structs",
 		"TypeDoc",
+		"Types",
 	}
 
 	var got []string

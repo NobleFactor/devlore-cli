@@ -22,7 +22,7 @@ documents:
 
 # Plan: the Makefile installs no tools, and runs commands
 
-Two pull requests carry out this plan. The first, [#1282](https://github.com/NobleFactor/devlore-cli/pull/1282), rewrote the Makefile, and broke how it generates code. The second [repairs that](#the-repair). It also shows every target in `make help`, and keeps the manual in step with the Makefile. Together they take the Makefile from 1,028 lines to 419, and move two programs out of its recipes. [Section 6](#milestones) says what the plan still needs.
+Two pull requests carry out this plan. The first, [#1282](https://github.com/NobleFactor/devlore-cli/pull/1282), rewrote the Makefile, and broke how it generates code. The second [repairs that](#the-repair). It also shows every target in `make help`, and keeps the manual in step with the Makefile. Together they take the Makefile from 1,028 lines to 424, and move two programs out of its recipes. [Section 6](#milestones) says what the plan still needs.
 
 ## Issue 1006
 
@@ -63,7 +63,7 @@ The issue proposed a `tool` directive in `go.mod` for `gocyclo`. That isn't need
 | 11 | The checks use this tree's own star, even when there is a saved one. Whenever make uses another star, it says so | `build/star.lkg` took star's place whenever the file existed, without a word, so the checks could pass on code that another star had generated |
 | 12 | `make dist` makes the checksums after the archives, and `make check` tests after the gate, under `-j` too | Nothing said that one comes after the other |
 | 13 | The Makefile has no `verify-ldflags` and no `build-all`, and it drops two tools and nine variables. `make docs` generates the reference once | Nothing uses them. `verify-ldflags` checked the settings of GoReleaser, which nothing runs |
-| 14 | A comment says why, and not what happened when | The Makefile had 383 lines of comments, and has 91 |
+| 14 | A comment says why, and not what happened when | The Makefile had 383 lines of comments, and has 93 |
 | 15 | The manual, `docs/devlore-cli.1`, is in `mdoc`, and has every target and variable | It left out 7 targets and 3 variables |
 | 16 | What takes a program of its own is a [script](#scripts) | Two recipes held one |
 
@@ -100,18 +100,22 @@ The repair also does this:
 
 1. It brings `make star-lkg` back, which #1282 removed. [Action namespaces](../../architecture/3-operation-namespaces.md#step-2--make-generate) and [the projected provider API](../../architecture/3.2-projected-provider-api.md#consumers) both pin code generation to a last known good star, so that a broken tree can't strand the generated files.
 2. A star that someone names with `STAR` does all the work of that make, lint included. Its path can have a space in it.
-3. When a provider no longer needs a generated file, star deletes it. That includes flow's `module.gen_test.go`, which star stopped writing in [#697](https://github.com/NobleFactor/devlore-cli/pull/697). star knows its own files by the line that it puts into each, and deletes no others.
-4. No method asks its caller for a `context.Context`. star refuses one in any parameter, by any name that the files of the package give it. It also refuses a type that it can't read, such as one in parentheses. The same holds for the methods of a resource, and of a type that a provider returns. A method takes the activation record instead, which has the context, and which `pkg/op` fills in.
-5. A test looks for a context among the Go types of every parameter that the engine announces. star goes by names, so one from another package can hide a context from it.
-6. Whatever name a file gives the types of `pkg/op`, star knows them. It looked for the letters `op.ProviderBase`, so it refused a provider that imports the package by another name.
-7. When an action and another part of a provider's package have the same name, star gives that name. Before, it failed on the text of that message.
-8. While it generates code, star leaves out the commands of the user's own. On a Mac that has the organization's commands, all 30 providers take 4 seconds without them, and 22 with them.
-9. The Makefile finds a package that has only a resource by its `resource.go`. It named `mem`, the only one, by hand, so it would have left out the next one without a word.
-10. Asked for the code of a folder that star can't generate code for, make says why. This covers `elevator`, and any folder that has neither a provider nor a resource.
-11. A build on Windows uses the committed code, and says so, because star isn't reliable there. The quality gate, on Linux, proves that the committed code is what star generates.
-12. `make checksums` lists only the archives. Run twice, it listed the file of its first run.
-13. The inventory's files say which program writes them, `devlore-inventory`. They named one that doesn't exist.
-14. A dry run, `make -n`, changes nothing. Under `.ONESHELL`, make runs a whole recipe in a dry run when one line of it calls make, so a preview of `make dist-all` replaced the archives. A recipe that calls make does nothing else, and a test keeps it that way.
+3. When a provider no longer needs a generated file, star deletes it. That includes flow's `module.gen_test.go`, which star stopped writing in [#697](https://github.com/NobleFactor/devlore-cli/pull/697). star knows its own files by the comment before the `package` line, and deletes no others.
+4. When a package has neither a provider nor a resource any more, star deletes all of its files there. make finds such a package by the files that star generated, and the inventory leaves out one that has nothing else.
+5. No method asks its caller for a `context.Context`, or for a pointer, a list, a map or a channel of them, or for a type that embeds one. star refuses such a parameter, whatever name the files of the package give it. The same holds for the methods of a resource, and of a type that a provider returns. A method takes the activation record instead, which has the context, and which `pkg/op` fills in.
+6. A test looks for a context in the Go types of every parameter that the engine announces. star reads only the files in the provider's own folder, so a type from another package can hide a context from it.
+7. The generator reads types with Go's own parser, through four functions that star's provider `goast` gains: `types`, `signature`, `embedded_types` and `generated_mark`. So a comment, parentheses, an alias or a package in a folder below the provider changes nothing.
+8. At a syntax error in a provider's Go file, star names the place, and changes nothing. Before, it left that file out, and generated the code of the rest.
+9. Whatever name a file gives the types of `pkg/op`, star knows them. It looked for the letters `op.ProviderBase`, so it refused a provider that imports the package by another name.
+10. The same goes for the inventory's program, which looked for the letters `op.AnnounceProvider`. It left out a package that imports `pkg/op` by another name, and one with a syntax error, without a word. It stops at the error.
+11. When an action and another part of a provider's package have the same name, star gives that name. Before, it failed on the text of that message.
+12. While it generates code, star leaves out the commands of the user's own. On a Mac that has the organization's commands, all 30 providers take 4 seconds without them, and 17 with them.
+13. The Makefile finds a package that has only a resource by its `resource.go`. It named `mem`, the only one, by hand, so it would have left out the next one without a word.
+14. Asked for the code of a folder that star can't generate code for, make says why. This covers `elevator`, and any folder that has neither a provider nor a resource.
+15. A build on Windows uses the committed code, and says so, because star isn't reliable there. The quality gate, on Linux, proves that the committed code is what star generates.
+16. `make checksums` lists only the archives. Run twice, it listed the file of its first run.
+17. The inventory's files say which program writes them, `devlore-inventory`. They named one that doesn't exist.
+18. A dry run, `make -n`, changes nothing. Under `.ONESHELL`, make runs a whole recipe in a dry run when one line of it calls make, so a preview of `make dist-all` replaced the archives. A recipe that calls make does nothing else. A test asks make for its recipes to check that, and tries a dry run of `make dist`.
 
 <a id="help-and-manual"></a>
 
@@ -142,7 +146,7 @@ These programs were in recipes, and are in `scripts/`:
 | `Show-MakeHelp.awk` | Prints the help | `help-short` |
 | `Build-Distribution.sh` | Builds the archives of a release | `dist-all` |
 
-`Build-Distribution.sh` has copies of the functions that it uses from the organization's Bash helper, made by hand. [The plan of #1037](../chore/1037-install-sh-embeds-declare.md) settled that for `install.sh` and two other scripts. The helper itself needs bash 5.3, and macOS ships 3.2.
+`Build-Distribution.sh` has copies of the functions that it uses from the organization's Bash helper, made by hand. [The plan of #1037](../chore/1037-install-sh-embeds-declare.md) settled that for `install.sh` and two other scripts. The job that builds a release doesn't fetch the helper, which also needs bash 5.3, and macOS ships 3.2.
 
 <a id="checks"></a>
 
@@ -164,18 +168,19 @@ These programs were in recipes, and are in `scripts/`:
 
 1. `make check` passes on macOS, with a saved star in place that always fails, so no check uses it. `make test-race` and `make test-scenario` pass there too.
 2. The gate passes with another star, too. That one generates the code of all 30 providers and runs star's three lint checks, and nothing runs this tree's own, which always fails there.
-3. The first build generates the code of 30 providers, and the second and the third of none. After an edit to one of 242 Go files, make generates the code of its provider alone. After one to any of the generator's 21 files, and after the generator has lost one, it generates the code of all.
+3. The first build generates the code of 30 providers, and the second and the third of none. After an edit to one of 244 Go files, make generates the code of its provider alone. After one to any of the generator's 23 files, and after the generator has lost one, it generates the code of all.
 4. Each case of [the table](#code-generation) ran in copies of develop, with all three Makefiles.
 5. When someone really deletes each of the 159 files, `make generate` brings 146 back. For the other 13 it stops with an error, because star needs them to build or start. With a saved star, all of them come back, even after someone deletes them all at once.
-6. These pass too: all the generated files spoiled, the installed star named with `STAR`, `-j8`, a folder with a space in its name, a star with one in its path, and `GOOS=windows` on a Mac. Several targets at once, such as `make -j8 star generate`, build star once. A build and a release pass with the bash, `awk`, `diff` and `sed` that macOS ships.
-7. The gate's comparison fails for stale code in a commit, for a generated file that git doesn't have, and for one that git ignores.
-8. With an extra method in 29 providers, all three Makefiles give the same code in 159 files, byte for byte. Three more files differ on purpose: both inventories name another program, and flow has no `module.gen_test.go`.
-9. The archives of all six platforms have the same bytes with the Makefile of #1282 and with this one.
-10. Every target that neither CI nor `make check` runs works in a copy of develop. A dry run of each target changes no file: in a fresh checkout, after star has generated the code, and after the generator has changed.
-11. With one fault at a time put back, the tests fail, as they should. That covers 15 faults in the Makefile, its help and its manual, and 18 in star's generator.
-12. When all 61 files that import `pkg/op` for the providers give it another name, star generates the same code.
-13. When `writ`, `golangci-lint` or `gocyclo` has the right version and its query ends with an error, the check of that version fails.
-14. Windows has less proof. The tests of star's generator pass there, on small samples. No build or scenario there generates code.
+6. These pass too: all the generated files spoiled, `-j8`, a folder with a space in its name, a star with one in its path, and `GOOS=windows` on a Mac. Several targets at once, such as `make -j8 star generate`, build star once. A build and a release pass with the bash, `awk` and `sed` that macOS ships, and without a `diff`, which Fedora's and Rocky Linux's containers lack.
+7. A star from before the repair can't generate the code. It names the function that it lacks, and changes no file.
+8. The gate's comparison fails for stale code in a commit, for a generated file that git doesn't have, and for one that git ignores.
+9. With an extra method in 29 providers, all three Makefiles give the same code in 155 files, byte for byte. Seven more differ on purpose: both inventories name another program, flow has no `module.gen_test.go`, and the four files of star's provider `goast` cover its four added functions.
+10. The archives of all six platforms have the same bytes with the Makefile of #1282 and with this one.
+11. Every target that neither CI nor `make check` runs works in a copy of develop. A dry run of each target changes no file: in a fresh checkout, after star has generated the code, and after the generator has changed.
+12. With one fault at a time put back, the tests fail, as they should. That covers 17 faults in the Makefile, its help and its manual, and 53 in star's generator, its Go reader, the inventories' program and the test for contexts.
+13. When all 61 files that import `pkg/op` for the providers give it another name, star generates the same code.
+14. When `writ`, `golangci-lint` or `gocyclo` has the right version and its query ends with an error, the check of that version fails.
+15. Windows has less proof. The tests of star's generator pass there, on small samples. No build or scenario there generates code.
 
 <a id="milestones"></a>
 

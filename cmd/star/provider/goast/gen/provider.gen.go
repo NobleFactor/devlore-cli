@@ -26,8 +26,10 @@ func init() {
 			"Composites":       {ParameterNames: []string{"scope", "type_name?"}},
 			"ConstGroups":      {ParameterNames: []string{"path", "type_name?"}},
 			"Deps":             {ParameterNames: []string{"path"}},
+			"EmbeddedTypes":    {ParameterNames: []string{"path", "name"}},
 			"Format":           {ParameterNames: []string{"code"}},
 			"Funcs":            {ParameterNames: []string{"path", "name?"}},
+			"GeneratedMark":    {ParameterNames: []string{"path"}},
 			"LoadSourceFile":   {ParameterNames: []string{"path"}},
 			"Methods":          {ParameterNames: []string{"path", "name?", "receiver_type?", "returns?"}},
 			"Metrics":          {ParameterNames: []string{"path"}},
@@ -35,8 +37,10 @@ func init() {
 			"Render":           {ParameterNames: []string{"template", "data"}},
 			"ReturnString":     {ParameterNames: []string{"scope"}},
 			"ReturnStrings":    {ParameterNames: []string{"scope"}},
+			"Signature":        {ParameterNames: []string{"path", "name"}},
 			"SortDeclarations": {ParameterNames: []string{"path", "scope", "order"}},
 			"Structs":          {ParameterNames: []string{"path"}},
 			"TypeDoc":          {ParameterNames: []string{"path", "name?"}},
+			"Types":            {ParameterNames: []string{"path"}},
 		})
 }

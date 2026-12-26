@@ -23,15 +23,17 @@ The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only 
 
 ## Code generation
 
-`make generate` runs `star` for each provider that changed, then writes the inventory. Every build and every test does this first. A provider has changed when one of its Go files has, when `star`'s generator has, or when another `star` generated its code last. The Makefile finds a provider by its `provider.go`, and a package that has only resources, such as `mem`, by its `resource.go`.
+`make generate` runs `star` for each provider that changed, then writes the inventory. Every build and every test does this first. A provider has changed when one of its Go files, `star`'s generator or `go.mod` has, or when another `star` generated its code last. The Makefile finds a provider by its `provider.go`, and a package that has only resources, such as `mem`, by its `resource.go`. It finds one that has lost both by the code that `star` generated for it.
 
 `make pkg/op/provider/<name>` generates the code of one provider, and `make cmd/star/provider/<name>` that of one of `star`'s own.
 
-`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns. `star` deletes a file of its own that the package no longer needs, and leaves the files of other generators alone.
+`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns. `star` deletes a file of its own that the package no longer needs, and all of them when the package has neither a provider nor a resource any more. It knows its own files by the comment before the `package` line, so it deletes nothing that you or another generator wrote.
 
-`star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. Then another `star` has to generate the code:
+`star` reads the Go files in the provider's folder, except for the tests, and none in the folders below it. At a syntax error in a file that you wrote, it names the place, and changes nothing.
 
-- The one that you installed, with `make generate STAR=$HOME/.local/bin/star`.
+`star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. It also happens when a merge leaves a conflict in generated code. Then another `star` has to generate the code:
+
+- The one that you installed, with `make generate STAR=$HOME/.local/bin/star`. It can be too old for this tree's generator. Then its error names the function that it lacks, and `star self upgrade` installs a newer release, if there is one.
 - One that you saved earlier, with `make star-lkg`, after `make check` had passed. make uses it from then on, and says so, until you delete `build/star.lkg`.
 
 On Windows, `make generate` writes only the inventory, because `star` isn't reliable there. A build there uses the committed code.
@@ -48,10 +50,12 @@ A script and a workflow both get every announced method, unless [a directive of 
 
 An action that a run can undo returns a receipt, and `Compensate<Method>` undoes it. Both take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it.
 
-The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. Two checks find such a parameter:
+The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. The same goes for a pointer, a list, a map or a channel of contexts, and for a type that embeds one. Two checks find such a parameter:
 
-1. `star` refuses it, by any name that the package's own files give it. It also refuses a type that it can't read, which is one in parentheses, or a struct without a name.
-2. `make test` fails for one that `star` can't see, because its name comes from another package. A test looks at the Go type of each parameter that the engine announces.
+1. `star` refuses it, whatever name the package's own files give it.
+2. `make test` fails for one that `star` can't see, because its type comes from another package. A test looks at the Go type of each parameter that the engine announces.
+
+A struct can have a context in one of its fields, because whoever calls the method can leave the field out.
 
 The same rules hold for the methods of a type that a method returns, and for the methods of a resource.
 
