@@ -3,7 +3,7 @@ title: "Lane 18: the catalog and the ledger described -- what each holds, when t
 issue: https://github.com/NobleFactor/devlore-cli/issues/906
 status: complete
 created: 2026-09-22
-updated: 2026-11-15
+updated: 2026-12-24
 documents:
   - kind: "Design"
     path: "docs/architecture/4-resource-management.md"
@@ -32,11 +32,9 @@ status file carries the row, and the section reads true against `resource_catalo
 
 ## Goals
 
-- [ ] A reader of `4-resource-management.md` can answer, without opening the code: what the catalog holds and how
-      an entry arrives; what the ledger is and when it is written; what the etag/digest ladder is and where each
-      side applies it; what a receipt's ledger fields mean and what an empty digest means.
-- [ ] The word "ledger" names one thing in the document: the record. The catalog's storage is "the entries".
-- [ ] `4-resource-management.status.md` records the revision; `make check` green.
+- [x] A reader of `4-resource-management.md` can answer, without opening the code: what the catalog holds and how an entry arrives; what the ledger is and when it is written; what the etag/digest ladder is and where each side applies it; what a receipt's ledger fields mean and what an empty digest means.
+- [x] The word "ledger" names one thing in the document: the record. The catalog's storage is "the entries".
+- [x] `4-resource-management.status.md` records the revision; `make check` green. [#912](https://github.com/NobleFactor/devlore-cli/pull/912) records all three.
 
 ## Current State
 

@@ -321,6 +321,14 @@ func TestCLI_UnknownOutputFormat(t *testing.T) {
 	assertExit(t, 64, code)
 }
 
+// TestCLI_UnknownConfigKey pins the code for data that the program can't use, EX_DATAERR, which a script tells apart
+// from a general failure.
+func TestCLI_UnknownConfigKey(t *testing.T) {
+	_, stderr, code := run("config", "get", "no-such-key")
+	assertExit(t, 65, code)
+	assertContains(t, stderr, "no-such-key")
+}
+
 // --- Shared commands ---
 
 // TestCLI_Version pins the version as a result rather than text (#795): the default rendering is json, it

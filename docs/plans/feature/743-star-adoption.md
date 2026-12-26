@@ -3,7 +3,7 @@ title: "star: the root becomes the shared one, the dead cli package goes, and te
 issue: https://github.com/NobleFactor/devlore-cli/issues/743
 status: complete
 created: 2026-09-01
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # Plan: `star` adopts the output convention
@@ -367,8 +367,9 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 13 — no `fmt.Print`/`os.Stdout` in `cmd/star` non-test (grep) — phase 4
 - [x] 14 — LKG removed, `star` builds from source, `make regenerate` no diff (build)
 - [x] 15 — the installed `star` runs a command end to end (smoke)
-- [ ] 16 — the suite passes on **all five platforms**: darwin-arm64 locally; **checked here when every
-      `test (…)` leg is green** — no scenario touches `star`, so the unit legs are the evidence
+- [x] 16 — the suite passes on **all five platforms**: darwin-arm64 locally, and every check of [#783](https://github.com/NobleFactor/devlore-cli/pull/783), all 12, before it merged on 2026-09-03
+
+**Since this plan:** [#776](https://github.com/NobleFactor/devlore-cli/issues/776) renamed `TestRoot_EverySubcommandAcceptsTheCommonSet` to `TestRoot_KeepsTheOutputConvention`, and two scenarios run `star` itself, `TestSelfInstallScenario` and, since 2026-12-24, `TestCommandLineScenario`.
 
 ## Related Documents
 
@@ -385,8 +386,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 
 ## Open Questions
 
-- [ ] `star docs starlark` — the json-always default renders prose as a quoted string. Exception, or
-      `-o value` is the answer and the docs say so? Logged on #740.
+- [x] `star docs starlark` — the json-always default renders prose as a quoted string. Exception, or is another rendering the answer? No exception: [#826](https://github.com/NobleFactor/devlore-cli/issues/826) gave the suite `--output terminal` to read a document with, and `--output markdown` for its source.
 - [ ] A command a script invokes through the `commands` provider gets no result back — the contract
       carries an error alone. Should a nested invocation's result return to the calling script, as a
       Starlark value?

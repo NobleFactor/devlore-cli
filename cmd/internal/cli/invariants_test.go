@@ -5,46 +5,44 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
 
-// inScopeDirs are the packages the convention governs: the shared package and the four programs
-// (10-command-line-interface.md §2). The developer tools -- devlore-docs, devlore-index,
-// devlore-inventory -- are not yet in scope and join the walk when they join the suite.
-func inScopeDirs(t *testing.T) []string {
-	t.Helper()
-	root := filepath.Join("..", "..", "..")
-	var dirs []string
-	for _, dir := range []string{"cmd/internal/cli", "cmd/devlore-test", "cmd/lore", "cmd/star", "cmd/writ"} {
-		dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
-	}
-	return dirs
-}
+// repositoryRoot is the repository's root, as the tests of this package reach it.
+var repositoryRoot = filepath.Join("..", "..", "..")
 
-// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture has six writes and two reads,
-// and the walk reports the six by line.
+// inScopeDirs are the packages the convention governs, as paths from the repository's root: the shared package and the
+// four programs (10-command-line-interface.md §2). The developer tools -- devlore-docs, devlore-index,
+// devlore-inventory -- are not yet in scope and join the walk when they join the suite.
+var inScopeDirs = []string{"cmd/internal/cli", "cmd/devlore-test", "cmd/lore", "cmd/star", "cmd/writ"}
+
+// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: each file of the fixture numbers its writes in comments,
+// and the walk reports those lines, each once, and no other.
 func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 
-	violations, err := NoDirectStdout(filepath.Join("testdata", "direct_stdout"))
+	directory := filepath.Join("testdata", "direct_stdout")
+	want := numberedLines(t, directory)
+	if len(want) != 25 {
+		t.Fatalf("the fixture numbers %d mentions, want 25", len(want))
+	}
+
+	violations, err := NoDirectStdout(directory, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 6 {
-		t.Fatalf("expected 6 writes reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
-	}
-	for _, unwanted := range []string{"Fd()", "Stat()", "Stderr"} {
-		for _, v := range violations {
-			if strings.Contains(v, unwanted) {
-				t.Errorf("a read or a stderr write was reported: %s", v)
-			}
-		}
+	if got := reportedLines(violations); !slices.Equal(got, want) {
+		t.Errorf("reported lines %v, want %v:\n%s", got, want, strings.Join(violations, "\n"))
 	}
 }
 
@@ -54,7 +52,7 @@ func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 // turns it green.
 func TestNoDirectStdout_InScope(t *testing.T) {
 
-	violations, err := NoDirectStdout(inScopeDirs(t)...)
+	violations, err := NoDirectStdout(repositoryRoot, inScopeDirs...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,23 +61,36 @@ func TestNoDirectStdout_InScope(t *testing.T) {
 	}
 }
 
-// TestNoPrivatePipeline_IsRedOnTheFixture shows the walk can fail.
+// TestNoPrivatePipeline_IsRedOnTheFixture shows the walk can fail, in whatever folder an importer is, and that an
+// exemption is one path: a longer path that ends the same is reported, and so is a package below the shared one.
 func TestNoPrivatePipeline_IsRedOnTheFixture(t *testing.T) {
 
-	violations, err := NoPrivatePipeline(filepath.Join("testdata", "private_pipeline"))
+	root := filepath.Join("testdata", "private_pipeline")
+	violations, err := NoPrivatePipeline(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 1 {
-		t.Fatalf("expected the one import reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
+
+	var got []string
+	for _, violation := range violations {
+		file, _, _ := strings.Cut(filepath.ToSlash(violation), ".go:")
+		got = append(got, strings.TrimPrefix(file, filepath.ToSlash(root)+"/"))
+	}
+	want := []string{
+		"bad", "cmd/internal/cli/nested/output", "pkg/op/other", "schema/schema", "tools/cmd/internal/cli/output",
+		"tools/pkg/op/runtime_environment",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("reported %v, want %v", got, want)
 	}
 }
 
 // TestNoPrivatePipeline_InScope is invariant 3's source half over the real tree: only cmd/internal/cli
-// imports pkg/result.
+// imports pkg/result. It walks the whole repository, because a library that rendered a result would bypass
+// the convention for every program that calls it.
 func TestNoPrivatePipeline_InScope(t *testing.T) {
 
-	violations, err := NoPrivatePipeline(inScopeDirs(t)...)
+	violations, err := NoPrivatePipeline(repositoryRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +228,63 @@ func TestRunInteractive_HandsOverWithATerminal(t *testing.T) {
 	if child.Stdout != os.Stdout || child.Stdin != os.Stdin {
 		t.Error("the child did not receive the process's terminal")
 	}
+}
+
+// numberedLines returns the lines that a fixture numbers in a comment, in the order of the walk.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `directory`: the fixture's directory, read with every directory below it.
+//
+// Returns:
+//   - `[]string`: each line, as `file:line`.
+func numberedLines(t *testing.T, directory string) []string {
+
+	t.Helper()
+
+	var lines []string
+	numbered := regexp.MustCompile(`// \d+(:|$)`)
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// A Windows checkout may have rewritten the fixture's line endings.
+		text := strings.ReplaceAll(string(source), "\r\n", "\n")
+		for i, line := range strings.Split(text, "\n") {
+			if numbered.MatchString(line) {
+				lines = append(lines, fmt.Sprintf("%s:%d", path, i+1))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return lines
+}
+
+// reportedLines returns the line of each violation, in the order of the walk.
+//
+// Parameters:
+//   - `violations`: the report, each entry `file:line:column: what`.
+//
+// Returns:
+//   - `[]string`: each line, as `file:line`.
+func reportedLines(violations []string) []string {
+
+	lines := make([]string, 0, len(violations))
+	for _, violation := range violations {
+		file, rest, _ := strings.Cut(violation, ".go:")
+		line, _, _ := strings.Cut(rest, ":")
+		lines = append(lines, file+".go:"+line)
+	}
+
+	return lines
 }
 
 // hasPrefix reports whether any line starts with the prefix.

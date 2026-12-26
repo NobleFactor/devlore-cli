@@ -3,7 +3,7 @@ title: "Lane 16: every program has a generated reference, and the build generate
 issue: https://github.com/NobleFactor/devlore-cli/issues/787
 status: complete
 created: 2026-09-21
-updated: 2026-09-21
+updated: 2026-12-24
 ---
 
 # Plan: Lane 16 of the command line schedule
@@ -33,8 +33,7 @@ extension install hooks, and the Starlark command registration), so the generato
       includes its Starlark extensions' commands, since they are embedded in the binary and load with the root.
 - [x] `make build` generates the reference for the host after it builds the tools, so a checkout that built has a
       current `docs/cli/`.
-- [x] A test asserts every in-scope program has a generated tree; `docs-publish.yaml` copies the two new trees
-      with the rest, by construction.
+- [x] A test asserts every in-scope program has a generated tree; `docs-publish.yaml` copies the two new trees with the rest, by construction. Since [#956](https://github.com/NobleFactor/devlore-cli/issues/956) it copies star's alone of the two, because `devlore-test` doesn't ship.
 
 ## Current State
 
@@ -108,7 +107,7 @@ Makefile's `build` and `docs` help lines say so too.
     |  star.NewRootCmd()          -> docs/cli/star/**      (bundled.FS: the full tree, extensions included)
     |  devloretest.NewRootCmd()   -> docs/cli/devlore-test/**
     v
-  docs-publish.yaml copies docs/cli/ whole
+  docs-publish.yaml copies the pages of writ, lore and star (#956)
 ```
 
 ## Implementation Phases
@@ -165,7 +164,7 @@ Makefile's `build` and `docs` help lines say so too.
       `stop` and again under `replace`; `upgrade` 0. `danoble-wd11-3.local`: the same `repo` steps; deploy under
       `--allow-dirty` (that machine's personal checkout is dirty): `stop` refuses one occupant, `replace` **66 links**;
       `upgrade` 0.
-- [ ] The owner's row: `writ deploy` or `writ upgrade` before the pull request opens.
+- The owner's row: nobody recorded a run of `writ deploy` or `writ upgrade` before the pull request opened. The Owner deployed a build that has this change on 2026-09-22, with `writ deploy common` ([the plan of #904](904-ledger-snapshot.md), phase 7).
 
 ### Phase 7: Closure
 

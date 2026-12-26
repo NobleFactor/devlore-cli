@@ -27,9 +27,18 @@ var CommonSetFlagNames = []string{"filter", "jq", "output", "store"}
 // `star devlore actions generate -o json` once meant a directory.
 var ReservedOutputFlagNames = []string{"filter", "format", "jq", "json", "output", "store"}
 
-// resultImportPath is the package only cmd/internal/cli may import: every rendering goes through
-// [BuildPipeline], so a second importer is a second convention.
+// resultImportPath is the package only [sharedPackage] may import: every rendering goes through [BuildPipeline], so a
+// second importer is a second convention.
 const resultImportPath = "github.com/NobleFactor/devlore-cli/pkg/result"
+
+// sharedPackage is where the programs' one rendering is built, as a path from the repository's root.
+const sharedPackage = "cmd/internal/cli"
+
+// runtimeResultFiles are the two importers of [resultImportPath] outside [sharedPackage] that are not a second
+// convention, as paths from the repository's root. They carry the runtime environment's own result channel, which the
+// control plane keeps for what a command it runs writes (2.7-control-plane.md). No program renders a command's result
+// through it.
+var runtimeResultFiles = []string{"pkg/op/runtime_environment.go", "pkg/process/runner.go"}
 
 // CheckNoOwnOutputFlag walks the command tree beneath root and reports three shapes: a subcommand that
 // defines a flag whose long name or shorthand an ancestor's persistent flags already carry -- cobra
@@ -227,59 +236,30 @@ func CheckGroupsTakeNoAction(root *cobra.Command) []string {
 	return violations
 }
 
-// NoDirectStdout parses every non-test Go file under the directories and reports each write to stdout that
-// bypasses the sink: `fmt.Print*`, `fmt.Fprint*` with `os.Stdout` as its writer, `os.Stdout.Write*`, the
-// `print` and `println` builtins, any statement that hands `os.Stdout` to something else -- which is how a
-// child process inherits the terminal -- and any call to `OutOrStdout`, which is the command's stdout under
-// another name and is how a hand-shaped write escaped this walk (#794). Reading `os.Stdout` -- `Fd()`,
-// `Stat()` -- is not a write and is not reported. Two functions are exempt and only two: [RunInteractive],
-// the seam every interactive child goes through, and [Emit], which calls `OutOrStdout` to build the pipeline
-// every result renders through (10-command-line-interface.md §5, §10).
+// NoPrivatePipeline parses every non-test Go file of a repository and reports each import of pkg/result outside
+// [sharedPackage]: [BuildPipeline] is the one way to a rendering, and a second importer is a second convention
+// (10-command-line-interface.md §14). [runtimeResultFiles] are exempt, and say why.
+//
+// It takes the root and not the directories, so that a package in a new place is read too. An exemption is one folder or
+// one file, by its path from the root: a path that only ends the same is reported.
 //
 // Parameters:
-//   - `dirs`: package directories to walk, recursively; `testdata` directories are skipped.
-//
-// Returns:
-//   - `[]string`: one line per write, as `file:line: what`.
-//   - `error`: a file that cannot be read or parsed.
-func NoDirectStdout(dirs ...string) ([]string, error) {
-
-	var violations []string
-	err := walkGoFiles(dirs, func(filename string, file *ast.File, fset *token.FileSet) {
-		exempt := exemptBodies(file)
-		ast.Inspect(file, func(node ast.Node) bool {
-			if exempt[node] {
-				return false
-			}
-			if what := stdoutWrite(node); what != "" {
-				violations = append(violations, fmt.Sprintf("%s: %s", fset.Position(node.Pos()), what))
-			}
-			return true
-		})
-	})
-
-	return violations, err
-}
-
-// NoPrivatePipeline parses every non-test Go file under the directories and reports each import of
-// pkg/result outside cmd/internal/cli: [BuildPipeline] is the one way to a rendering, and a second importer
-// is a second convention (10-command-line-interface.md §14).
-//
-// Parameters:
-//   - `dirs`: package directories to walk, recursively.
+//   - `root`: the repository's root.
 //
 // Returns:
 //   - `[]string`: one line per importer, as `file:line: imports pkg/result`.
 //   - `error`: a file that cannot be read or parsed.
-func NoPrivatePipeline(dirs ...string) ([]string, error) {
+func NoPrivatePipeline(root string) ([]string, error) {
 
 	var violations []string
-	err := walkGoFiles(dirs, func(filename string, file *ast.File, fset *token.FileSet) {
-		if file.Name.Name == "cli" && strings.Contains(filepath.ToSlash(filename), "cmd/internal/cli/") {
+	above := filepath.ToSlash(filepath.Clean(root)) + "/"
+	err := walkGoFiles([]string{root}, func(filename string, file *ast.File, fset *token.FileSet) {
+		name := strings.TrimPrefix(filepath.ToSlash(filename), above)
+		if inSharedPackage(root, filename) || slices.Contains(runtimeResultFiles, name) {
 			return
 		}
 		for _, imp := range file.Imports {
-			if path, err := strconv.Unquote(imp.Path.Value); err == nil && path == resultImportPath {
+			if importPath(imp) == resultImportPath {
 				violations = append(violations,
 					fmt.Sprintf("%s: imports pkg/result; render through cli.Emit", fset.Position(imp.Pos())))
 			}
@@ -289,99 +269,21 @@ func NoPrivatePipeline(dirs ...string) ([]string, error) {
 	return violations, err
 }
 
-// exemptBodies returns the function bodies this walk does not look inside.
-//
-// Two seams, and only these two: [RunInteractive] hands a child process the terminal, and [Emit] is the one
-// caller of `OutOrStdout`, because every result reaches stdout through the pipeline it builds
-// (10-command-line-interface.md §5, §10). Both live in package `cli`, so a function of either name anywhere
-// else is reported like any other.
+// inSharedPackage reports whether a file is in [sharedPackage]'s own folder. A folder below it is another package, and
+// so is one whose path only ends the same.
 //
 // Parameters:
-//   - `file`: the parsed file.
+//   - `root`: the repository's root.
+//   - `filename`: the file's path, below the root.
 //
 // Returns:
-//   - `map[ast.Node]bool`: the bodies to skip; empty for every file outside package `cli`.
-func exemptBodies(file *ast.File) map[ast.Node]bool {
-
-	exempt := map[ast.Node]bool{}
-
-	if file.Name.Name != "cli" {
-		return exempt
-	}
-
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		if fn.Name.Name == "RunInteractive" || fn.Name.Name == "Emit" {
-			exempt[fn.Body] = true
-		}
-	}
-
-	return exempt
+//   - `bool`: whether the file is part of the shared package.
+func inSharedPackage(root, filename string) bool {
+	return filepath.Dir(filename) == filepath.Join(root, filepath.FromSlash(sharedPackage))
 }
 
-// stdoutWrite classifies one AST node: the description of the write it is, or "" when it is not one.
-//
-// Parameters:
-//   - `node`: any node.
-//
-// Returns:
-//   - `string`: what was written and how, or "".
-func stdoutWrite(node ast.Node) string {
-
-	switch n := node.(type) {
-	case *ast.CallExpr:
-		return callWrite(n)
-	case *ast.AssignStmt:
-		for _, rhs := range n.Rhs {
-			if isOSStdout(rhs) {
-				return "os.Stdout is handed to something else; only RunInteractive may do that"
-			}
-		}
-	case *ast.KeyValueExpr:
-		if isOSStdout(n.Value) {
-			return "os.Stdout is handed to something else; only RunInteractive may do that"
-		}
-	}
-
-	return ""
-}
-
-// callWrite classifies a call: a print builtin, a fmt.Print*, a fmt.Fprint* aimed at os.Stdout, a method on
-// os.Stdout that writes, or a call to OutOrStdout, which is the command's stdout under another name.
-//
-// Parameters:
-//   - `call`: the call expression.
-//
-// Returns:
-//   - `string`: what was written and how, or "".
-func callWrite(call *ast.CallExpr) string {
-
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		if fun.Name == "print" || fun.Name == "println" {
-			return fun.Name + "() writes to stdout"
-		}
-	case *ast.SelectorExpr:
-		switch {
-		case isIdent(fun.X, "fmt") && strings.HasPrefix(fun.Sel.Name, "Print"):
-			return "fmt." + fun.Sel.Name + " writes to stdout"
-		case isIdent(fun.X, "fmt") && strings.HasPrefix(fun.Sel.Name, "Fprint") &&
-			len(call.Args) > 0 && isOSStdout(call.Args[0]):
-			return "fmt." + fun.Sel.Name + "(os.Stdout, ...) writes to stdout"
-		case isOSStdout(fun.X) && strings.HasPrefix(fun.Sel.Name, "Write"):
-			return "os.Stdout." + fun.Sel.Name + " writes to stdout"
-		case fun.Sel.Name == "OutOrStdout":
-			return "OutOrStdout() is stdout under another name; a result reaches it through cli.Emit"
-		}
-	}
-
-	return ""
-}
-
-// walkGoFiles parses every non-test, non-testdata Go file under the directories and calls fn on each.
+// walkGoFiles parses every non-test Go file under the directories and calls fn on each. It passes over the folders that
+// the go tool does (see [goToolSkips]).
 //
 // Parameters:
 //   - `dirs`: the roots to walk.
@@ -394,16 +296,12 @@ func walkGoFiles(dirs []string, fn func(filename string, file *ast.File, fset *t
 	fset := token.NewFileSet()
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
+			switch {
+			case err != nil:
 				return err
-			}
-			if entry.IsDir() {
-				if entry.Name() == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			case entry.IsDir() && path != dir && goToolSkips(entry.Name()):
+				return filepath.SkipDir
+			case entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go"):
 				return nil
 			}
 			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
@@ -421,14 +319,25 @@ func walkGoFiles(dirs []string, fn func(filename string, file *ast.File, fset *t
 	return nil
 }
 
-// isIdent reports whether the expression is the bare identifier.
-func isIdent(expr ast.Expr, name string) bool {
-	ident, ok := expr.(*ast.Ident)
-	return ok && ident.Name == name
+// goToolSkips reports whether the go tool passes over a folder of the name: `testdata`, or one that starts with a dot
+// or an underscore. No program is built from what is in it.
+func goToolSkips(name string) bool {
+	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-// isOSStdout reports whether the expression is the selector `os.Stdout`.
-func isOSStdout(expr ast.Expr) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
-	return ok && isIdent(sel.X, "os") && sel.Sel.Name == "Stdout"
+// importPath returns the path that an import names, without its quotes.
+//
+// Parameters:
+//   - `imp`: the import.
+//
+// Returns:
+//   - `string`: the path, or "" when it isn't a string, which the parser reports before any walk sees it.
+func importPath(imp *ast.ImportSpec) string {
+
+	path, err := strconv.Unquote(imp.Path.Value)
+	if err != nil {
+		return ""
+	}
+
+	return path
 }
