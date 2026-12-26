@@ -23,7 +23,7 @@ A provider is a Go package with a `Provider` struct. Each exported method of tha
 
 ## Code generation
 
-`make generate` runs `star` for every provider, then writes the inventory. Every build and every test does this first. The Makefile finds a provider by its `provider.go`. A package that has only a resource, such as `mem`, needs its folder in the `PROVIDERS` of the Makefile.
+`make generate` runs `star` for every provider, then writes the inventory. Every build and every test does this first. The Makefile finds a provider by its `provider.go`, and a package that has only a resource, such as `mem`, by its `resource.go`.
 
 `make pkg/op/provider/<name>` generates the code of one provider.
 

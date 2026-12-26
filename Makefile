@@ -424,10 +424,10 @@ dist-clean: ## Remove distribution archives
 
 ##@ Code generation
 
-# Every folder with a provider.go, and mem, which has only a resource. star can't generate code for elevator, whose
+# Every folder with a provider.go, or with only a resource.go, as mem has. star can't generate code for elevator, whose
 # compensation takes no activation record.
-PROVIDERS := $(P)/mem $(filter-out $(P)/elevator, \
-	$(patsubst %/provider.go,%,$(wildcard $(P)/*/provider.go $(SP)/*/provider.go)))
+PROVIDERS := $(filter-out $(P)/elevator,$(patsubst %/,%,$(sort $(dir \
+	$(wildcard $(P)/*/provider.go $(P)/*/resource.go $(SP)/*/provider.go $(SP)/*/resource.go)))))
 
 # star generates every provider's code, every time, because a file's age doesn't say whether its code is right: a run
 # can stop halfway, and a change to star or to its templates touches no provider. XDG_DATA_HOME names a folder that

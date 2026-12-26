@@ -56,7 +56,7 @@ The issue proposed a `tool` directive in `go.mod` for `gocyclo`. That isn't need
 | 8 | One rule generates every provider's code, every time | There were 30 rules, and a list of the 30. They went by the age of files, which doesn't say whether the code is right |
 | 9 | There is no target `regenerate` | `make generate` does what it did |
 | 10 | The gate compares only generated files with git, and asks `go mod tidy -diff` about `go.mod` | It failed on any edit that wasn't staged |
-| 11 | The checks always use this tree's own star. Everywhere else, make says so when it uses another | `build/star.lkg` took star's place whenever the file existed, without a word, so the checks could pass on code that another star had generated |
+| 11 | The checks use this tree's own star, even when there is a saved one. Whenever make uses another star, it says so | `build/star.lkg` took star's place whenever the file existed, without a word, so the checks could pass on code that another star had generated |
 | 12 | `make dist` makes the checksums after the archives, and `make check` tests after the gate, under `-j` too | Nothing said that one comes after the other |
 | 13 | The Makefile has no `verify-ldflags` and no `build-all`, and it drops two tools and nine variables. `make docs` generates the reference once | Nothing uses them. `verify-ldflags` checked the settings of GoReleaser, which nothing runs |
 | 14 | A comment says why, and not what happened when | The Makefile had 383 lines of comments, and has 79 |
@@ -88,6 +88,7 @@ The repair has one plain rule: star generates every provider's code, every time.
 3. While it generates code, star leaves out the commands of the user's own. On a Mac that has the organization's commands, `make generate` takes 4 seconds without them, and 22 with them.
 4. When an action and another part of a provider's package have the same name, star gives that name. Before, it failed on the text of that message.
 5. When a provider's method takes a `context.Context` first, star says that the method has to take the activation record, which has the context. `pkg/op` fills in that record, and nothing else.
+6. The Makefile finds a package that has only a resource by its `resource.go`. It named `mem`, the only one, by hand, so it would have left out the next one without a word.
 
 <a id="help-and-manual"></a>
 
