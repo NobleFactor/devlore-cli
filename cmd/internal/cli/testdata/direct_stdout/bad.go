@@ -42,5 +42,15 @@ func writes() {
 	case os.Stdout: // a comparison: not reported
 	}
 	_ = io.MultiWriter(os.Stdout) == nil // 11: a comparison whose operand hands the stream on
+	_ = io.Writer(os.Stdout) == out      // a comparison that converts the stream: not reported
+	switch out {
+	case (io.Writer)(os.Stdout), sink(os.Stdout), interface{ io.Writer }(os.Stdout): // conversions: not reported
+	}
+
+	show := fmt.Println // 12: a function that writes later
+	show("a result")
+	destination := command.OutOrStdout // 13: the same, for the command's stdout
+	fmt.Fprintln(destination(), "a result")
+
 	fmt.Fprintln(os.Stderr, "narration") // stderr: not reported
 }

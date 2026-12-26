@@ -277,13 +277,22 @@ func TestWrapLong_AnOverLongStructureLineHangsUnderItsColumn(t *testing.T) {
 }
 
 // TestWrapLong_ACommandNeverBreaks: a reader copies an indented line that runs the program, so it stays whole at any
-// width, with the variables it sets and its comment. A line that only mentions the program wraps like any other.
+// width, with the variables it sets and its comment. A line that only mentions the program wraps like any other, and so
+// does a row of two columns, even one that starts with the program's name.
 func TestWrapLong_ACommandNeverBreaks(t *testing.T) {
 
 	for _, line := range []string{
 		"  probe completion bash > /etc/bash_completion.d/probe",
 		"  PROBE_VERSION=<tag> PROBE_HOME=/opt/probe probe self upgrade",
+		"  PROBE_VERSION=<release tag> probe self upgrade --yes",
 		"  probe self uninstall --force    # skip the confirmation prompt",
+		"  probe self uninstall --force # don't ask for confirmation",
+		`  TMPDIR="/tmp/a b" probe completion bash > /tmp/probe-completion`,
+		`  TMPDIR='/tmp/a b' EMPTY= HOME=/opt/a\ b probe self upgrade`,
+		"  PROBE_TOKEN=$(gh auth token) probe self upgrade --channel stable",
+		`  PROBE_TOKEN="$(pass show "my tokens/probe")" probe self upgrade`,
+		`  probe config set greeting "two  spaces in quotes are no gap"`,
+		`  probe self install /usr/local --shell bash \`,
 	} {
 		if got := wrapLong(line, "probe", 32); got != line {
 			t.Errorf("a command broke at 32 columns:\n got %q\nwant %q", got, line)
@@ -293,9 +302,19 @@ func TestWrapLong_ACommandNeverBreaks(t *testing.T) {
 	for _, line := range []string{
 		"  1. Copies the binary to where probe self upgrade looks for it",
 		"  PROBE_VERSION    that release, whatever channel probe is on",
+		"  probe    Inspect the configuration for the selected application",
+		"  probe config get    Show the value that one key has",
+		"  --target=all    probe selects all configured targets",
+		"  PROBE_TARGET=all    probe selects all configured targets",
 	} {
-		if got := wrapLong(line, "probe", 32); !strings.Contains(got, "\n") {
-			t.Errorf("a line that runs nothing didn't wrap at 32 columns: %q", got)
+		got := wrapLong(line, "probe", 32)
+		if !slices.Equal(strings.Fields(got), strings.Fields(line)) {
+			t.Errorf("a line that runs nothing lost its words:\n got %q\nwant %q", got, line)
+		}
+		for _, l := range strings.Split(got, "\n") {
+			if len([]rune(l)) > 32 {
+				t.Errorf("a line that runs nothing has %d columns, want <= 32: %q", len([]rune(l)), l)
+			}
 		}
 	}
 }

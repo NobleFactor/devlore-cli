@@ -6,6 +6,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -411,7 +412,7 @@ func usageTextColumn(line string) int {
 // is prose: consecutive prose lines are one paragraph, joined on single spaces and wrapped to width. A line that
 // begins with whitespace is structure -- a policy ladder, a table, a list -- and keeps its break and its indent;
 // only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. One that runs the program
-// never breaks, however long it is, because a reader copies it (see [isCommandLine]). Authored breaks in prose are
+// never breaks, however long it is, because a reader copies it (see [CommandPattern]). Authored breaks in prose are
 // therefore not load-bearing, which is the point: an author who wants a line kept indents it.
 //
 // Parameters:
@@ -429,6 +430,7 @@ func wrapLong(long, program string, width int) string {
 
 	var lines []string
 	var paragraph []string
+	command := CommandPattern(program)
 	flush := func() {
 		if len(paragraph) > 0 {
 			lines = append(lines, wrapProse(strings.Join(paragraph, " "), width)...)
@@ -444,7 +446,7 @@ func wrapLong(long, program string, width int) string {
 			lines = append(lines, "")
 		case line[0] == ' ' || line[0] == '\t':
 			flush()
-			if !isCommandLine(line, program) {
+			if !command.MatchString(line) {
 				line = wrapUsageLine(line, width)
 			}
 			lines = append(lines, line)
@@ -457,27 +459,33 @@ func wrapLong(long, program string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// isCommandLine reports whether a line of a `Long` runs the program: its name comes first, after any variables that the
-// line sets for that one run, as in `DEVLORE_VERSION=<tag> star self upgrade`.
+// shellExpansion and shellWord are patterns for the words of a command, as a shell splits them. A space is part of a word
+// in quotes, after a backslash, and in an expansion, such as `$(gh auth token)`; anywhere else it ends the word. It is
+// part of a placeholder too, such as `<release tag>`, which a reader replaces before a shell sees it.
+const (
+	shellExpansion = `\$\((?:[^()]|\([^()]*\))*\)|\$\{[^{}]*\}|` + "`[^`]*`"
+	shellWord      = `(?:'[^']*'|"(?:\\.|` + shellExpansion + `|[^"\\])*"|\\(?:.|$)|` + shellExpansion + `|<[^<>]*>|[^\s'"\\])`
+)
+
+// CommandPattern returns the pattern of a line of a `Long` that runs a program, for a reader to copy.
+//
+// The line is indented, and the program's name comes first in it, or first after the variables that the line sets for
+// that one run, as in `DEVLORE_VERSION=<tag> star self upgrade`. One space separates the words, and a comment can follow
+// after any gap. A wider gap before anything else makes the line a row of two columns: a name and what it means.
+//
+// It is exported for the test that holds the help of every program to the layout.
 //
 // Parameters:
-//   - `line`: the line.
-//   - `program`: the program's name.
+//   - `program`: the program's name, which is the name of its root command.
 //
 // Returns:
-//   - `bool`: whether a reader can copy the line and run it.
-func isCommandLine(line, program string) bool {
+//   - `*regexp.Regexp`: the pattern, for one line without whitespace at its end.
+func CommandPattern(program string) *regexp.Regexp {
 
-	for _, word := range strings.Fields(line) {
-		if word == program {
-			return true
-		}
-		if !strings.Contains(word, "=") {
-			return false
-		}
-	}
+	variables := `(?:[A-Za-z_][A-Za-z0-9_]*=` + shellWord + `* )*`
+	arguments := `(?: ` + shellWord + `+)*`
 
-	return false
+	return regexp.MustCompile(`^\s+` + variables + regexp.QuoteMeta(program) + arguments + `(?:\s+#.*)?$`)
 }
 
 // wrapProse word-wraps one paragraph to width, measuring in runes.

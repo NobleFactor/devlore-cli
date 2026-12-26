@@ -9,6 +9,9 @@ import (
 	system "os"
 )
 
+// sink is a type for another file to convert to.
+type sink io.Writer
+
 // renamed reaches stdout through packages that this file gives names of its own.
 func renamed(out io.Writer) {
 	text.Println("a result")                         // 1: fmt under another name

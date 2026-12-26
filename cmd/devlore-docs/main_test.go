@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/NobleFactor/devlore-cli/cmd/devlore-test/devloretest"
+	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/lore/lore"
 	"github.com/NobleFactor/devlore-cli/cmd/star/star"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ"
@@ -67,6 +67,7 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		}
 	})
 
+	commands := 0
 	var check func(cmd *cobra.Command)
 	check = func(cmd *cobra.Command) {
 		var help bytes.Buffer
@@ -76,10 +77,14 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		}
 		lines := strings.Split(help.String(), "\n")
 
-		// A command line is indented, and it can set variables before it names the program.
-		runs := regexp.MustCompile(`^\s+(\S+=\S+ )*` + regexp.QuoteMeta(cmd.Root().Name()) + ` `)
+		command := cli.CommandPattern(cmd.Root().Name())
 		for _, line := range strings.Split(cmd.Long, "\n") {
-			if line = strings.TrimRight(line, " "); runs.MatchString(line) && !slices.Contains(lines, line) {
+			line = strings.TrimRight(line, " ")
+			if !command.MatchString(line) {
+				continue
+			}
+			commands++
+			if !slices.Contains(lines, line) {
 				t.Errorf("%s: its help breaks a command that a reader copies: %q", cmd.CommandPath(), line)
 			}
 		}
@@ -93,7 +98,7 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 				copied = false
 			}
 			text := strings.TrimSpace(line)
-			whole := copied || strings.HasPrefix(text, "-") || runs.MatchString(line)
+			whole := copied || strings.HasPrefix(text, "-") || command.MatchString(line)
 			if len([]rune(line)) > width && strings.Contains(text, " ") && !whole {
 				t.Errorf("%s: a line of its help has %d columns: %q", cmd.CommandPath(), len([]rune(line)), line)
 			}
@@ -105,10 +110,14 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 	for _, root := range []*cobra.Command{
 		writ.NewRootCmd(), lore.NewRootCmd(), starRoot, devloretest.NewRootCmd(),
 	} {
+		commands = 0
 		check(root)
+		if commands == 0 {
+			t.Errorf("%s: no description has a command to copy, and `self install` has three", root.Name())
+		}
 	}
 
-	// One command by name, so that the test can't pass because it found none.
+	// One command by name, so that the test can't pass because it finds none in its place.
 	var help bytes.Buffer
 	starRoot.SetOut(&help)
 	if err := starRoot.Help(); err != nil {

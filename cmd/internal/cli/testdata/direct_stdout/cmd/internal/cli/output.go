@@ -26,3 +26,15 @@ func RunInteractive(child *exec.Cmd) error {
 func printed(value any) {
 	fmt.Println(value) // 1: any other function of the package
 }
+
+type printer struct{}
+
+// Emit is a method, which only shares its name with the function.
+func (printer) Emit(value any) {
+	fmt.Println(value) // 2: the sink's name on a method
+}
+
+// RunInteractive is too.
+func (printer) RunInteractive(child *exec.Cmd) {
+	child.Stdout = os.Stdout // 3: the handoff's name on a method
+}

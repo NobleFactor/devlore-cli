@@ -33,8 +33,8 @@ func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
 
 	directory := filepath.Join("testdata", "direct_stdout")
 	want := numberedLines(t, directory)
-	if len(want) != 16 {
-		t.Fatalf("the fixture numbers %d writes, want 16", len(want))
+	if len(want) != 25 {
+		t.Fatalf("the fixture numbers %d mentions, want 25", len(want))
 	}
 
 	violations, err := NoDirectStdout(directory, ".")
