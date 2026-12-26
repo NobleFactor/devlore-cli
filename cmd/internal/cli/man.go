@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/NobleFactor/devlore-cli/cmd/internal/devlore"
@@ -37,7 +38,7 @@ type ManHeader struct {
 // Usage:
 //
 //	tool man                       # display man page with pager
-//	tool man deploy                # display man page for subcommand
+//	tool man config get            # display man page for subcommand
 //	tool man --install             # install to $XDG_DATA_HOME/man/man1
 //	tool man --install <directory> # install to a directory of the user's choice
 //
@@ -47,21 +48,27 @@ func NewManCmd(rootCmd *cobra.Command, header ManHeader) *cobra.Command {
 	var install bool
 
 	cmd := &cobra.Command{
-		Use:   "man [command]",
+		Use:   "man [<command>...]",
 		Short: "Display or install man pages",
 		Long: `Generate and display man pages for ` + rootCmd.Name() + ` commands.
 
-By default, displays the man page using your system pager.
+By default, displays the page of the command that you name, using your system
+pager. Without a name, that is the page of the program.
 Use --install to install every page, into $XDG_DATA_HOME/man/man1 or the
 directory that you name. A directory is an absolute path.
 
 Examples:
   ` + rootCmd.Name() + ` man                          # display main man page
-  ` + rootCmd.Name() + ` man deploy                   # display man page for deploy command
+  ` + rootCmd.Name() + ` man config get               # display the page of config get
   ` + rootCmd.Name() + ` man --install                # install all man pages
   ` + rootCmd.Name() + ` man --install /opt/man/man1  # install them to a directory
 `,
-		Args: cobra.MaximumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if install {
+				return cobra.MaximumNArgs(1)(cmd, args)
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			h := &doc.GenManHeader{
 				Title:   header.Title,
@@ -89,19 +96,14 @@ Examples:
 				return installManPages(rootCmd, h, manRoot)
 			}
 
-			// Find the command to document
-			targetCmd := rootCmd
-			if len(args) == 1 {
-				var err error
-				targetCmd, _, err = rootCmd.Find(args)
-				if err != nil || targetCmd == nil {
-					return fmt.Errorf("unknown command: %s", args[0])
-				}
+			targetCmd, err := commandNamed(rootCmd, args)
+			if err != nil {
+				return err
 			}
 
 			err = DisplayManPage(targetCmd, h)
 			if errors.Is(err, ErrManNotAvailable) {
-				return fmt.Errorf("man command not available on this system; use '%s help %s' instead", rootCmd.Name(), targetCmd.Name())
+				return fmt.Errorf("man command not available on this system; use '%s --help' instead", targetCmd.CommandPath())
 			}
 			return err
 		},
@@ -110,6 +112,28 @@ Examples:
 	cmd.Flags().BoolVar(&install, "install", false, "Install every man page to a directory")
 
 	return cmd
+}
+
+// commandNamed returns the command that has a name of one or more words, one for each level, such as `config get`.
+//
+// Cobra's own search stops at the last word that it knows, and returns the rest. Here that makes the whole name unknown,
+// because nobody asked for the command that it stopped at.
+//
+// Parameters:
+//   - `rootCmd`: the program's root command.
+//   - `words`: the name; with none, it is the root's.
+//
+// Returns:
+//   - `*cobra.Command`: the command.
+//   - `error`: no command has that name.
+func commandNamed(rootCmd *cobra.Command, words []string) (*cobra.Command, error) {
+
+	found, rest, err := rootCmd.Find(words)
+	if err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("unknown command: %s", strings.Join(words, " "))
+	}
+
+	return found, nil
 }
 
 // DisplayManPage generates a man page and displays it with the system pager.

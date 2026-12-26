@@ -5,14 +5,7 @@ package cli
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -26,19 +19,6 @@ var CommonSetFlagNames = []string{"filter", "jq", "output", "store"}
 // convention bans outright (§4, §14). Cobra lets a leaf shadow an inherited flag silently, which is how
 // `star devlore actions generate -o json` once meant a directory.
 var ReservedOutputFlagNames = []string{"filter", "format", "jq", "json", "output", "store"}
-
-// resultImportPath is the package only [sharedPackage] may import: every rendering goes through [BuildPipeline], so a
-// second importer is a second convention.
-const resultImportPath = "github.com/NobleFactor/devlore-cli/pkg/result"
-
-// sharedPackage is where the programs' one rendering is built, as a path from the repository's root.
-const sharedPackage = "cmd/internal/cli"
-
-// runtimeResultFiles are the two importers of [resultImportPath] outside [sharedPackage] that are not a second
-// convention, as paths from the repository's root. They carry the runtime environment's own result channel, which the
-// control plane keeps for what a command it runs writes (2.7-control-plane.md). No program renders a command's result
-// through it.
-var runtimeResultFiles = []string{"pkg/op/runtime_environment.go", "pkg/process/runner.go"}
 
 // CheckNoOwnOutputFlag walks the command tree beneath root and reports three shapes: a subcommand that
 // defines a flag whose long name or shorthand an ancestor's persistent flags already carry -- cobra
@@ -234,110 +214,4 @@ func CheckGroupsTakeNoAction(root *cobra.Command) []string {
 	slices.Sort(violations)
 
 	return violations
-}
-
-// NoPrivatePipeline parses every non-test Go file of a repository and reports each import of pkg/result outside
-// [sharedPackage]: [BuildPipeline] is the one way to a rendering, and a second importer is a second convention
-// (10-command-line-interface.md §14). [runtimeResultFiles] are exempt, and say why.
-//
-// It takes the root and not the directories, so that a package in a new place is read too. An exemption is one folder or
-// one file, by its path from the root: a path that only ends the same is reported.
-//
-// Parameters:
-//   - `root`: the repository's root.
-//
-// Returns:
-//   - `[]string`: one line per importer, as `file:line: imports pkg/result`.
-//   - `error`: a file that cannot be read or parsed.
-func NoPrivatePipeline(root string) ([]string, error) {
-
-	var violations []string
-	above := filepath.ToSlash(filepath.Clean(root)) + "/"
-	err := walkGoFiles([]string{root}, func(filename string, file *ast.File, fset *token.FileSet) {
-		name := strings.TrimPrefix(filepath.ToSlash(filename), above)
-		if inSharedPackage(root, filename) || slices.Contains(runtimeResultFiles, name) {
-			return
-		}
-		for _, imp := range file.Imports {
-			if importPath(imp) == resultImportPath {
-				violations = append(violations,
-					fmt.Sprintf("%s: imports pkg/result; render through cli.Emit", fset.Position(imp.Pos())))
-			}
-		}
-	})
-
-	return violations, err
-}
-
-// inSharedPackage reports whether a file is in [sharedPackage]'s own folder. A folder below it is another package, and
-// so is one whose path only ends the same.
-//
-// Parameters:
-//   - `root`: the repository's root.
-//   - `filename`: the file's path, below the root.
-//
-// Returns:
-//   - `bool`: whether the file is part of the shared package.
-func inSharedPackage(root, filename string) bool {
-	return filepath.Dir(filename) == filepath.Join(root, filepath.FromSlash(sharedPackage))
-}
-
-// walkGoFiles parses every non-test Go file under the directories and calls fn on each. It passes over the folders that
-// the go tool does (see [goToolSkips]).
-//
-// Parameters:
-//   - `dirs`: the roots to walk.
-//   - `fn`: called with the file name, its parsed form and the file set.
-//
-// Returns:
-//   - `error`: the first read or parse failure.
-func walkGoFiles(dirs []string, fn func(filename string, file *ast.File, fset *token.FileSet)) error {
-
-	fset := token.NewFileSet()
-	for _, dir := range dirs {
-		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-				return err
-			case entry.IsDir() && path != dir && goToolSkips(entry.Name()):
-				return filepath.SkipDir
-			case entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go"):
-				return nil
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			fn(path, file, fset)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// goToolSkips reports whether the go tool passes over a folder of the name: `testdata`, or one that starts with a dot
-// or an underscore. No program is built from what is in it.
-func goToolSkips(name string) bool {
-	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
-}
-
-// importPath returns the path that an import names, without its quotes.
-//
-// Parameters:
-//   - `imp`: the import.
-//
-// Returns:
-//   - `string`: the path, or "" when it isn't a string, which the parser reports before any walk sees it.
-func importPath(imp *ast.ImportSpec) string {
-
-	path, err := strconv.Unquote(imp.Path.Value)
-	if err != nil {
-		return ""
-	}
-
-	return path
 }

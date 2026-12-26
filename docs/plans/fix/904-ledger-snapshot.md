@@ -33,8 +33,8 @@ snapshot never applies: "a changed Etag is the trigger for the full Digest compa
 
 ## Goals
 
-- [x] A second `Snapshot` over an unchanged catalog computes no digest: every entry's etag matches the prior's and the prior's digest is carried forward. `Trace()` after `Run` is 166 `lstat`s and no hashing.
-- [x] A tree writ only found -- a `file.Directory` discovered as a creation boundary, no producer -- records its etag in the ledger and no digest; a tree writ produced or moved keeps both tiers, so `reconcile` can still ask whether a directory writ deployed has changed since. Nothing that reads a ledger loses anything: `readback` looks up targets and sources by path, and a boundary is neither.
+- [x] A second `Snapshot` over an unchanged catalog computes no digest: every entry's `etag` matches the prior's, and `Snapshot` carries the prior's digest forward. `Trace()` after `Run` is 166 `lstat`s and no hashing.
+- [x] A tree writ only found -- a `file.Directory` discovered as a creation boundary, no producer -- records its `etag` in the ledger and no digest; a tree writ produced or moved keeps both tiers, so `reconcile` can still ask whether a directory writ deployed has changed since. Nothing that reads a ledger loses anything: `readback` looks up targets and sources by path, and a boundary is neither.
 - [x] `writ deploy` (the bare form since #944) on this machine ends in under five seconds, the trace recorded, both VM sequences green. It took 3.4 and 4.0 seconds on 2026-09-22 (phase 7).
 
 ## Current State

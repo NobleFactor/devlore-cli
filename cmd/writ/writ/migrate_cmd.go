@@ -152,7 +152,7 @@ func isInteractive(nonInteractive bool) bool {
 	if nonInteractive {
 		return false
 	}
-	fi, err := os.Stdout.Stat()
+	fi, err := os.Stdout.Stat() //nolint:forbidigo // asks about stdout, and writes nothing
 	if err != nil {
 		return false
 	}

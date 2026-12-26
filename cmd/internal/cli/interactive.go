@@ -31,12 +31,12 @@ var isTerminal = func(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 //   - `error`: no terminal, or the child's failure.
 func RunInteractive(child *exec.Cmd, alternative string) error {
 
-	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) { //nolint:forbidigo // asks about stdout, and writes nothing
 		return fmt.Errorf("%s needs a terminal and there is none; %s", filepath.Base(child.Path), alternative)
 	}
 
 	child.Stdin = os.Stdin
-	child.Stdout = os.Stdout
+	child.Stdout = os.Stdout //nolint:forbidigo // the one place that hands a child the terminal
 	child.Stderr = os.Stderr
 
 	return child.Run()

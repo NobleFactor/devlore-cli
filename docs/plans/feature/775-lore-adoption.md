@@ -180,7 +180,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 7 — `onboard -o json` emits the discovery, `-o none` leaves only the file:
       `TestOnboardResult_EmitsThroughThePipeline` pins the shape (unit); the two-line wiring in `runOnboard`
       is read by eye, since `onboard.Run` needs an AI provider
-- [x] 8 — the suite passes on all five platforms: darwin-arm64 locally, and every check of [#779](https://github.com/NobleFactor/devlore-cli/pull/779), all 12, before it merged on 2026-09-02
+- [x] 8: the suite passes on all five platforms. It passed on darwin-arm64 locally, and in every check of [#779](https://github.com/NobleFactor/devlore-cli/pull/779), all 12, before it merged on 2026-09-02
 
 **Since this plan:** [#776](https://github.com/NobleFactor/devlore-cli/issues/776) renamed `TestRoot_EverySubcommandAcceptsTheCommonSet` to `TestRoot_KeepsTheOutputConvention`, and two scenarios run `lore` itself, `TestSelfInstallScenario` and, since 2026-12-24, `TestCommandLineScenario`.
 

@@ -32,8 +32,8 @@ status file carries the row, and the section reads true against `resource_catalo
 
 ## Goals
 
-- [x] A reader of `4-resource-management.md` can answer, without opening the code: what the catalog holds and how an entry arrives; what the ledger is and when it is written; what the etag/digest ladder is and where each side applies it; what a receipt's ledger fields mean and what an empty digest means.
-- [x] The word "ledger" names one thing in the document: the record. The catalog's storage is "the entries".
+- [x] A reader of `4-resource-management.md` can answer, without opening the code: what the catalog holds and how an entry arrives; what the ledger is and when a run writes it; what the etag/digest ladder is and where each side applies it; what a receipt's ledger fields mean and what an empty digest means.
+- [x] The word "ledger" names one thing in the document: the record. The catalog's storage is "the entries."
 - [x] `4-resource-management.status.md` records the revision; `make check` green. [#912](https://github.com/NobleFactor/devlore-cli/pull/912) records all three.
 
 ## Current State

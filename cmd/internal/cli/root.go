@@ -6,7 +6,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -216,7 +215,7 @@ const helpBelowIndent = 4
 // no wrapping at all -- so without this every line's width is the author's to maintain by hand, correct only
 // on a terminal at least as wide as the constant they guessed (#755). Its help template prints `Long` verbatim
 // the same way (#759); [wrapLong] reflows it under one convention: an unindented line is prose and reflows
-// with its neighbors, an indented line is structure and keeps its break, and one that runs the program never breaks.
+// with its neighbors, an indented line is structure and keeps its break, and one below `Examples:` stays as written.
 //
 // pflag's own wrapping is not the answer either. It indents every continuation to the flag's description
 // column, having one indent level and no notion of structure, so a two-column usage -- `--output`'s ten
@@ -244,18 +243,16 @@ func wrapHelp(cmd *cobra.Command) {
 	})
 	template = strings.ReplaceAll(template, "  {{rpad .Name .NamePadding }} {{.Short}}", "{{wrappedCommand .}}")
 
-	// Cobra keeps one set of these functions for every root in the process, so the template says which program it is.
-	cobra.AddTemplateFunc("wrappedLong", func(program, long string) string {
-		return wrapLong(long, program, displayWidth())
+	cobra.AddTemplateFunc("wrappedLong", func(long string) string {
+		return wrapLong(long, displayWidth())
 	})
 	template = strings.ReplaceAll(template,
 		`Use "{{.CommandPath}} [command] --help" for more information about a command.`,
-		`{{printf "Use \"%s [command] --help\" for more information about a command." .CommandPath | wrappedLong .Root.Name}}`)
+		`{{printf "Use \"%s [command] --help\" for more information about a command." .CommandPath | wrappedLong}}`)
 	cmd.SetUsageTemplate(template)
 
 	help := cmd.HelpTemplate()
-	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}",
-		"{{. | wrappedLong $.Root.Name | trimTrailingWhitespaces}}")
+	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}", "{{. | wrappedLong | trimTrailingWhitespaces}}")
 	cmd.SetHelpTemplate(help)
 }
 
@@ -411,18 +408,20 @@ func usageTextColumn(line string) int {
 // A `Long` is blocks separated by blank lines. Within a block, a line whose first character is not whitespace
 // is prose: consecutive prose lines are one paragraph, joined on single spaces and wrapped to width. A line that
 // begins with whitespace is structure -- a policy ladder, a table, a list -- and keeps its break and its indent;
-// only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. One that runs the program
-// never breaks, however long it is, because a reader copies it (see [CommandPattern]). Authored breaks in prose are
-// therefore not load-bearing, which is the point: an author who wants a line kept indents it.
+// only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. Authored breaks in prose
+// are therefore not load-bearing, which is the point: an author who wants a line kept indents it.
+//
+// What a reader copies goes below a line that says `Examples:` or `Example:`. Every indented line there stays as its
+// author wrote it, up to the next line without an indent. So does every line that starts with a tab, which is how cobra
+// writes the commands in the help of its own `completion`.
 //
 // Parameters:
 //   - `long`: the command's `Long`, as authored.
-//   - `program`: the program's name, which is the name of its root command.
 //   - `width`: the column count to wrap to; zero or less leaves the text untouched.
 //
 // Returns:
 //   - `string`: the reflowed text, with every line right-trimmed.
-func wrapLong(long, program string, width int) string {
+func wrapLong(long string, width int) string {
 
 	if width <= 0 {
 		return long
@@ -430,7 +429,7 @@ func wrapLong(long, program string, width int) string {
 
 	var lines []string
 	var paragraph []string
-	command := CommandPattern(program)
+	examples := false
 	flush := func() {
 		if len(paragraph) > 0 {
 			lines = append(lines, wrapProse(strings.Join(paragraph, " "), width)...)
@@ -444,48 +443,20 @@ func wrapLong(long, program string, width int) string {
 		case line == "":
 			flush()
 			lines = append(lines, "")
-		case line[0] == ' ' || line[0] == '\t':
+		case line[0] == '\t', line[0] == ' ' && examples:
 			flush()
-			if !command.MatchString(line) {
-				line = wrapUsageLine(line, width)
-			}
 			lines = append(lines, line)
+		case line[0] == ' ':
+			flush()
+			lines = append(lines, wrapUsageLine(line, width))
 		default:
+			examples = line == "Examples:" || line == "Example:"
 			paragraph = append(paragraph, line)
 		}
 	}
 	flush()
 
 	return strings.Join(lines, "\n")
-}
-
-// shellExpansion and shellWord are patterns for the words of a command, as a shell splits them. A space is part of a word
-// in quotes, after a backslash, and in an expansion, such as `$(gh auth token)`; anywhere else it ends the word. It is
-// part of a placeholder too, such as `<release tag>`, which a reader replaces before a shell sees it.
-const (
-	shellExpansion = `\$\((?:[^()]|\([^()]*\))*\)|\$\{[^{}]*\}|` + "`[^`]*`"
-	shellWord      = `(?:'[^']*'|"(?:\\.|` + shellExpansion + `|[^"\\])*"|\\(?:.|$)|` + shellExpansion + `|<[^<>]*>|[^\s'"\\])`
-)
-
-// CommandPattern returns the pattern of a line of a `Long` that runs a program, for a reader to copy.
-//
-// The line is indented, and the program's name comes first in it, or first after the variables that the line sets for
-// that one run, as in `DEVLORE_VERSION=<tag> star self upgrade`. One space separates the words, and a comment can follow
-// after any gap. A wider gap before anything else makes the line a row of two columns: a name and what it means.
-//
-// It is exported for the test that holds the help of every program to the layout.
-//
-// Parameters:
-//   - `program`: the program's name, which is the name of its root command.
-//
-// Returns:
-//   - `*regexp.Regexp`: the pattern, for one line without whitespace at its end.
-func CommandPattern(program string) *regexp.Regexp {
-
-	variables := `(?:[A-Za-z_][A-Za-z0-9_]*=` + shellWord + `* )*`
-	arguments := `(?: ` + shellWord + `+)*`
-
-	return regexp.MustCompile(`^\s+` + variables + regexp.QuoteMeta(program) + arguments + `(?:\s+#.*)?$`)
 }
 
 // wrapProse word-wraps one paragraph to width, measuring in runes.

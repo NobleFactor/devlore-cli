@@ -23,7 +23,7 @@ type Console struct {
 func New() *Console {
 	return &Console{
 		input:  os.Stdin,
-		output: os.Stdout,
+		output: os.Stdout, //nolint:forbidigo // an interactive session owns the terminal
 		styles: DefaultStyles(),
 	}
 }

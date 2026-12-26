@@ -215,7 +215,8 @@ func NewRuntimeEnvironment(ctx context.Context, spec *RuntimeEnvironmentSpec) (*
 	resultPipeline := spec.Result
 
 	if resultPipeline == nil {
-		resultPipeline = result.NewPipeline(nil, result.JSONFormatter{}, sink.Stdout())
+		out := sink.Stdout() //nolint:forbidigo // the runtime's own result channel, unless a program gives it one
+		resultPipeline = result.NewPipeline(nil, result.JSONFormatter{}, out)
 	}
 
 	resourceCatalog := spec.ResourceCatalog

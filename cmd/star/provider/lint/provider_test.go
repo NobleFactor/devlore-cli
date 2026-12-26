@@ -4,8 +4,11 @@
 package lint
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -15,14 +18,18 @@ import (
 // repository's own .golangci.yaml.
 //
 // The repository config is the canonical, hardened through the lint ladder; the embedded template seeds
-// new repos ("NobleFactor defaults") and must match it semantically, minus the exclusions declared
-// repo-specific below. A failure means a config change did not flow into the template, or a new
-// repo-specific exclusion is missing from the declaration.
+// new repos ("NobleFactor defaults") and must match it semantically, minus the linters and the exclusions
+// declared repo-specific below. A failure means a config change did not flow into the template, or a new
+// repo-specific linter or exclusion is missing from the declaration.
 func TestDefaultGolangciConfigTracksRepoConfig(t *testing.T) {
+
+	// Linters whose settings name devlore-cli's own packages; they never ship in the template.
+	repoSpecificLinters := map[string]bool{"depguard": true, "forbidigo": true}
 
 	// Exclusion rules whose `path` names devlore-cli-only packages; they never ship in the template.
 	repoSpecificRulePaths := map[string]bool{
-		"pkg/op/provider/(json|yaml)/": true,
+		`(_test\.go$|^cmd/devlore-(docs|index|inventory)/)`: true,
+		"pkg/op/provider/(json|yaml)/":                      true,
 	}
 
 	repoBytes, err := os.ReadFile("../../../../.golangci.yaml")
@@ -42,6 +49,16 @@ func TestDefaultGolangciConfigTracksRepoConfig(t *testing.T) {
 	if !ok {
 		t.Fatal("repository config has no linters mapping")
 	}
+	enabled, ok := linters["enable"].([]any)
+	if !ok {
+		t.Fatal("repository config has no linters.enable sequence")
+	}
+	linters["enable"] = slices.DeleteFunc(enabled, func(name any) bool { return repoSpecificLinters[fmt.Sprint(name)] })
+	settings, ok := linters["settings"].(map[string]any)
+	if !ok {
+		t.Fatal("repository config has no linters.settings mapping")
+	}
+	maps.DeleteFunc(settings, func(name string, _ any) bool { return repoSpecificLinters[name] })
 	exclusions, ok := linters["exclusions"].(map[string]any)
 	if !ok {
 		t.Fatal("repository config has no linters.exclusions mapping")
@@ -66,6 +83,6 @@ func TestDefaultGolangciConfigTracksRepoConfig(t *testing.T) {
 
 	if !reflect.DeepEqual(repoConfig, templateConfig) {
 		t.Fatal("defaultGolangciConfig has drifted from .golangci.yaml: " +
-			"sync the embedded template with the repository config (minus the declared repo-specific exclusions)")
+			"sync the embedded template with the repository config (minus the declared repo-specific linters and exclusions)")
 	}
 }

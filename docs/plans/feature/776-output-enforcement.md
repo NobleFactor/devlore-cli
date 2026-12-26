@@ -3,7 +3,7 @@ title: "Enforcement: the tests that fail when a command leaves the output conven
 issue: https://github.com/NobleFactor/devlore-cli/issues/776
 status: complete
 created: 2026-09-01
-updated: 2026-09-03
+updated: 2026-12-25
 ---
 
 # Plan: Enforce the output convention
@@ -23,6 +23,8 @@ This is the last item of thread 1 ([#740](https://github.com/NobleFactor/devlore
 tests arrive green, and the first arrives **red on the shared package itself**. `cmd/internal/cli`'s own
 `config` and `man` commands, which every program now carries, print their results and their narration
 with `fmt.Print`. The convention's enforcer found the convention's home first.
+
+**Since this plan:** golangci-lint holds the first and the third invariant, since 2026-12-25. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, took the place of the source walks `NoDirectStdout` and `NoPrivatePipeline`, their tests and their fixtures. [The plan of #795](../fix/795-shared-root-conformance.md) says why, in phase 8.
 
 ## Goals
 
@@ -278,8 +280,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 5 — each checker red on its fixture (unit)
 - [x] 6 — the shared `config` subcommands render through `-o`; `man` narrates (unit)
 - [x] 7 — `make docs` generates every page it knows, lore's and writ's (build, in the commit's script)
-- [ ] 8 — the suite passes on **all five platforms**: darwin-arm64 locally; **checked here when every
-      `test (…)` leg is green**
+- [x] 8: the suite passes on **all five platforms**. Every check of [#788](https://github.com/NobleFactor/devlore-cli/pull/788) passed, all 12, before it merged on 2026-09-04.
 
 ## Related Documents
 
@@ -295,9 +296,5 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 
 ## Open Questions
 
-- [ ] A `!` prefix, so a user mid-onboarding or mid-migration can run a shell command and have its output
-      land in the flow — the way an agent's terminal does it. Raised 2026-09-03; to be talked through, not
-      part of this plan.
-- [ ] `config validate` today prints "Config x is valid" and exits 0, or prints warnings; under the
-      convention the verdict is the exit code and the warnings are narration — is there a result at all?
-      Proposed: a report `{path, valid, warnings[]}` as the result, so `-o json` serves a script.
+- A `!` prefix, so a user mid-onboarding or mid-migration can run a shell command and have its output land in the flow, the way an agent's terminal does it. Raised 2026-09-03, and not part of this plan. [Section 10 of the specification](../../architecture/10-command-line-interface.md#10-interactivity-and-tty) keeps the question.
+- [x] `config validate` printed "Config x is valid" and exited 0, or printed warnings. Under the convention the verdict is the exit code and the warnings are narration, so is there a result at all? Yes, since phase 2: a report, `{path, present, valid, warnings}`, so `--output json` serves a script.

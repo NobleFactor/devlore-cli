@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/NobleFactor/devlore-cli/cmd/devlore-test/devloretest"
-	"github.com/NobleFactor/devlore-cli/cmd/internal/cli"
 	"github.com/NobleFactor/devlore-cli/cmd/lore/lore"
 	"github.com/NobleFactor/devlore-cli/cmd/star/star"
 	"github.com/NobleFactor/devlore-cli/cmd/writ/writ"
@@ -50,8 +49,8 @@ func TestRun_EveryProgramHasATree(t *testing.T) {
 }
 
 // TestHelp_FitsANarrowTerminal asks every command of every program for its help in a terminal of 32 columns. No line
-// may be wider, unless it is one word, the name of a flag, or a command line for the reader to copy. Every command line
-// that a description has is there whole.
+// may be wider, unless it is one word, the name of a flag, or for the reader to copy: a usage, or what a description has
+// below `Examples:`. Each of those examples is there as its author wrote it, and a command is nowhere else.
 //
 // The tests in cmd/internal/cli hold the layout. This one holds the programs to it, with the names and the descriptions
 // that they have: a program with a template of its own, or a list that no wrapper sees, fails here.
@@ -67,7 +66,7 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		}
 	})
 
-	commands := 0
+	copied := 0
 	var check func(cmd *cobra.Command)
 	check = func(cmd *cobra.Command) {
 		var help bytes.Buffer
@@ -77,28 +76,35 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		}
 		lines := strings.Split(help.String(), "\n")
 
-		command := cli.CommandPattern(cmd.Root().Name())
+		examples := map[string]bool{}
+		below := false
 		for _, line := range strings.Split(cmd.Long, "\n") {
 			line = strings.TrimRight(line, " ")
-			if !command.MatchString(line) {
-				continue
-			}
-			commands++
-			if !slices.Contains(lines, line) {
-				t.Errorf("%s: its help breaks a command that a reader copies: %q", cmd.CommandPath(), line)
+			switch {
+			case line == "":
+			case line[0] != ' ':
+				below = line == "Examples:" || line == "Example:"
+			case below:
+				examples[line] = true
+				if !slices.Contains(lines, line) {
+					t.Errorf("%s: its help changes an example: %q", cmd.CommandPath(), line)
+				}
+			case strings.HasPrefix(strings.TrimSpace(line), cmd.Root().Name()+" "):
+				t.Errorf("%s: a command to copy goes below a line that says `Examples:`: %q", cmd.CommandPath(), line)
 			}
 		}
+		copied += len(examples)
 
-		copied := false
+		usage := false
 		for _, line := range lines {
 			switch line {
-			case "Usage:", "Aliases:", "Examples:":
-				copied = true
+			case "Usage:":
+				usage = true
 			case "Available Commands:", "Flags:", "Global Flags:":
-				copied = false
+				usage = false
 			}
 			text := strings.TrimSpace(line)
-			whole := copied || strings.HasPrefix(text, "-") || command.MatchString(line)
+			whole := usage || examples[line] || strings.HasPrefix(text, "-")
 			if len([]rune(line)) > width && strings.Contains(text, " ") && !whole {
 				t.Errorf("%s: a line of its help has %d columns: %q", cmd.CommandPath(), len([]rune(line)), line)
 			}
@@ -110,10 +116,10 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 	for _, root := range []*cobra.Command{
 		writ.NewRootCmd(), lore.NewRootCmd(), starRoot, devloretest.NewRootCmd(),
 	} {
-		commands = 0
+		copied = 0
 		check(root)
-		if commands == 0 {
-			t.Errorf("%s: no description has a command to copy, and `self install` has three", root.Name())
+		if copied == 0 {
+			t.Errorf("%s: no description has an example, and `self install` has three", root.Name())
 		}
 	}
 

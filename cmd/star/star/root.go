@@ -177,7 +177,7 @@ Run 'star docs starlark' for details on writing operations.
 
 SHELL COMPLETION
 
-Generate shell completions with:
+Examples:
   star completion bash > /etc/bash_completion.d/star
   star completion zsh > "${fpath[1]}/_star"
   star completion fish > ~/.config/fish/completions/star.fish`,

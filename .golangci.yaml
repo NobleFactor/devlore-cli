@@ -7,7 +7,7 @@
 #   - No redundant code
 #   - Clean formatting
 #
-# Copy this file to any Go repo root.
+# Copy this file to any Go repo root, without depguard and forbidigo: their settings name the packages of devlore-cli.
 
 version: "2"
 
@@ -51,6 +51,10 @@ linters:
     # Style
     - revive
     - whitespace
+
+    # What a result goes through (docs/architecture/10-command-line-interface.md, section 14)
+    - depguard
+    - forbidigo
 
   settings:
     gocyclo:
@@ -103,6 +107,30 @@ linters:
     misspell:
       locale: US
 
+    # Only the shared package renders results. The runtime environment holds the pipeline that it gives a program.
+    depguard:
+      rules:
+        results:
+          files:
+            - "!$test"
+            - "!${base-path}/cmd/internal/cli/*.go"
+            - "!${base-path}/pkg/op/runtime_environment.go"
+            - "!${base-path}/pkg/process/runner.go"
+          deny:
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result
+              desc: return the result to cli.Emit, which renders it
+
+    # Nothing else writes to stdout. Whatever gets the stream can write to it, so a mention is enough.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^(os|sink|syscall)\.Stdout$
+          msg: a result reaches stdout through cli.Emit, and a child through cli.RunInteractive
+        - pattern: ^cobra\.Command\.OutOrStdout$
+          msg: that is stdout under another name; a result reaches it through cli.Emit
+        - pattern: ^(fmt\.Print(f|ln)?|print|println)$
+          msg: return the result to cli.Emit, or narrate through the sink
+
     errcheck:
       check-type-assertions: true
       check-blank: true
@@ -129,6 +157,11 @@ linters:
           - gocognit
           - errcheck
           - gosec
+
+      # Tests, and the tools of the build, print what they like
+      - path: (_test\.go$|^cmd/devlore-(docs|index|inventory)/)
+        linters:
+          - forbidigo
 
       # Provider packages intentionally named after stdlib packages
       - path: pkg/op/provider/(json|yaml)/

@@ -46,7 +46,8 @@ func displayWidth() int {
 		return columns
 	}
 
-	if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && width > 0 {
+	stdout := int(os.Stdout.Fd()) //nolint:forbidigo // asks how wide it is, and writes nothing
+	if width, _, err := term.GetSize(stdout); err == nil && width > 0 {
 		return capWidth(width)
 	}
 

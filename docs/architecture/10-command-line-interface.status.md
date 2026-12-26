@@ -8,7 +8,7 @@
 
 **Revised 2026-10-23** (plan [`1159-stream-rulings.md`](../plans/chore/1159-stream-rulings.md)): § 5's output model takes events as a fourth thing, for observers, through OpenTelemetry; diagnostics are events, not narration.
 
-**Revised 2026-12-24** (the last pull request of [#887](https://github.com/NobleFactor/devlore-cli/issues/887)): the document says what the programs do. Sections 1, 2, 5 and 9 pointed at the wrong section or named the old exit codes, section 15 described `star` before it had the shared root, and section 14 named no test for two of its rules. Section 8 says that a command's columns come in alphabetical order. Section 4 says that nobody has built the `--scope` that selects what to deploy, and section 12 which programs' reference the site publishes.
+**Revised 2026-12-25** (the last pull request of [#887](https://github.com/NobleFactor/devlore-cli/issues/887)): the document says what the programs do. Sections 1, 2, 5 and 9 pointed at the wrong section or named the old exit codes, section 15 described `star` before it had the shared root, and section 14 named no test for two of its rules. Section 8 says that a command's columns come in alphabetical order. Section 4 says that nobody has built the `--scope` that selects what to deploy, and section 12 which programs' reference the site publishes. Section 12 also says that an example stays as its author wrote it, and that `man` takes the name of a nested command. Golangci-lint holds rules 1 and 3 of section 14.
 
 **State:** Specified 2026-08-28 against `aws`, `az`, `docker`, `gcloud`, and `kubectl`. All four programs register the common set on the shared root, `star` since 2026-09-03 ([#743](https://github.com/NobleFactor/devlore-cli/issues/743)).
 
@@ -76,7 +76,9 @@
   registering its own output flag or shadowing an inherited one (`CheckNoOwnOutputFlag`, from every root
   test), every root the shared root and no private rendering (`CheckSharedSetOnRoot`,
   `TestNoPrivatePipeline_InScope`). Each shown red on a fixture; the first was red on the shared package's
-  own thirteen writes at phase 1 and green at phase 2. The epic's convention box is closed.
+  own thirteen writes at phase 1 and green at phase 2. That closed the epic's convention box. Since 2026-12-25
+  golangci-lint holds the first and the last of these, in place of the two tests named for them
+  ([the plan of #795](../plans/fix/795-shared-root-conformance.md), phase 8).
 
 **Revised 2026-09-22 (#913):** §3.1 opens with the ruling that the four lifecycle operations are defined by what each
 does to the record, and the lifetime model -- a deploy opens one, its receipts stack and fold, a later deploy

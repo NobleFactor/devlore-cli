@@ -3,7 +3,7 @@ title: "One output convention, every app"
 issue: https://github.com/NobleFactor/devlore-cli/issues/740
 status: complete
 created: 2026-08-28
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Plan: One output convention, every app
@@ -60,8 +60,7 @@ with their resolution site decided at that moment, and every commit updating eve
       every command of all four accepts every flag. All four are the shared root since #776, which
       registers the set once.
 - [x] No command invents an output flag of its own. `CheckNoOwnOutputFlag`, from every root test (#776).
-- [x] Results go to stdout or a file; narration goes to stderr. Enforced, not merely stated:
-      `TestNoDirectStdout_InScope` (#776).
+- [x] Results go to stdout or a file; narration goes to stderr. Enforced, not merely stated: by a source walk (#776), and by golangci-lint since 2026-12-25.
 - [x] A boolean `--json` does not exist anywhere.
 
 ## Current State
@@ -350,12 +349,10 @@ set of programs that route through it -- measured, not assumed, in §15.
 
 - [x] A test that fails when a command registers an output flag of its own: `CheckNoOwnOutputFlag`,
       called from every program's root test, which also refuses any shadow of an inherited flag (#776).
-- [x] A test that fails on a direct `os.Stdout` write from a command package:
-      `TestNoDirectStdout_InScope` (#776); it was red on the shared package's own `config` and `man`
-      commands first.
+- [x] A test that fails on a direct `os.Stdout` write from a command package (#776). It failed on the shared package's own `config` and `man` commands first. Since 2026-12-25 golangci-lint refuses such a write instead ([the plan of #795](../fix/795-shared-root-conformance.md), phase 8).
 - [x] A test that fails when a root registers the common set and a leaf command does not consume it.
       Reframed in #776: every root is the shared root, which registers the set once, and nothing outside
-      `cmd/internal/cli` builds a rendering (`CheckSharedSetOnRoot`, `TestNoPrivatePipeline_InScope`).
+      `cmd/internal/cli` builds a rendering (`CheckSharedSetOnRoot`, and golangci-lint since 2026-12-25).
       Neither invariant above catches #753 or #754: `writ` registers no flags of its own, and the
       `os.Stdout` check finds `status` but not `repo`, which is equally unvalidated while printing nothing
       of its own. Greppable as "every root calling `AddOutputFlags` has every leaf reaching

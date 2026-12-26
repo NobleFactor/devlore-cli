@@ -367,7 +367,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 13 — no `fmt.Print`/`os.Stdout` in `cmd/star` non-test (grep) — phase 4
 - [x] 14 — LKG removed, `star` builds from source, `make regenerate` no diff (build)
 - [x] 15 — the installed `star` runs a command end to end (smoke)
-- [x] 16 — the suite passes on **all five platforms**: darwin-arm64 locally, and every check of [#783](https://github.com/NobleFactor/devlore-cli/pull/783), all 12, before it merged on 2026-09-03
+- [x] 16: the suite passes on **all five platforms**. It passed on darwin-arm64 locally, and in every check of [#783](https://github.com/NobleFactor/devlore-cli/pull/783), all 12, before it merged on 2026-09-03
 
 **Since this plan:** [#776](https://github.com/NobleFactor/devlore-cli/issues/776) renamed `TestRoot_EverySubcommandAcceptsTheCommonSet` to `TestRoot_KeepsTheOutputConvention`, and two scenarios run `star` itself, `TestSelfInstallScenario` and, since 2026-12-24, `TestCommandLineScenario`.
 
@@ -386,7 +386,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 
 ## Open Questions
 
-- [x] `star docs starlark` — the json-always default renders prose as a quoted string. Exception, or is another rendering the answer? No exception: [#826](https://github.com/NobleFactor/devlore-cli/issues/826) gave the suite `--output terminal` to read a document with, and `--output markdown` for its source.
+- [x] `star docs starlark`: the json-always default renders prose as a quoted string. Exception, or is another rendering the answer? No exception: [#826](https://github.com/NobleFactor/devlore-cli/issues/826) gave the suite `--output terminal` to read a document with, and `--output markdown` for its source.
 - [ ] A command a script invokes through the `commands` provider gets no result back — the contract
       carries an error alone. Should a nested invocation's result return to the calling script, as a
       Starlark value?

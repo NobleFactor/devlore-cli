@@ -137,7 +137,7 @@ func Stderr() Sink {
 //   - Sink: the stdout-backed sink.
 func Stdout() Sink {
 
-	return &impl{w: os.Stdout, isTTY: detectTTY(os.Stdout)}
+	return &impl{w: os.Stdout, isTTY: detectTTY(os.Stdout)} //nolint:forbidigo // whoever calls this answers for it
 }
 
 // Tee returns a Sink that fans writes out to every supplied sink in order.

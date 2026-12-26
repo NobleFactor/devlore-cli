@@ -57,7 +57,7 @@ it.
 - [x] Lane 1: `version` emits a record through `cli.Emit`, so `--output json` parses and `--output yaml` reads.
 - [x] Lane 2: the walk reports every `cmd.OutOrStdout()` outside `cli.Emit`, and the tree is green.
 - [x] Lane 3: `--silent` silences the ambient-runtime banner.
-- [x] Lane 4: the suite's exit codes are the sysexits set, with a subprocess test per program.
+- [x] Lane 4: the suite's exit codes are the `sysexits` set, with a subprocess test per program.
 
 ## Current State
 
@@ -139,9 +139,9 @@ lanes 1 through 4.
 
 ### Phase 3: Lane 2
 
-- [x] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture. The fixture has had such a call since 2026-12-24.
+- [x] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture. Golangci-lint reports it since 2026-12-25 (phase 8).
 - [x] `repo add`, `repo remove` and `repo list` emit results; their tests assert the JSON. #791 has since renamed the first two to `set` and `unset`.
-- [x] The walk is green on the real tree: `TestNoDirectStdout_InScope`.
+- [x] The walk is green on the real tree.
 
 ### Phase 4: Lane 3
 
@@ -169,7 +169,7 @@ lanes 1 through 4.
 
 The last check before #887 closed compared each promise with the code. Rows 3, 6, 7 and 8 of the test plan had no test, although the behavior was right on every program. One pull request, for NobleFactor/noblefactor-engprod#746, adds them:
 
-- [x] The walk's fixture has a write through `OutOrStdout()`, and the walk reports it (row 3). The walk also reports every other way to hand `os.Stdout` on, such as `io.WriteString`, under whatever name a file imports `os`.
+- [x] Golangci-lint refuses every mention of stdout, `OutOrStdout()` among them, whatever a file calls the package (rows 3 and 4). It also refuses to import `pkg/result` outside the shared package. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, take the place of two source walks, `NoDirectStdout` and `NoPrivatePipeline` ([the plan of #776](../feature/776-output-enforcement.md)). Such a walk has to work out what each name means, on three systems, and every review found another way past it. The linter knows that already. A line that has to name stdout says why in a `//nolint:forbidigo` comment.
 - [x] `TestCommandLineScenario` runs `lore`, `star` and `writ`. It checks the exit code of a bad flag, an unknown command, a bad `--output` and an unknown configuration key, and that `--silent` leaves stderr empty and the result as it was (rows 6 to 8). `cmd/devlore-test` checks the same codes for its own program, and `make test` runs those tests every time. They build the program themselves, which Go's test cache doesn't see, so it gave the result for an older one.
 
 ## Test Plan
@@ -184,6 +184,8 @@ The last check before #887 closed compared each promise with the code. Rows 3, 6
 | 6 | 3 | `star --silent version` writes nothing to stderr | subprocess, `star` | the banner survives |
 | 7 | 4 | A bad flag, an unknown command and a bad `--output` exit 64 on each program | subprocess, four | the mapping is absent |
 | 8 | 4 | `config get nosuchkey` still exits 65 | subprocess, `writ` | the change broke what worked |
+
+Golangci-lint holds rows 3 and 4 since 2026-12-25 (phase 8).
 
 ## Files to Create/Modify
 
