@@ -4,6 +4,7 @@
 package goast
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"testing"
 )
 
-// samplePackages has the packages of the module example.com that a test's package can import.
+// samplePackages has the packages that a test's package can import: those of its module example.com, and of another.
 //
 // Go tells them from the paths alone neither by their names nor by what they declare.
 var samplePackages = map[string]string{
@@ -26,6 +27,9 @@ var samplePackages = map[string]string{
 		"func (r *ResourceBase) resourceBase() {}\n",
 	"names/names.go": "package names\n\nimport \"context\"\n\ntype Ctx = context.Context\n\n" +
 		"type Session struct{ Ctx }\n\ntype View[T any] = []*T\n",
+	"other/go.mod":          "module example.com/other\n\ngo 1.27\n",
+	"other/code_unix.go":    "//go:build unix\n\npackage other\n\ntype Result = string\n",
+	"other/code_windows.go": "package other\n\ntype Result = int\n",
 	"starlark/value.go": "package starlark\n\ntype Function struct{}\n\ntype Value interface{ String() string }\n\n" +
 		"type Callable interface {\n\tValue\n\tName() string\n}\n\ntype Number interface{ ~int | float64 }\n",
 	"yaml.v3/node.go": "package yaml\n\ntype Node struct{}\n",
@@ -144,7 +148,8 @@ func writePackage(t *testing.T, files map[string]string) string {
 
 	module := t.TempDir()
 	texts := maps.Clone(samplePackages)
-	texts["go.mod"] = "module example.com\n\ngo 1.27\n"
+	texts["go.mod"] = "module example.com\n\ngo 1.27\n\nrequire example.com/other v0.0.0\n\n" +
+		"replace example.com/other => ./other\n"
 	for name, text := range files {
 		texts["sample/"+name] = text
 	}
@@ -284,6 +289,83 @@ func local() { type hidden struct{} }
 	}
 }
 
+// TestBuilds_FindsContexts proves that a type counts as a context when it can serve as one, whatever its name is.
+//
+// What a caller can leave out of a value doesn't count, and neither does what a function would get later.
+func TestBuilds_FindsContexts(t *testing.T) {
+
+	const byHand = `
+
+type Whole interface {
+	Close() error
+	Deadline() (deadline time.Time, ok bool)
+	Done() <-chan struct{}
+	Err() error
+	Value(key any) any
+}
+`
+	build := buildOf(t, map[string]string{"sample.go": `package sample
+
+import (
+	"context"
+	"time"
+)
+
+type Input context.Context
+
+type Another = Input
+
+type Session struct{ Another }
+
+type More interface {
+	Input
+	Close() error
+}
+` + byHand + `
+type Call struct{}
+
+func (c *Call) Deadline() (deadline time.Time, ok bool) { return }
+
+func (c *Call) Done() <-chan struct{} { return nil }
+
+func (c *Call) Err() error { return nil }
+
+func (c *Call) Value(key any) any { return nil }
+
+type Part interface {
+	Done() <-chan struct{}
+	Err() error
+}
+
+type Box[T any] struct{ value T }
+
+type Options struct{ Parent Input }
+
+func With(
+	a Input, b Another, c *Input, d []Input, e [2]Input, f map[string]Input, g map[Input]string, h <-chan Input,
+	i Session, j *Session, k More, l Whole, m *Call, n Box[Input], o struct{ Input }, p ...Input,
+) {
+}
+
+func Without(a Part, b Call, c Options, d struct{ Parent Input }, e func(Input) Input, f Box[string], g any, h error) {}
+`})
+	for i, want := range []bool{true, false} {
+		for _, param := range build.Functions[i].Params {
+			if param.Type.Context != want {
+				t.Errorf("the parameter %s of %s, with the type %s, counts as a context: %t, want %t",
+					param.Name, build.Functions[i].Name, param.Type.Name, !want, want)
+			}
+		}
+	}
+
+	build = buildOf(t, map[string]string{
+		"sample.go": "package sample\n\nimport \"time\"" + byHand + "\nfunc Read(value Whole) {}\n",
+	})
+	if !build.Functions[0].Params[0].Type.Context {
+		t.Error("an interface with all methods of a context is none in a package that doesn't import context")
+	}
+}
+
 // TestBuilds_FindsMethodsOfEachType proves that a method belongs to a type, however its receiver spells that type.
 //
 // The names that a receiver gives to type parameters hide types of the package.
@@ -336,6 +418,222 @@ func (v View[K, V]) Map[W any](change func(V) W) *View[K, W] { return nil }
 	}
 	if len(build.Functions) > 0 {
 		t.Errorf("the methods are functions too: %v", describeFunctions(build.Functions))
+	}
+}
+
+// TestBuilds_FollowsImports proves that systems share a build only when what a package imports means the same there.
+//
+// Its declarations can rest on a file for Windows alone in the next package, or in the one after that.
+func TestBuilds_FollowsImports(t *testing.T) {
+
+	const variant, next = "example.com/sample/variant", "example.com/sample/next"
+	const onUnix = "darwin/amd64 darwin/arm64 linux/amd64 linux/arm64"
+	const onWindows = "windows/amd64 windows/arm64"
+	apart, together := []string{onUnix, onWindows}, []string{onUnix + " " + onWindows}
+	imported := func(importPath string) string { return `import "` + importPath + "\"\n\n" }
+
+	cases := []struct {
+		name     string
+		all      string            // what the imported package declares on every system
+		unix     string            // what it declares on macOS and Linux alone
+		windows  string            // what it declares on Windows alone
+		others   map[string]string // more files
+		imports  string            // what the package imports, or "" for the imported package by its name
+		spelling string            // the parameter's type, or "" for variant.Result
+		want     []string          // the systems of each build
+	}{
+		// What a type stands for.
+		{name: "alias", unix: "type Result = string", windows: "type Result = int", want: apart},
+		{
+			name: "alias of a type for each system", all: "type Result = []code",
+			unix: "type code string", windows: "type code int", want: apart,
+		},
+		{
+			name: "type that another one is defined by", all: "type Result code",
+			unix: "type code string", windows: "type code int", want: apart,
+		},
+		{
+			name: "type in a struct", all: "type Result struct{ code }",
+			unix: "type code struct{}", windows: "type code interface{}", want: apart,
+		},
+		{
+			name: "type for a type parameter", all: "type Result = list[code]\n\ntype list[T any] []T",
+			unix: "type code string", windows: "type code int", want: apart,
+		},
+		{
+			name: "type of another package", all: imported(next) + "type Result = next.Code",
+			others: map[string]string{
+				"next/a_unix.go":    "//go:build unix\n\npackage next\n\ntype Code string\n",
+				"next/b_windows.go": "package next\n\ntype Code int\n",
+			},
+			want: apart,
+		},
+		{
+			name: "type that a file imports with a dot", unix: "type Result = string", windows: "type Result = int",
+			imports: `. "` + variant + `"`, spelling: "Result", want: apart,
+		},
+		{name: "type of another module", imports: `"example.com/other"`, spelling: "other.Result", want: apart},
+		{
+			name: "type for each processor", others: map[string]string{
+				"variant/a_arm64.go": "package variant\n\ntype Result = string\n",
+				"variant/b_amd64.go": "package variant\n\ntype Result = int\n",
+			},
+			want: []string{"darwin/amd64 linux/amd64 windows/amd64", "darwin/arm64 linux/arm64 windows/arm64"},
+		},
+
+		// What a type can do.
+		{name: "method", all: "type Result struct{}", windows: "func (r *Result) Read() {}", want: apart},
+		{
+			name: "method that Windows lacks", all: "type Result struct{}", unix: "func (r *Result) Read() {}",
+			want: apart,
+		},
+		{
+			name: "method of a type in a struct", all: "type Result struct{ code }\n\ntype code struct{}",
+			windows: "func (c code) Read() {}", want: apart,
+		},
+		{
+			name: "method of a type with type parameters", all: "type Result = *list[string]\n\ntype list[T any] []T",
+			windows: "func (l *(list[T])) Read() {}", want: apart,
+		},
+		{
+			name: "method of an alias", all: "type Result struct{}\n\ntype code = *Result",
+			windows: "func (c code) Read() {}", want: apart,
+		},
+		{
+			name: "method of an alias for Windows alone", all: "type Result struct{}",
+			windows: "type code = Result\n\nfunc (c *code) Read() {}", want: apart,
+		},
+
+		// What a value is.
+		{
+			name: "constant", all: "type Result [size]string", unix: "const size = 1", windows: "const size = 2",
+			want: apart,
+		},
+		{
+			name: "constant without a value of its own",
+			all:  "type Result [second]string\n\nconst (\n\tfirst = iota + size\n\tsecond\n)",
+			unix: "const size = 1", windows: "const size = 2", want: apart,
+		},
+		{
+			name: "variable with the type of a function's result", all: "var Sizes = sizes()",
+			unix: "func sizes() [1]int { panic(0) }", windows: "func sizes() [2]int { panic(0) }",
+			spelling: "[len(variant.Sizes)]string", want: apart,
+		},
+
+		// Go's own names.
+		{name: "type that hides Go's own", all: "type Result = []string", windows: "type string int", want: apart},
+		{
+			name:    "constant that hides Go's own",
+			all:     "type Result [second]string\n\nconst (\n\tfirst = iota + 1\n\tsecond\n)",
+			windows: "const iota = 5", want: apart,
+		},
+
+		// What makes no difference.
+		{
+			name: "other names", all: "type Result struct{}\n\ntype code struct{}", unix: "func help() {}",
+			windows: "func help() {}\n\nfunc (c *code) Read() {}\n\nconst size = 1\n\ntype more struct{ Result }",
+			want:    together,
+		},
+		{
+			name: "what the body of a function needs",
+			all:  "type Result struct{}\n\nfunc (r *Result) Read() { help() }",
+			unix: "func help() {}", windows: "func help() { type string int }", want: together,
+		},
+		{
+			name: "test", all: "type Result struct{}",
+			others: map[string]string{
+				"variant/code_windows_test.go": "package variant\n\ntype alias = Result\n\nfunc (a *alias) Read() {}\n",
+			},
+			want: together,
+		},
+		{name: "Go's own library", all: imported("os") + "type Result = os.File", want: together},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			t.Parallel()
+			files := maps.Clone(c.others)
+			if files == nil {
+				files = map[string]string{}
+			}
+			for name, declared := range map[string]string{
+				"all.go": c.all, "code_unix.go": c.unix, "code_windows.go": c.windows,
+			} {
+				header := "package variant\n\n"
+				if name == "code_unix.go" {
+					header = "//go:build unix\n\n" + header
+				}
+				if declared != "" {
+					files["variant/"+name] = header + declared + "\n"
+				}
+			}
+			files["sample.go"] = "package sample\n\nimport " + cmp.Or(c.imports, `"`+variant+`"`) +
+				"\n\nfunc Read(value " + cmp.Or(c.spelling, "variant.Result") + ") {}\n"
+
+			builds, err := newTestProvider().Builds(writePackage(t, files), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i := range builds {
+				got = append(got, strings.Join(builds[i].Systems, " "))
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("the builds are for\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}
+
+// TestBuilds_ListsImportsOfItsModule proves that a build names every folder that a change in the package can come from.
+//
+// It names those that the package needs through others, those for a body alone, and one that isn't there yet. Another
+// module's packages change only with the version in go.mod. What an imported package needs on Linux alone counts once
+// one of its names means something else there.
+func TestBuilds_ListsImportsOfItsModule(t *testing.T) {
+
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  []string // the folders of each build
+	}{
+		{"each way to need a package", map[string]string{
+			"../root.go":           "package root\n",
+			"child/child.go":       "package child\n\nimport _ \"example.com\"\n",
+			"child/child_linux.go": "package child\n\nimport _ \"example.com/starlark\"\n",
+			"sample.go": `package sample
+
+import (
+	"context"
+
+	payload "example.com/formatwire"
+	"example.com/names"
+	_ "example.com/other"
+	_ "example.com/sample/child"
+)
+
+func Read(ctx names.Ctx) context.Context { return payload.Local }
+`,
+		}, []string{". formatwire missing names sample/child"}},
+		{"another meaning on Linux", map[string]string{
+			"child/child_linux.go": "package child\n\nimport \"example.com/starlark\"\n\ntype Value = starlark.Value\n",
+			"child/child_other.go": "//go:build !linux\n\npackage child\n\ntype Value = string\n",
+			"sample.go": "package sample\n\nimport \"example.com/sample/child\"\n\n" +
+				"func Read(value child.Value) {}\n",
+		}, []string{"sample/child", "sample/child starlark"}},
+	} {
+		builds, err := newTestProvider().Builds(writePackage(t, c.files), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, build := range builds {
+			got = append(got, strings.Join(build.Imports, " "))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: the folders of each build are %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -462,6 +760,14 @@ func TestBuilds_RefusesMistake(t *testing.T) {
 		"type of itself": {
 			map[string]string{"sample.go": sample + "type Size struct{ inner Size }\n"},
 			"sample.go:3:6: invalid recursive type: Size refers to itself",
+		},
+		"import without any files on Windows": {
+			map[string]string{
+				"sample.go": sample + "import \"example.com/sample/variant\"\n\n" +
+					"func Read(value variant.Value) {}\n",
+				"variant/value_unix.go": "//go:build unix\n\npackage variant\n\ntype Value struct{}\n",
+			},
+			"goast.builds: for windows/amd64, windows/arm64: ",
 		},
 		"method of no type": {
 			map[string]string{"sample.go": sample + "func (p *Provider) Read() {}\n"},
@@ -828,6 +1134,75 @@ func TestCall(t *testing.T) {
 		if found := strings.Join(mistakes, "\n"); c.want == "" && found != "" || c.want != "" &&
 			(len(mistakes) != 1 || !strings.HasPrefix(found, place) || !strings.Contains(found, c.want)) {
 			t.Errorf("%s: the mistakes are\n%s\nwant one in %s with %q, or none for none", c.name, found, place, c.want)
+		}
+	}
+}
+
+// TestMistakes_FollowsImports proves that generated code is checked for each meaning that an imported package has.
+//
+// The files by hand are the same on every system. On Windows alone, a type that the code takes for a resource is none.
+func TestMistakes_FollowsImports(t *testing.T) {
+
+	const byHand = `package sample
+
+import "example.com/sample/variant"
+
+func Discover() (variant.Token, error) { panic("") }
+`
+	const wrapper = `package sample
+
+import (
+	"example.com/module/pkg/op"
+	provider "example.com/sample"
+)
+
+func find() (op.Resource, error) { return provider.Discover() }
+`
+	const direct = `package sample
+
+import (
+	"example.com/module/pkg/op"
+	"example.com/sample/variant"
+)
+
+var _ op.Resource = *new(variant.Token)
+`
+	const test = `package sample_test
+
+import sample "example.com/sample/gen"
+
+func double(n int) int { return n + n }
+
+var _ = double(sample.Found)
+`
+	files := func(byHand, windows string) map[string]string {
+		const header = "package variant\n\nimport \"example.com/module/pkg/op\"\n\ntype Resource = op.Resource\n\n"
+		return map[string]string{
+			"sample.go": byHand, "variant/token_unix.go": "//go:build unix\n\n" + header + "type Token = Resource\n",
+			"variant/token_windows.go": header + "type Token = " + windows + "\n",
+		}
+	}
+	for _, c := range []struct {
+		name, byHand, windows string
+		generated             map[string]string
+		want                  string
+	}{
+		{"result of the package's function", byHand, "string", map[string]string{"gen/token.gen.go": wrapper},
+			"string does not implement"},
+		{"the same on Windows", byHand, "Resource", map[string]string{"gen/token.gen.go": wrapper}, ""},
+		{"import of the generated code", "package sample\n", "string", map[string]string{"gen/token.gen.go": direct},
+			"string does not implement"},
+		{"import of a generated test", "package sample\n", "string", map[string]string{
+			"gen/token.gen_test.go": strings.Replace(direct, "package sample", "package sample_test", 1),
+		}, "string does not implement"},
+		{"names of the generated code itself", "package sample\n", "string", map[string]string{
+			"gen/found.gen.go": "package sample\n\nconst Found = 1\n", "gen/found.gen_test.go": test,
+		}, ""},
+	} {
+		mistakes, err := newTestProvider().Mistakes(writePackage(t, files(c.byHand, c.windows)), c.generated, nil)
+		if found := strings.Join(mistakes, "\n"); err != nil || c.want == "" && found != "" ||
+			c.want != "" && !strings.Contains(found, c.want) {
+			t.Errorf("%s: the mistakes are %q with the error %v, want %q", c.name, found, err, c.want)
 		}
 	}
 }

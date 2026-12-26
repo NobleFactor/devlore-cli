@@ -314,15 +314,16 @@ def caller_params(method):
 def refuse_uncallable(methods, type_name):
     """Fail if a caller couldn't call one of the methods.
 
-    A caller can't give a context.Context, and pkg/op doesn't fill it in. The same goes for a parameter that is made of
-    contexts, such as a list or a map of them. Neither can a caller give the types for a method's type parameters.
+    A caller can't give a context.Context, whatever name its type has, and pkg/op doesn't fill it in. The same goes for
+    a parameter that is made of contexts, such as a list or a map of them. Neither can a caller give the types for a
+    method's type parameters.
     """
     for m in methods:
         if m.type_params:
             fail("%s.%s has type parameters, and no caller can choose their types: declare a method for each type" %
                  (type_name, m.name))
-        for p in m.params:
-            if "context.Context" in p.type.parts:
+        for p in caller_params(m):
+            if p.type.context:
                 fail("%s.%s takes a context.Context: take *op.ActivationRecord first, which has the context" %
                      (type_name, m.name))
 
@@ -935,28 +936,32 @@ def render_file(command, template_name, descriptor, filename, label, method_coun
     output[filename] = goast.render(template=template_content, data=render_data)
 
 def own_files(path):
-    """Map the name below path of each file there that star generated to the file.
-
-    star's mark tells them from the files of another generator. star leaves an empty file when somebody ends it while it
-    writes. So one that has a name of star's counts as well, because nothing gets lost with it.
-    """
+    """Map the name below path of each file there that star generated to the file."""
     files = {}
     for pattern in GENERATED_FILES:
         for entry in file.glob(path + "/" + pattern, include_gitignored = True):
             name = pattern[:pattern.rindex("*")] + file.name(entry.source_path.abs())
-            is_named_by_star = name in [ACTION_NAMES, "gen/" + file.name(name)]
-            mark = goast.generated_mark(path + "/" + name)
-            if mark == GENERATED_MARK or is_named_by_star and is_empty(path + "/" + name):
+            if is_own(path, name):
                 files[name] = entry
     return files
+
+def is_own(path, name):
+    """Report whether star generated the file that has this name below path.
+
+    star's mark tells its files from those of another generator. star leaves an empty file when somebody ends it while
+    it writes. So an empty one with a name of star's counts as well, because nothing gets lost with it.
+    """
+    is_named_by_star = name in [ACTION_NAMES, "gen/" + file.name(name)]
+    mark = goast.generated_mark(path + "/" + name)
+    return mark == GENERATED_MARK or is_named_by_star and is_empty(path + "/" + name)
 
 def is_empty(path):
     """Report whether path is a file without any text in it."""
     return file.is_file(path) and file.read_text(path) == ""
 
-def refuse_others_files(path, output, own):
-    """Stop when star needs the name of a file that a person or another generator made."""
-    others = [path + "/" + name for name in output if name not in own and file.exists(path + "/" + name)]
+def refuse_others_files(path, names):
+    """Stop when star needs one of these names below path, and a person or another generator made the file there."""
+    others = [path + "/" + name for name in names if file.exists(path + "/" + name) and not is_own(path, name)]
     if others:
         fail("these files lack star's mark, and star needs their names: %s. Rename or delete them" % ", ".join(others))
 
@@ -972,10 +977,14 @@ def write_output(path, output, own, dry_run):
     A provider that loses a surface, a resource or a returned type no longer renders the file for it, and Go would go on
     compiling the old one. A file that is right already isn't written again, because star keeps a copy of each file that
     it replaces.
+
+    Another program can make a file, or fill an empty one, while star reads the package. So star looks at each file once
+    more right before it writes or deletes it.
     """
     for filename, code in output.items():
         out_path = path + "/" + filename
-        if filename in own and file.read_text(out_path) == code:
+        refuse_others_files(path, [filename])
+        if file.exists(out_path) and file.read_text(out_path) == code:
             note("Unchanged: " + out_path)
             continue
         if dry_run:
@@ -988,13 +997,25 @@ def write_output(path, output, own, dry_run):
         succeed("Wrote " + out_path)
 
     for filename, entry in own.items():
-        if filename in output:
+        if filename in output or not file.exists(path + "/" + filename) or not is_own(path, filename):
             continue
         if dry_run:
             note("would delete %s/%s" % (path, filename))
             continue
         file.remove(entry)
         succeed("Deleted %s/%s" % (path, filename))
+
+def write_imports(path, builds, dry_run):
+    """Write a file that names the folder of each package that the builds need from their own module, one a line.
+
+    make generates the code again when a file in one of these folders has changed.
+    """
+    if dry_run:
+        note("would write " + path)
+        return
+    folders = sorted({folder: True for build in builds for folder in build.imports})
+    file.write_text(path, "".join([folder + "\n" for folder in folders]), mode = 0o644)
+    succeed("Wrote " + path)
 
 # =============================================================================
 # Entry Point
@@ -1038,7 +1059,9 @@ def run(command, ctx):
     # Check every file, then write them, and delete the ones that the package no longer needs
     # -------------------------------------------------------------------------
     if output:
-        refuse_others_files(path, output, own)
+        refuse_others_files(path, output)
         refuse_mistakes(path, output, own)
     write_output(path, output, own, ctx.dry_run)
+    if ctx.args.get("imports", ""):
+        write_imports(ctx.args["imports"], builds, ctx.dry_run)
     succeed("Done. Generated %d file(s) for %s" % (len(output), provider))

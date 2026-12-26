@@ -38,7 +38,7 @@ var (
 type loader struct {
 	system string                    // the system, such as linux/arm64
 	listed map[string]listedPackage  // what the go command says about each package, by import path
-	loaded map[string]*types.Package // the packages, by import path, with nil for one that isn't complete yet
+	loaded map[string]*loadedPackage // the packages, by import path, with nil for one that isn't complete yet
 }
 
 // region UNEXPORTED METHODS
@@ -47,7 +47,28 @@ type loader struct {
 
 // Fallible actions
 
+// contextType reads the interface context.Context.
+//
+// Returns:
+//   - `*types.Interface`: the interface.
+//   - `error`: why the package context has none.
+func (l *loader) contextType() (*types.Interface, error) {
+
+	found, err := l.load("context")
+	if err != nil {
+		return nil, err
+	}
+	if declared := found.Scope().Lookup("Context"); declared != nil {
+		if t, ok := declared.Type().Underlying().(*types.Interface); ok {
+			return t, nil
+		}
+	}
+	return nil, errors.New("the package context declares no interface Context")
+}
+
 // list asks the go command about a package, about those that its files import, and about all that these need.
+//
+// It asks about the package context as well, because a parameter can be a context without any import of that package.
 //
 // Parameters:
 //   - `folder`: the package's folder.
@@ -59,7 +80,8 @@ type loader struct {
 func (l *loader) list(folder string, files []*ast.File) (string, error) {
 
 	arguments := []string{
-		"-e", "-deps", "-json=Dir,Error,GoFiles,ImportMap,ImportPath,Match,Module,Name", "--", ".",
+		"-e", "-deps",
+		"-json=Dir,Error,GoFiles,IgnoredGoFiles,ImportMap,ImportPath,Match,Module,Name,Standard", "--", ".", "context",
 	}
 	for _, file := range files {
 		for _, spec := range file.Imports {
@@ -76,7 +98,7 @@ func (l *loader) list(folder string, files []*ast.File) (string, error) {
 	}
 
 	own := ""
-	l.listed, l.loaded = map[string]listedPackage{}, map[string]*types.Package{}
+	l.listed, l.loaded = map[string]listedPackage{}, map[string]*loadedPackage{}
 	for decoder := json.NewDecoder(bytes.NewReader(found)); ; {
 		var listed listedPackage
 		if err := decoder.Decode(&listed); errors.Is(err, io.EOF) {
@@ -105,7 +127,7 @@ func (l *loader) load(importPath string) (*types.Package, error) {
 		return types.Unsafe, nil
 	}
 	if found, begun := l.loaded[importPath]; found != nil {
-		return found, nil
+		return found.found, nil
 	} else if begun {
 		return nil, errors.New("it imports itself through other packages")
 	}
@@ -117,17 +139,16 @@ func (l *loader) load(importPath string) (*types.Package, error) {
 	l.loaded[importPath] = nil
 	key := [2]string{l.system, listed.Dir}
 	if known, ok := shared.Load(key); ok && !listed.Module.Main {
-		if found, ok := known.(*types.Package); ok && l.hasImportsOf(found) {
-			l.loaded[importPath] = found
-			return found, nil
+		if loaded, ok := known.(*loadedPackage); ok && l.hasImportsOf(loaded.found) {
+			l.loaded[importPath] = loaded
+			return loaded.found, nil
 		}
 	}
-	// diagnose-ignored-error: Go's compiler reports the mistakes; see docs/architecture/2.8-eventing-infrastructure.md
-	found, _ := l.check(importPath, parseFiles(listed.Dir, listed.GoFiles), false, nil)
+	loaded := l.check(importPath, listed.files(listed.GoFiles), false)
 	if !listed.Module.Main {
-		shared.Store(key, found)
+		shared.Store(key, loaded)
 	}
-	return found, nil
+	return loaded.found, nil
 }
 
 // Actions
@@ -138,14 +159,10 @@ func (l *loader) load(importPath string) (*types.Package, error) {
 //   - `importPath`: the package's import path.
 //   - `files`: the files. Without the bodies, they lose the imports that only bodies use.
 //   - `bodies`: whether to read the bodies of the functions.
-//   - `info`: takes what the names in the files stand for, or nil.
 //
 // Returns:
-//   - `*types.Package`: the package, as far as Go understands it.
-//   - `[]types.Error`: the mistakes in the files, each with its place.
-func (l *loader) check(
-	importPath string, files []*ast.File, bodies bool, info *types.Info,
-) (*types.Package, []types.Error) {
+//   - `*loadedPackage`: the package.
+func (l *loader) check(importPath string, files []*ast.File, bodies bool) *loadedPackage {
 
 	renamed := l.listed[importPath].ImportMap
 	if !bodies {
@@ -154,12 +171,15 @@ func (l *loader) check(
 		}
 	}
 
-	var mistakes []types.Error
+	loaded := &loadedPackage{}
+	if !l.listed[importPath].Standard {
+		loaded.meanings = types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	}
 	_, processor, _ := strings.Cut(l.system, "/")
 	settings := types.Config{
 		Error: func(err error) {
 			if mistake, ok := errors.AsType[types.Error](err); ok {
-				mistakes = append(mistakes, mistake)
+				loaded.mistakes = append(loaded.mistakes, mistake)
 			}
 		},
 		IgnoreFuncBodies: !bodies,
@@ -169,9 +189,35 @@ func (l *loader) check(
 		Sizes: types.SizesFor("gc", processor),
 	}
 	//nolint:errcheck // diagnose-ignored-error: it's in mistakes; see docs/architecture/2.8-eventing-infrastructure.md
-	found, _ := settings.Check(importPath, places, files, info)
-	l.loaded[importPath] = found
-	return found, mistakes
+	loaded.found, _ = settings.Check(importPath, places, files, &loaded.meanings)
+	if !l.listed[importPath].Standard {
+		loaded.declared = declarations(files, loaded.meanings.Defs)
+	}
+	l.loaded[importPath] = loaded
+	return loaded
+}
+
+// foldersBeside lists the folders of the packages that another one needs from its own module.
+//
+// A package that isn't there yet counts as well. Go doesn't know its module, but its import path tells.
+//
+// Parameters:
+//   - `importPath`: the import path of the other package, which list has asked the go command about.
+//
+// Returns:
+//   - `[]string`: the folders, sorted, as paths in the module with slashes.
+func (l *loader) foldersBeside(importPath string) []string {
+
+	var folders []string
+	module := l.listed[importPath].Module.Path
+	for other := range l.listed {
+		folder, inside := strings.CutPrefix(other+"/", module+"/")
+		if inside && other != importPath && slices.Contains([]string{"", module}, l.listed[other].Module.Path) {
+			folders = append(folders, cmp.Or(strings.TrimSuffix(folder, "/"), "."))
+		}
+	}
+	slices.Sort(folders)
+	return folders
 }
 
 // hasImportsOf reports whether the loader has the same packages for all imports of a package from another loader.
@@ -271,45 +317,123 @@ type listedPackage struct {
 	ImportMap  map[string]string    // the import paths in the files that stand for others
 	ImportPath string               // its import path
 	Match      []string             // the arguments of the go command that name it
-	Module     struct{ Main bool }  // whether it belongs to the module that the go command works in
+	Module     listedModule         // the module that it belongs to
 	Name       string               // its name
+	Standard   bool                 // whether it belongs to Go's own library
+
+	IgnoredGoFiles []string // the names of the files that Go leaves out on this system, tests among them
+}
+
+// region UNEXPORTED METHODS
+
+// region Behaviors
+
+// file reads one file of the package.
+//
+// Parameters:
+//   - `name`: the name of the file.
+//
+// Returns:
+//   - `*ast.File`: the file, with a gap at each syntax error, or nil when it can't be read.
+func (p *listedPackage) file(name string) *ast.File {
+
+	//nolint:errcheck // diagnose-ignored-error: Go reports it; see docs/architecture/2.8-eventing-infrastructure.md
+	file, _ := parser.ParseFile(places, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+	return file
+}
+
+// files reads several files of the package, all at the same time.
+//
+// Parameters:
+//   - `names`: the names of the files.
+//
+// Returns:
+//   - `[]*ast.File`: the files that it can read.
+func (p *listedPackage) files(names []string) []*ast.File {
+
+	files := make([]*ast.File, len(names))
+	var group sync.WaitGroup
+	for i, name := range names {
+		group.Go(func() { files[i] = p.file(name) })
+	}
+	group.Wait()
+	return slices.DeleteFunc(files, func(file *ast.File) bool { return file == nil })
+}
+
+// endregion
+
+// endregion
+
+// listedModule is what the go command says about a module.
+type listedModule struct {
+	Main bool   // whether it is the one that the go command works in
+	Path string // the beginning of its packages' import paths
+}
+
+// loadedPackage is a package that Go's type checker has read.
+type loadedPackage struct {
+	found    *types.Package            // what it declares, as far as Go understands it
+	meanings types.Info                // what the names in it stand for, unless it belongs to Go's own library
+	declared map[types.Object]ast.Node // the syntax that declares each of its names, again without Go's own library
+	mistakes []types.Error             // the mistakes in it, each with its place
 }
 
 // endregion
 
 // region HELPER FUNCTIONS
 
-// parseFile reads a file of an imported package.
+// declarations finds the syntax that declares each name in files, except for those in functions.
 //
 // Parameters:
-//   - `path`: the file.
+//   - `files`: the files.
+//   - `meanings`: what Go's type checker makes of the names that the files declare.
 //
 // Returns:
-//   - `*ast.File`: the file, with a gap at each syntax error, or nil when it can't be read.
-func parseFile(path string) *ast.File {
+//   - `map[types.Object]ast.Node`: the syntax of each function, method, type, variable and constant.
+func declarations(files []*ast.File, meanings map[*ast.Ident]types.Object) map[types.Object]ast.Node {
 
-	//nolint:errcheck // diagnose-ignored-error: Go reports it; see docs/architecture/2.8-eventing-infrastructure.md
-	file, _ := parser.ParseFile(places, path, nil, parser.SkipObjectResolution)
-	return file
+	declared := map[types.Object]ast.Node{}
+	for _, file := range files {
+		for _, declaration := range file.Decls {
+			switch t := declaration.(type) {
+			case *ast.FuncDecl:
+				declared[meanings[t.Name]] = t
+			case *ast.GenDecl:
+				for name, syntax := range namesIn(t) {
+					declared[meanings[name]] = syntax
+				}
+			}
+		}
+	}
+	return declared
 }
 
-// parseFiles reads files of an imported package, all at the same time.
+// namesIn finds the names that a declaration of types, variables or constants declares.
+//
+// A constant without a value repeats the one before it, so each constant stands for its whole group.
 //
 // Parameters:
-//   - `folder`: the package's folder.
-//   - `names`: the names of the files.
+//   - `group`: the declaration, which can have several specs.
 //
 // Returns:
-//   - `[]*ast.File`: the files that it can read.
-func parseFiles(folder string, names []string) []*ast.File {
+//   - `map[*ast.Ident]ast.Node`: the syntax for each name.
+func namesIn(group *ast.GenDecl) map[*ast.Ident]ast.Node {
 
-	files := make([]*ast.File, len(names))
-	var group sync.WaitGroup
-	for i, name := range names {
-		group.Go(func() { files[i] = parseFile(filepath.Join(folder, name)) })
+	names := map[*ast.Ident]ast.Node{}
+	for _, spec := range group.Specs {
+		switch t := spec.(type) {
+		case *ast.TypeSpec:
+			names[t.Name] = t
+		case *ast.ValueSpec:
+			for _, name := range t.Names {
+				names[name] = t
+				if group.Tok == token.CONST {
+					names[name] = group
+				}
+			}
+		}
 	}
-	group.Wait()
-	return slices.DeleteFunc(files, func(file *ast.File) bool { return file == nil })
+	return names
 }
 
 // endregion

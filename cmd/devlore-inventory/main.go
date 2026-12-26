@@ -83,7 +83,7 @@ func main() {
 
 // region SUPPORTING TYPES
 
-// frameworkAlone gives Go's type checker pkg/op for the imports of a file, and no other package.
+// frameworkAlone gives Go's type checker pkg/op for the imports of a file, and none of the other packages.
 type frameworkAlone struct {
 	framework *types.Package // pkg/op, with the functions that announce and nothing else
 }
@@ -92,7 +92,7 @@ type frameworkAlone struct {
 
 // region Behaviors
 
-// Import returns pkg/op.
+// Import returns pkg/op, or the package unsafe, which has no code.
 //
 // Parameters:
 //   - `importPath`: the import path that a file names.
@@ -102,10 +102,13 @@ type frameworkAlone struct {
 //   - `error`: for every other import path. The type checker goes on without knowing what that package declares.
 func (f frameworkAlone) Import(importPath string) (*types.Package, error) {
 
-	if importPath != f.framework.Path() {
-		return nil, fmt.Errorf("the inventory doesn't read %s", importPath)
+	switch importPath {
+	case f.framework.Path():
+		return f.framework, nil
+	case types.Unsafe.Path():
+		return types.Unsafe, nil
 	}
-	return f.framework, nil
+	return nil, fmt.Errorf("the inventory doesn't read %s", importPath)
 }
 
 // endregion
@@ -114,14 +117,19 @@ func (f frameworkAlone) Import(importPath string) (*types.Package, error) {
 
 // startUp follows what a package does when a program starts. That is all that a blank import of it can lead to.
 //
-// It goes by the names in the package's code. So it finds calls that never happen, such as one behind a condition that
+// It goes by the names in the package's code. The call of a method leads to that method alone. But once a value gets
+// into an interface, or to code that the inventory doesn't read, each method of its type can run. The same goes for a
+// value whose type depends on such code. So startUp finds calls that never happen, such as one behind a condition that
 // never holds, but it misses none that the package makes.
 type startUp struct {
-	found     bool                      // whether the code that runs names a function of the framework
-	framework *types.Package            // pkg/op, with the functions that announce and nothing else
-	meanings  types.Info                // what each name stands for, and which expressions are types
-	open      []ast.Node                // the code that runs, or can run, and that nobody has read so far
-	unused    map[types.Object]ast.Node // what the code declares, as long as nothing that runs names it
+	exposed   map[types.Object]bool   // the types whose methods can all run
+	found     bool                    // whether the code that runs names a function of the framework
+	framework *types.Package          // pkg/op, with the functions that announce and nothing else
+	meanings  types.Info              // what Go's type checker makes of the names and the expressions in the code
+	open      []func()                // each reads code that runs, or can run, and that nobody has read so far
+	repeated  *ast.ValueSpec          // the last declaration that names a type or a value, for the constants after it
+	scope     *types.Scope            // what the package declares
+	unused    map[types.Object]func() // each reads what declares a name, as long as nothing that runs uses the name
 }
 
 // region UNEXPORTED METHODS
@@ -139,21 +147,35 @@ type startUp struct {
 //   - `values`: one value for each name, one for all of them, or none.
 func (s *startUp) assign(names []ast.Expr, kind ast.Expr, values []ast.Expr) {
 
+	given := s.typesOf(values)
 	for i, name := range names {
-		given := &ast.CompositeLit{Type: kind}
+		var own []ast.Expr
 		if len(values) == len(names) {
-			given.Elts = values[i : i+1]
+			own = values[i : i+1]
 		} else if i == 0 {
-			given.Elts = values
+			own = values
+		}
+		if slices.ContainsFunc(own, s.calls) {
+			s.open = append(s.open, func() { s.read(own...) })
 		}
 
+		take := func() {
+			if kind != nil {
+				s.read(kind)
+			}
+			s.read(own...)
+			if i < len(given) {
+				s.give(given[i], s.meanings.TypeOf(name))
+			}
+		}
 		switch ident, isName := name.(*ast.Ident); {
 		case !isName:
-			s.open = append(s.open, name, given)
-		case ident.Name != "_" && s.meanings.Defs[ident] == nil, slices.ContainsFunc(given.Elts, s.calls):
-			s.open = append(s.open, given)
-		case ident.Name != "_":
-			s.unused[s.meanings.Defs[ident]] = given
+			s.open = append(s.open, func() { s.read(name) }, take)
+		case ident.Name == "_":
+		case s.meanings.Defs[ident] == nil:
+			s.open = append(s.open, take)
+		default:
+			s.unused[s.meanings.Defs[ident]] = take
 		}
 	}
 }
@@ -179,6 +201,228 @@ func (s *startUp) calls(value ast.Expr) bool {
 	return found
 }
 
+// declare takes in a declaration of variables or constants.
+//
+// Parameters:
+//   - `declaration`: the declaration. A constant without a type and a value has those of the constant before it.
+func (s *startUp) declare(declaration *ast.ValueSpec) {
+
+	if declaration.Type != nil || len(declaration.Values) > 0 || s.repeated == nil {
+		s.repeated = declaration
+	}
+	names := make([]ast.Expr, len(declaration.Names))
+	for i, name := range declaration.Names {
+		names[i] = name
+	}
+	s.assign(names, s.repeated.Type, s.repeated.Values)
+}
+
+// doubt takes in an expression whose type the type checker doesn't know, because another package has a part in it.
+//
+// It can have the type of each part that hands its own type on. A part that nobody knows either has a turn of its own.
+//
+// Parameters:
+//   - `expression`: the expression.
+func (s *startUp) doubt(expression ast.Expr) {
+
+	var parts []ast.Expr
+	switch t := expression.(type) {
+	case *ast.ArrayType:
+		parts = []ast.Expr{t.Elt}
+	case *ast.BinaryExpr:
+		if t.Op.Precedence() != token.EQL.Precedence() { // A comparison is true or false.
+			parts = []ast.Expr{t.X, t.Y}
+		}
+	case *ast.CallExpr:
+		parts = []ast.Expr{t.Fun}
+		if s.meanings.Types[t.Fun].IsBuiltin() {
+			parts = t.Args
+		}
+	case *ast.IndexExpr:
+		if elementOf(s.meanings.TypeOf(t.X)) == nil || s.meanings.Types[t.X].IsType() {
+			parts = []ast.Expr{t.X, t.Index}
+		}
+	case *ast.IndexListExpr:
+		parts = []ast.Expr{t.X}
+	case *ast.SliceExpr:
+		parts = []ast.Expr{t.X}
+	case *ast.UnaryExpr:
+		parts = []ast.Expr{t.X}
+	}
+
+	for _, part := range parts {
+		t := s.meanings.TypeOf(part)
+		if function, ok := t.(*types.Signature); ok {
+			t = function.Results()
+		}
+		s.expose(t)
+	}
+}
+
+// expose takes in that each method of a value can run, because nobody can tell which ones the code calls.
+//
+// The same goes for all that somebody can get from the value: what it holds, and what its methods take and return.
+//
+// Parameters:
+//   - `t`: the value's type, or nil when the type checker doesn't know it.
+func (s *startUp) expose(t types.Type) {
+
+	switch t := types.Unalias(t).(type) {
+	case *types.Named:
+		if s.exposed[t.Obj()] {
+			return // The types that it gets for its parameters are exposed where the code names or infers them.
+		}
+		s.exposed[t.Obj()] = true
+		for method := range t.Origin().Methods() {
+			s.use(method)
+			s.expose(method.Signature())
+		}
+		s.expose(t.Origin().Underlying())
+	case *types.Map:
+		s.expose(t.Key())
+		s.expose(t.Elem())
+	case interface{ Elem() types.Type }:
+		s.expose(t.Elem())
+	case *types.Struct:
+		for field := range t.Fields() {
+			s.expose(field.Type())
+		}
+	case *types.Signature:
+		s.expose(t.Params())
+		s.expose(t.Results())
+	case *types.Tuple:
+		for variable := range t.Variables() {
+			s.expose(variable.Type())
+		}
+	}
+}
+
+// fill takes in what a literal puts into its fields or its elements.
+//
+// Parameters:
+//   - `literal`: the literal.
+func (s *startUp) fill(literal *ast.CompositeLit) {
+
+	kind := underlying(s.meanings.TypeOf(literal))
+	if pointer, ok := kind.(*types.Pointer); ok {
+		kind = underlying(pointer.Elem()) // Inside another literal, {} can stand for &T{}.
+	}
+	structure, isStructure := kind.(*types.Struct)
+	table, isTable := kind.(*types.Map)
+
+	for i, element := range literal.Elts {
+		value, place := element, elementOf(kind)
+		pair, hasKey := element.(*ast.KeyValueExpr)
+		if hasKey {
+			value = pair.Value
+		}
+		switch {
+		case isStructure && hasKey:
+			place = s.meanings.TypeOf(pair.Key)
+		case isStructure && i < structure.NumFields():
+			place = structure.Field(i).Type()
+		case isTable && hasKey:
+			s.give(s.meanings.TypeOf(pair.Key), table.Key())
+		}
+		s.give(s.meanings.TypeOf(value), place)
+	}
+}
+
+// give takes in that the code puts a value into a place, such as a variable, a field or a parameter.
+//
+// Parameters:
+//   - `value`: the value's type, or nil when the type checker doesn't know it.
+//   - `place`: the place's type, or nil in the same way.
+func (s *startUp) give(value, place types.Type) {
+
+	if known := underlying(place); unknown(known) || types.IsInterface(known) {
+		s.expose(value)
+	}
+}
+
+// hand takes in the values that a part of the code puts into places, such as the arguments of a call.
+//
+// Parameters:
+//   - `node`: the part. For an assignment and a declaration there is assign, because nobody has to use a name.
+func (s *startUp) hand(node ast.Node) {
+
+	switch t := node.(type) {
+	case *ast.CallExpr:
+		called := s.meanings.Types[t.Fun]
+		if called.IsBuiltin() && unknown(called.Type) {
+			return // The result is a constant, which Go finds without the values.
+		}
+		for i, value := range s.typesOf(t.Args) {
+			s.give(value, parameterOf(called, i))
+		}
+	case *ast.CompositeLit:
+		s.fill(t)
+	case *ast.FuncDecl:
+		s.returns(t.Body, s.meanings.TypeOf(t.Name))
+	case *ast.FuncLit:
+		s.returns(t.Body, s.meanings.TypeOf(t))
+	case *ast.IndexExpr:
+		s.instantiate(t.Index)
+		if table, ok := underlying(s.meanings.TypeOf(t.X)).(*types.Map); ok {
+			s.give(s.meanings.TypeOf(t.Index), table.Key())
+		}
+	case *ast.IndexListExpr:
+		s.instantiate(t.Indices...)
+	case *ast.RangeStmt:
+		if t.Tok == token.ASSIGN {
+			s.expose(s.meanings.TypeOf(t.X))
+		}
+	case *ast.SendStmt:
+		s.give(s.meanings.TypeOf(t.Value), elementOf(s.meanings.TypeOf(t.Chan)))
+	}
+}
+
+// instantiate takes in the types that code gives to a generic function or type, which can call any of their methods.
+//
+// Parameters:
+//   - `arguments`: the types, or the index of a list, which counts for nothing.
+func (s *startUp) instantiate(arguments ...ast.Expr) {
+
+	for _, argument := range arguments {
+		if s.meanings.Types[argument].IsType() {
+			s.expose(s.meanings.TypeOf(argument))
+		}
+	}
+}
+
+// lookUp finds what a name stands for that Go's type checker has left out.
+//
+// It doesn't read the type arguments of a type that it doesn't know, and neither the keys in a literal of such a type.
+//
+// Parameters:
+//   - `name`: the name.
+//
+// Returns:
+//   - `types.Object`: what the package declares by this name at this place, or nil.
+func (s *startUp) lookUp(name *ast.Ident) types.Object {
+
+	_, meaning := s.scope.Innermost(name.Pos()).LookupParent(name.Name, name.Pos())
+	return meaning
+}
+
+// name takes in a name that the code uses.
+//
+// Parameters:
+//   - `name`: the name.
+func (s *startUp) name(name *ast.Ident) {
+
+	for argument := range s.meanings.Instances[name].TypeArgs.Types() {
+		s.expose(argument)
+	}
+	meaning := s.meanings.Uses[name]
+	if meaning == nil && s.meanings.Defs[name] == nil {
+		if meaning = s.lookUp(name); meaning != nil {
+			s.expose(meaning.Type())
+		}
+	}
+	s.use(meaning)
+}
+
 // reaches reports whether the package's code names a function of the framework when a program starts.
 //
 // Go starts with the values of the package's variables, and then runs its init functions.
@@ -193,51 +437,100 @@ func (s *startUp) reaches(files []*ast.File) bool {
 	for _, file := range files {
 		for _, declaration := range file.Decls {
 			function, isFunction := declaration.(*ast.FuncDecl)
+			read := func() { ast.Inspect(declaration, s.visit) }
 			switch {
 			case !isFunction:
-				ast.Inspect(declaration, s.visit)
+				read()
 			case function.Recv == nil && function.Name.Name == "init":
-				s.open = append(s.open, function)
+				s.open = append(s.open, read)
 			default:
-				s.unused[s.meanings.Defs[function.Name]] = function
+				s.unused[s.meanings.Defs[function.Name]] = read
 			}
 		}
 	}
 
 	for len(s.open) > 0 && !s.found {
-		node := s.open[len(s.open)-1]
+		read := s.open[len(s.open)-1]
 		s.open = s.open[:len(s.open)-1]
-		ast.Inspect(node, s.visit)
+		read()
 	}
 	return s.found
 }
 
-// use takes in that the code names something. What it names can run then, and so can each method of a type.
+// read reads expressions in the code that runs, or can run.
 //
 // Parameters:
-//   - `meaning`: what the name stands for, or nil when the type checker doesn't know.
-func (s *startUp) use(meaning types.Object) {
+//   - `expressions`: the expressions.
+func (s *startUp) read(expressions ...ast.Expr) {
 
-	used := []types.Object{meaning}
-	switch t := meaning.(type) {
-	case nil:
+	for _, expression := range expressions {
+		ast.Inspect(expression, s.visit)
+	}
+}
+
+// returns takes in what a function gives to its results.
+//
+// Parameters:
+//   - `body`: the function's body, or nil when it has none.
+//   - `function`: its type.
+func (s *startUp) returns(body *ast.BlockStmt, function types.Type) {
+
+	signature, ok := function.(*types.Signature)
+	if body == nil || !ok {
 		return
-	case *types.Func:
-		used[0] = t.Origin()
-	case *types.TypeName:
-		if named, ok := types.Unalias(t.Type()).(*types.Named); ok {
-			for method := range named.Origin().Methods() {
-				used = append(used, method)
+	}
+	ast.Inspect(body, func(node ast.Node) bool {
+		if end, ok := node.(*ast.ReturnStmt); ok {
+			for i, value := range s.typesOf(end.Results) {
+				if i < signature.Results().Len() {
+					s.give(value, signature.Results().At(i).Type())
+				}
 			}
 		}
-	}
+		_, isBody := node.(*ast.FuncLit)
+		return !isBody
+	})
+}
 
-	s.found = s.found || meaning.Pkg() == s.framework
-	for _, object := range used {
-		if node, ok := s.unused[object]; ok {
-			delete(s.unused, object)
-			s.open = append(s.open, node)
+// typesOf lists the types of values.
+//
+// Parameters:
+//   - `values`: the values. A call can give several.
+//
+// Returns:
+//   - `[]types.Type`: the type of each value, or nil for one that the type checker doesn't know.
+func (s *startUp) typesOf(values []ast.Expr) []types.Type {
+
+	var all []types.Type
+	for _, value := range values {
+		t := s.meanings.TypeOf(value)
+		several, ok := t.(*types.Tuple)
+		if !ok {
+			all = append(all, t)
 		}
+		for variable := range several.Variables() {
+			all = append(all, variable.Type())
+		}
+	}
+	return all
+}
+
+// use takes in that the code names something. What it names can run then.
+//
+// Parameters:
+//   - `meaning`: what the name stands for, or nil when nobody knows.
+func (s *startUp) use(meaning types.Object) {
+
+	if meaning == nil {
+		return
+	}
+	if function, ok := meaning.(*types.Func); ok {
+		meaning = function.Origin()
+	}
+	s.found = s.found || meaning.Pkg() == s.framework
+	if read, ok := s.unused[meaning]; ok {
+		delete(s.unused, meaning)
+		s.open = append(s.open, read)
 	}
 }
 
@@ -253,20 +546,35 @@ func (s *startUp) visit(node ast.Node) bool {
 	switch t := node.(type) {
 	case *ast.AssignStmt:
 		s.assign(t.Lhs, nil, t.Rhs)
-	case *ast.TypeSpec:
-		s.unused[s.meanings.Defs[t.Name]] = t.Type
-	case *ast.ValueSpec:
-		names := make([]ast.Expr, len(t.Names))
-		for i, name := range t.Names {
-			names[i] = name
-		}
-		s.assign(names, t.Type, t.Values)
+		return false
 	case *ast.Ident:
-		s.use(s.meanings.Uses[t])
-	default:
-		return true
+		s.name(t)
+	case *ast.KeyValueExpr:
+		if key, ok := t.Key.(*ast.Ident); ok && s.meanings.Uses[key] == nil {
+			switch s.lookUp(key).(type) {
+			case *types.Const, *types.Var:
+			default:
+				s.read(t.Value) // The key names a field, because no function and no type can be a key.
+				return false
+			}
+		}
+	case *ast.SelectorExpr:
+		if s.meanings.Uses[t.Sel] == nil {
+			s.read(t.X) // Only the other package knows what the second name stands for.
+			return false
+		}
+	case *ast.TypeSpec:
+		s.unused[s.meanings.Defs[t.Name]] = func() { s.read(t.Type) }
+		return false
+	case *ast.ValueSpec:
+		s.declare(t)
+		return false
 	}
-	return false
+	if expression, ok := node.(ast.Expr); ok && unknown(s.meanings.TypeOf(expression)) {
+		s.doubt(expression)
+	}
+	s.hand(node)
+	return true
 }
 
 // endregion
@@ -322,6 +630,21 @@ func announces(folder, output, framework string, reader *gosource.Reader) (bool,
 	}), nil
 }
 
+// elementOf finds the type of what a list, a map or a channel holds.
+//
+// Parameters:
+//   - `t`: the type of the list, the map or the channel.
+//
+// Returns:
+//   - `types.Type`: the type, or nil when `t` is something else.
+func elementOf(t types.Type) types.Type {
+
+	if holder, ok := underlying(t).(interface{ Elem() types.Type }); ok {
+		return holder.Elem()
+	}
+	return nil
+}
+
 // findAnnouncingPackages lists the folders whose Go code announces a package.
 //
 // It doesn't read the inventory that it's for. That has blank imports alone, and a merge can leave a conflict in it.
@@ -337,12 +660,12 @@ func announces(folder, output, framework string, reader *gosource.Reader) (bool,
 func findAnnouncingPackages(roots []string, output, framework string) ([]string, error) {
 
 	var announcing []string
-	var reader gosource.Reader
 	for _, root := range roots {
 		folders, err := packageFolders(root)
 		if err != nil {
 			return nil, err
 		}
+		reader := gosource.Reader{Folder: root}
 		for _, folder := range folders {
 			found, err := announces(folder, filepath.Clean(output), framework, &reader)
 			if err != nil {
@@ -419,6 +742,35 @@ func packageFolders(root string) ([]string, error) {
 	return folders, err
 }
 
+// parameterOf finds the type of the place that an argument of a call fills.
+//
+// A list for all that a variadic parameter takes counts like one element. Its values got into their places before.
+//
+// Parameters:
+//   - `called`: what the call names: a function, or the type of a conversion.
+//   - `i`: which argument it is, counted from 0.
+//
+// Returns:
+//   - `types.Type`: the type, or nil when the type checker doesn't know it, or when the function takes fewer arguments.
+func parameterOf(called types.TypeAndValue, i int) types.Type {
+
+	if called.IsType() {
+		return called.Type
+	}
+	signature, ok := underlying(called.Type).(*types.Signature)
+	if !ok || signature.TypeParams().Len() > 0 {
+		return nil
+	}
+	last := signature.Params().Len() - 1
+	if signature.Variadic() && i >= last {
+		return elementOf(signature.Params().At(last).Type())
+	}
+	if i > last {
+		return nil
+	}
+	return signature.Params().At(i).Type()
+}
+
 // registers reports whether a package names a function that announces it, in code that runs when a program starts.
 //
 // Go's type checker says what each name in the files means. A file can call pkg/op what it likes, and it can call
@@ -441,14 +793,17 @@ func registers(files []*ast.File, fileSet *token.FileSet, framework string) bool
 	op.MarkComplete()
 
 	meanings := types.Info{
-		Defs: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{},
-		Uses: map[*ast.Ident]types.Object{},
+		Defs: map[*ast.Ident]types.Object{}, Instances: map[*ast.Ident]types.Instance{},
+		Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{},
 	}
 	config := types.Config{Error: func(error) {}, Importer: frameworkAlone{op}}
 	//nolint:errcheck // diagnose-ignored-error: lacks other code; see docs/architecture/2.8-eventing-infrastructure.md
-	_, _ = config.Check("inventory", fileSet, files, &meanings)
+	declared, _ := config.Check("inventory", fileSet, files, &meanings)
 
-	start := startUp{framework: op, meanings: meanings, unused: map[types.Object]ast.Node{}}
+	start := startUp{
+		exposed: map[types.Object]bool{}, framework: op, meanings: meanings, scope: declared.Scope(),
+		unused: map[types.Object]func(){},
+	}
 	return start.reaches(files)
 }
 
@@ -481,6 +836,33 @@ func starFiles(folder string) ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// underlying finds the type behind a type's name.
+//
+// Parameters:
+//   - `t`: the type, or nil when the type checker doesn't know it.
+//
+// Returns:
+//   - `types.Type`: the type without a name, or nil.
+func underlying(t types.Type) types.Type {
+
+	if t == nil {
+		return nil
+	}
+	return t.Underlying()
+}
+
+// unknown reports whether the type checker doesn't know a type, because another package has a part in it.
+//
+// Parameters:
+//   - `t`: what the type checker has for the type.
+//
+// Returns:
+//   - `bool`: true when that's nothing.
+func unknown(t types.Type) bool {
+
+	return t == nil || t == types.Typ[types.Invalid]
 }
 
 // writeInventory writes the file of blank imports, with the header that `star lint copyright` asks for.

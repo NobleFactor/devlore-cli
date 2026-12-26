@@ -52,17 +52,19 @@ The engine's namespaces are in `pkg/op/provider/<namespace>/`, and the ones that
 | `action_names.gen.go` | A constant for each action's name, such as `docker.Pull` for `docker.pull`, so that the compiler checks the names. Only a provider that reaches workflows has it |
 | `gen/*.gen_test.go` | Tests that the announcement has every method, on each surface that the provider reaches |
 
-`star` replaces and deletes only its own files. It knows them by the comment before the `package` line, which names their generator. An empty file counts as well, because an interrupted run can leave one, and make deletes it before anything else reads it. When another generator or a person wrote a file whose name `star` needs, it says so, and changes nothing. It deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
+`star` replaces and deletes only its own files. It knows them by the comment before the `package` line, which names their generator. An interrupted run can leave an empty file, so one with a name that `star` uses counts as well, and `make generate` deletes it. make and `star` look at a file again right before they delete or replace it, and leave it alone when another program has written it by then. When another generator or a person wrote a file whose name `star` needs, it says so, and changes nothing. It deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
 
 ### 3.2 How star reads a package
 
-`star` reads the package as Go compiles it for each system that the programs run on. So Go's own rules decide which files belong to the package, and what a name in them means, an imported one included. `star` asks the `go` command for the packages, and Go's type checker for the types. The generated code is the same for every system, and `star` refuses a package that would need another one somewhere.
+`star` reads the package as Go compiles it for each system that the programs run on. So Go's own rules decide which files belong to the package, and what a name in them means, an imported one included. `star` asks the `go` command for the packages, and Go's type checker for the types. An imported package can have files for one system alone, too, so `star` reads the package again for each system where one of its names means something else. The generated code is the same for every system, and `star` refuses a package that would need another one somewhere.
 
-Before `star` writes anything, the type checker reads the generated code with the declarations of the package. `star` changes nothing when one of these declarations or the generated code has a mistake, and names the place of each one. It leaves the bodies of functions and the values of variables to the build, because these can need a name that `star` is about to write.
+Before `star` writes anything, the type checker reads the generated code with the declarations of the package, for each of these systems. `star` changes nothing when one of these declarations or the generated code has a mistake, and names the place of each one. It leaves the bodies of functions and the values of variables to the build, because these can need a name that `star` is about to write. It leaves the mistakes in imported packages to the build, too.
 
 ### 3.3 The inventory
 
-The inventory's program looks for the packages whose own code can call `op.AnnounceProvider` or `op.AnnounceResource` when a program starts, and Go's type checker says which function a name stands for. It first reads every file that Go compiles, and stops at a syntax error, so that no package gets lost without a word. It leaves out what `star` generated for a provider that's gone, because that code doesn't build any more.
+The inventory's program looks for the packages whose own code can call `op.AnnounceProvider` or `op.AnnounceResource` when a program starts, and Go's type checker says which function a name stands for. The call of a method leads to that method alone. Once a value gets into an interface or to another package, each method of its type can run, so the program counts them all. It does the same when the type of a value depends on another package, because it reads only the code of the package at hand. So it can list a package whose call never happens, such as one behind a condition that never holds. It misses no call that the package's own code makes.
+
+The program first reads every file that Go compiles, and stops at a syntax error, so that no package gets lost without a word. It leaves out what `star` generated for a provider that's gone, because that code doesn't build any more.
 
 It writes a file of blank imports, `inventory.gen.go`, for the engine's providers and another one for `star`'s own. These link each announced package into the programs.
 
@@ -114,7 +116,7 @@ func (p *Provider) CompensatePull(
 These rules hold for every provider:
 
 1. The struct embeds `op.ProviderBase`. Its constructor, `NewProvider`, takes the `*op.RuntimeEnvironment`, which a method finds with `p.RuntimeEnvironment()`.
-2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, or a pointer, a list, a map or a channel of them, or a type that embeds one, because neither the engine nor a caller has one to give. `star` refuses such a parameter, whatever name its type has, and whichever package declares it.
+2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context` or another type with its methods, or a pointer, a list, a map or a channel of them, or a type that embeds one or has one as a type argument, because neither the engine nor a caller has one to give. `star` refuses such a parameter, whatever name its type has, and whichever package declares it.
 3. An action that a run can undo returns a receipt. The engine undoes it through the compensating action that the receipt names, as the methods of `file` do when they share `CompensateFileMutation`. Otherwise it calls `Compensate<Method>`.
 4. An announced method has no type parameters, because no caller can choose the types.
 5. A resource type is an exported interface over a struct that Go doesn't export. The struct has the same name with a small first letter. The type has a constructor, `Discover<Type>`, that takes the runtime environment. [Resource registration](4.3-resource-registration.md) explains all of this. A package that has only resources, such as `mem`, needs no provider.
@@ -125,7 +127,7 @@ The [guide to providers](../guides/provider-development.md#types-that-star-annou
 
 ### 4.2 Generate its code
 
-`make generate` runs `star` for each provider whose code isn't up to date, and then the inventory's program. `make help-full` says when make generates the code of a provider again.
+`make generate` runs `star` for each provider whose code isn't up to date, and then the inventory's program. The code of a provider depends on the provider's own Go files, on those of the other packages in this module that `star` reads for it, on `star`'s generator, and on `go.mod`. It doesn't depend on the names of another provider's actions, which are only constants. `star` reads all packages that the provider imports, directly or through others, for one system, and again for each system that has a file of the provider alone, or where a name means something else. It gives make the list of these packages, and make generates the code again when one of their files changes, comes or goes. A package that only another system needs has no say, because no name that the provider uses leads to it.
 
 `star` contains the code that it generates, so a change can leave a tree whose `star` doesn't build. `make star-lkg` saves one that works as the last known good `star`. It generates the code from then on, and a broken tree can't strand that code.
 

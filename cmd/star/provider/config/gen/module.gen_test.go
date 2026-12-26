@@ -63,9 +63,9 @@ func TestModule_AttrUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
 	}
-	_, err = r.Attr("nonexistent_method")
-	if err == nil {
-		t.Error("Attr(nonexistent_method) error = nil, want error")
+	const unknown = "no such method" // Go gives no method a name with blanks.
+	if _, err = r.Attr(unknown); err == nil {
+		t.Errorf("Attr(%q) error = nil, want error", unknown)
 	}
 }
 

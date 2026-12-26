@@ -31,10 +31,11 @@ const generatedFolder = "gen"
 
 // Fallible actions
 
-// Builds reads what a package declares, once for each set of files that Go compiles for a system of the products.
+// Builds reads what a package declares, once for all systems of the products on which it declares the same.
 //
 // Go's own type checker tells which type each spelling stands for. A file can import a package by another name, and a
-// package can give a type an alias, so two files can spell one type in two ways, and two types in the same way.
+// package can give a type an alias, so two files can spell one type in two ways, and two types in the same way. The
+// alias can even stand for another type on another system.
 //
 // +devlore:defaults leaveOut=
 //
@@ -43,12 +44,12 @@ const generatedFolder = "gen"
 //   - `leaveOut`: the names of files to read the package without (default: none).
 //
 // Returns:
-//   - `[]BuildResult`: the builds. Most packages have the same files on every system, and one build.
+//   - `[]BuildResult`: the builds. Most packages declare the same on every system, and have one build.
 //   - `error`: what [gosource.Reader.Builds] fails with, or the mistakes that Go finds in the declarations. One in the
 //     value of a variable or a constant isn't among them, because it can be about a file that was left out.
 func (p *Provider) Builds(folder string, leaveOut []string) ([]BuildResult, error) {
 
-	var reader gosource.Reader
+	reader := gosource.Reader{Folder: folder}
 	builds, err := reader.Builds(folder, func(name string) bool { return slices.Contains(leaveOut, name) })
 	if err != nil {
 		return nil, fmt.Errorf("goast.builds: %w", err)
@@ -56,14 +57,17 @@ func (p *Provider) Builds(folder string, leaveOut []string) ([]BuildResult, erro
 
 	results := make([]BuildResult, 0, len(builds))
 	for _, build := range builds {
-		result, err := readBuild(folder, build)
-		if err != nil && len(builds) > 1 {
-			err = fmt.Errorf("for %s: %w", strings.Join(build.Systems, ", "), err)
+		for systems := build.Systems; len(systems) > 0; {
+			result, err := readBuild(&reader, folder, systems, build)
+			if err != nil && (len(builds) > 1 || len(systems) < len(build.Systems)) {
+				err = fmt.Errorf("for %s: %w", strings.Join(systems, ", "), err)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("goast.builds: %w", err)
+			}
+			results = append(results, result)
+			systems = without(systems, result.Systems)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("goast.builds: %w", err)
-		}
-		results = append(results, result)
 	}
 	return results, nil
 }
@@ -83,7 +87,7 @@ func (p *Provider) Builds(folder string, leaveOut []string) ([]BuildResult, erro
 //   - `error`: a file that can't be read, or a syntax error in one.
 func (p *Provider) Mistakes(folder string, files map[string]string, leaveOut []string) ([]string, error) {
 
-	var reader gosource.Reader
+	reader := gosource.Reader{Folder: folder}
 	byHand := map[string][]string{} // by system
 	for _, below := range []string{"", generatedFolder} {
 		builds, err := reader.Builds(filepath.Join(folder, below), func(name string) bool {
@@ -99,20 +103,21 @@ func (p *Provider) Mistakes(folder string, files map[string]string, leaveOut []s
 		}
 	}
 
-	checked := map[string]bool{}
-	for _, system := range slices.Sorted(maps.Keys(byHand)) {
-		same := strings.Join(byHand[system], "\n")
-		if checked[same] {
-			continue
+	for systems := slices.Sorted(maps.Keys(byHand)); len(systems) > 0; {
+		var same []string // the systems with the files of the first one
+		for _, system := range systems {
+			if slices.Equal(byHand[system], byHand[systems[0]]) {
+				same = append(same, system)
+			}
 		}
-		checked[same] = true
-		mistakes, err := mistakesOn(system, folder, byHand[system], files)
+		mistakes, checked, err := mistakesOn(&reader, same, folder, byHand[systems[0]], files)
 		if err != nil {
 			return nil, fmt.Errorf("goast.mistakes: %w", err)
 		}
 		if len(mistakes) > 0 {
 			return mistakes, nil
 		}
+		systems = without(systems, checked)
 	}
 	return nil, nil
 }
@@ -142,6 +147,7 @@ type BuildResult struct {
 	Systems    []string            `starlark:"systems"`     // the systems, such as linux/arm64
 	Name       string              `starlark:"name"`        // the package's name, or "" when no file tells it
 	ImportPath string              `starlark:"import_path"` // the package's import path, or "" without any files
+	Imports    []string            `starlark:"imports"`     // the folders of what it needs from its own module
 	Types      []DeclarationResult `starlark:"types"`       // the types that it declares
 	Functions  []FunctionResult    `starlark:"functions"`   // its functions, without the methods
 }
@@ -182,13 +188,15 @@ type ParamResult struct {
 // A type from another package has the package's import path in its name, as in *example.com/module/pkg/op.Graph. The
 // type itself stands in place of an alias, and no parentheses are left.
 type TypeResult struct {
-	Name  string   `starlark:"name"`  // the type, without an array's length and a channel's direction
-	Parts []string `starlark:"parts"` // the named types that it is made of: itself, what it holds, what it embeds
+	Name    string   `starlark:"name"`    // the type, without an array's length and a channel's direction
+	Parts   []string `starlark:"parts"`   // the named types that it is made of: itself, what it holds, what it embeds
+	Context bool     `starlark:"context"` // whether one of its parts can serve as a context.Context, by any name
 }
 
 // describer describes types as a package sees them, which needs no import path for its own.
 type describer struct {
-	own *types.Package // the package
+	own     *types.Package   // the package
+	context *types.Interface // the interface context.Context
 }
 
 // region UNEXPORTED METHODS
@@ -275,7 +283,17 @@ func (d describer) declaration(declared types.Object, comments map[types.Object]
 //   - `TypeResult`: its name and its parts.
 func (d describer) describe(t types.Type) TypeResult {
 
-	return TypeResult{Name: d.nameOf(t), Parts: d.partsOf(t, map[*types.TypeName]bool{})}
+	result := TypeResult{Name: d.nameOf(t), Parts: []string{}}
+	for _, part := range partsOf(t, map[*types.TypeName]bool{}) {
+		switch t := part.(type) {
+		case *types.Named:
+			result.Parts = append(result.Parts, d.objectName(t.Obj()))
+		case *types.Basic, *types.TypeParam:
+			result.Parts = append(result.Parts, d.nameOf(t))
+		}
+		result.Context = result.Context || types.Implements(part, d.context)
+	}
+	return result
 }
 
 // function describes a function or a method.
@@ -364,53 +382,6 @@ func (d describer) objectName(declared *types.TypeName) string {
 	return declared.Pkg().Path() + "." + declared.Name()
 }
 
-// partsOf lists the named types that a type is made of.
-//
-// A pointer, a list, a map or a channel is made of what it holds, and a struct or an interface of what it embeds. A
-// struct's other fields don't count, because a caller can leave them out. A function's parameters and results don't
-// either.
-//
-// Parameters:
-//   - `t`: the type.
-//   - `seen`: the declared types that led here, so that a type in itself has an end.
-//
-// Returns:
-//   - `[]string`: the names, those of declared types without what they get for their type parameters.
-func (d describer) partsOf(t types.Type, seen map[*types.TypeName]bool) []string {
-
-	parts := []string{}
-	add := func(inner types.Type) { parts = append(parts, d.partsOf(inner, seen)...) }
-	switch t := types.Unalias(t).(type) {
-	case *types.Named:
-		parts = append(parts, d.objectName(t.Obj()))
-		for argument := range t.TypeArgs().Types() {
-			add(argument)
-		}
-		if !seen[t.Obj()] {
-			seen[t.Obj()] = true
-			add(t.Underlying())
-		}
-	case *types.Map:
-		add(t.Key())
-		add(t.Elem())
-	case interface{ Elem() types.Type }:
-		add(t.Elem())
-	case *types.Struct:
-		for field := range t.Fields() {
-			if field.Embedded() {
-				add(field.Type())
-			}
-		}
-	case *types.Interface:
-		for member := range t.EmbeddedTypes() {
-			add(member)
-		}
-	case *types.Basic, *types.TypeParam:
-		parts = append(parts, d.nameOf(t))
-	}
-	return parts
-}
-
 // typeParams describes type parameters.
 //
 // Parameters:
@@ -490,18 +461,22 @@ func inValue(files []*ast.File, place token.Pos) bool {
 	return false
 }
 
-// mistakesOn checks generated files as Go compiles them for one system.
+// mistakesOn checks generated files as Go compiles them for the first of some systems.
 //
 // Parameters:
-//   - `system`: the system.
+//   - `reader`: finds the files of the imported packages.
+//   - `systems`: the systems. Go compiles the same files by hand for all of them.
 //   - `folder`: the folder of the package that the files are generated for.
 //   - `byHand`: the paths of the files that Go compiles beside them.
 //   - `generated`: the text of each generated file, by its path in the folder.
 //
 // Returns:
-//   - `[]string`: the mistakes in the generated files, each with its place.
-//   - `error`: a file that can't be read, a syntax error, or why the go command failed.
-func mistakesOn(system, folder string, byHand []string, generated map[string]string) ([]string, error) {
+//   - `mistakes`: the mistakes in the generated files, each with its place.
+//   - `checked`: without a mistake, the systems on which that goes for them, because all their names mean the same.
+//   - `err`: a file that can't be read, a syntax error, or why the go command failed.
+func mistakesOn(
+	reader *gosource.Reader, systems []string, folder string, byHand []string, generated map[string]string,
+) (mistakes, checked []string, err error) {
 
 	texts := map[string]string{}
 	for name, text := range generated {
@@ -510,13 +485,13 @@ func mistakesOn(system, folder string, byHand []string, generated map[string]str
 	names := slices.Concat(byHand, slices.Sorted(maps.Keys(texts))) // Go names the later one of two that collide.
 	files, err := readFiles(names, texts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	l := loader{system: system}
+	l := loader{system: systems[0]}
 	own, err := l.list(folder, files)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var packageFiles, generatedFiles, testFiles []*ast.File
 	for i, name := range names {
@@ -529,31 +504,86 @@ func mistakesOn(system, folder string, byHand []string, generated map[string]str
 			generatedFiles = append(generatedFiles, files[i])
 		}
 	}
-	_, found := l.check(own, packageFiles, false, nil)
-	_, more := l.check(own+"/"+generatedFolder, generatedFiles, true, nil)
-	_, inTests := l.check(own+"/"+generatedFolder+"_test", testFiles, true, nil)
+	packages := []*loadedPackage{
+		l.check(own, packageFiles, false),
+		l.check(own+"/"+generatedFolder, generatedFiles, true),
+		l.check(own+"/"+generatedFolder+"_test", testFiles, true),
+	}
 
-	var mistakes []string
-	for _, mistake := range slices.Concat(found, more, inTests) {
-		if _, ok := texts[places.Position(mistake.Pos).Filename]; ok {
-			mistakes = append(mistakes, mistake.Error())
+	for _, one := range packages {
+		for _, mistake := range one.mistakes {
+			if _, ok := texts[places.Position(mistake.Pos).Filename]; ok {
+				mistakes = append(mistakes, mistake.Error())
+			}
 		}
 	}
-	return mistakes, nil
+	if len(mistakes) > 0 {
+		return mistakes, nil, nil
+	}
+	checked, err = l.sameOn(reader, systems, packages...)
+	return nil, checked, err
 }
 
-// readBuild reads what the files of one build declare.
+// partsOf lists the types that a type is made of.
+//
+// A pointer, a list, a map or a channel is made of what it holds, and a struct or an interface of what it embeds. A
+// struct's other fields don't count, because a caller can leave them out. A function's parameters and results don't
+// either.
 //
 // Parameters:
+//   - `t`: the type.
+//   - `seen`: the declared types that led here, so that a type in itself has an end.
+//
+// Returns:
+//   - `[]types.Type`: the type itself, and then the others, without an alias.
+func partsOf(t types.Type, seen map[*types.TypeName]bool) []types.Type {
+
+	parts := []types.Type{types.Unalias(t)}
+	add := func(inner types.Type) { parts = append(parts, partsOf(inner, seen)...) }
+	switch t := parts[0].(type) {
+	case *types.Named:
+		for argument := range t.TypeArgs().Types() {
+			add(argument)
+		}
+		if !seen[t.Obj()] {
+			seen[t.Obj()] = true
+			add(t.Underlying())
+		}
+	case *types.Map:
+		add(t.Key())
+		add(t.Elem())
+	case interface{ Elem() types.Type }:
+		add(t.Elem())
+	case *types.Struct:
+		for field := range t.Fields() {
+			if field.Embedded() {
+				add(field.Type())
+			}
+		}
+	case *types.Interface:
+		for member := range t.EmbeddedTypes() {
+			add(member)
+		}
+	}
+	return parts
+}
+
+// readBuild reads what the files of one build declare on the first of some systems.
+//
+// Parameters:
+//   - `reader`: finds the files of the imported packages.
 //   - `folder`: the package's folder.
+//   - `systems`: those systems of the build that nobody has read the package for.
 //   - `build`: the build.
 //
 // Returns:
-//   - `BuildResult`: what the files declare, in their order.
+//   - `BuildResult`: what the files declare, in their order, with those of the systems on which they declare the same.
 //   - `error`: what [Provider.Builds] fails with, without the build's systems.
-func readBuild(folder string, build gosource.Build) (BuildResult, error) {
+func readBuild(
+	reader *gosource.Reader, folder string, systems []string, build gosource.Build,
+) (BuildResult, error) {
 
-	result := BuildResult{Systems: build.Systems, Name: build.Name}
+	result := BuildResult{Systems: systems, Name: build.Name}
 	if len(build.Files) == 0 {
 		return result, nil
 	}
@@ -562,13 +592,12 @@ func readBuild(folder string, build gosource.Build) (BuildResult, error) {
 		return BuildResult{}, err
 	}
 
-	l := loader{system: build.Systems[0]}
+	l := loader{system: systems[0]}
 	if result.ImportPath, err = l.list(folder, files); err != nil {
 		return BuildResult{}, err
 	}
-	info := types.Info{Defs: map[*ast.Ident]types.Object{}}
-	own, mistakes := l.check(result.ImportPath, files, false, &info)
-	for _, mistake := range mistakes {
+	own := l.check(result.ImportPath, files, false)
+	for _, mistake := range own.mistakes {
 		if !inValue(files, mistake.Pos) {
 			err = errors.Join(err, mistake)
 		}
@@ -576,8 +605,15 @@ func readBuild(folder string, build gosource.Build) (BuildResult, error) {
 	if err != nil {
 		return BuildResult{}, err
 	}
+	if result.Systems, err = l.sameOn(reader, systems, own); err != nil {
+		return BuildResult{}, err
+	}
+	result.Imports = l.foldersBeside(result.ImportPath)
 
-	d, comments := describer{own: own}, documented(files, info.Defs)
+	d, comments := describer{own: own.found}, documented(files, own.meanings.Defs)
+	if d.context, err = l.contextType(); err != nil {
+		return BuildResult{}, err
+	}
 	inOrder := func(a, b types.Object) int { return cmp.Compare(a.Pos(), b.Pos()) }
 	for _, declared := range slices.SortedFunc(maps.Keys(comments), inOrder) {
 		if declared.Name() == "_" {
@@ -619,6 +655,19 @@ func readFiles(names []string, texts map[string]string) ([]*ast.File, error) {
 		files = append(files, file)
 	}
 	return files, nil
+}
+
+// without lists the systems that are left.
+//
+// Parameters:
+//   - `systems`: the systems.
+//   - `done`: those to leave out.
+//
+// Returns:
+//   - `[]string`: the others, in their order.
+func without(systems, done []string) []string {
+
+	return slices.DeleteFunc(slices.Clone(systems), func(system string) bool { return slices.Contains(done, system) })
 }
 
 // endregion

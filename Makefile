@@ -388,8 +388,11 @@ EMPTY_FILES := $(if $(filter windows,$(HOST_GOOS)),,$(shell for file in $(STAR_F
 	[[ -s "$$file" ]] || echo "$$file"; done))
 .PHONY: $(EMPTY_FILES)
 $(EMPTY_FILES):
-	rm $@
-	echo "Deleted $@, because it was empty."
+	# It was empty when make started. Another target, or another program, can have filled it since then.
+	if [[ -f $@ && ! -s $@ ]]; then
+		rm $@
+		echo "Deleted $@, because it was empty."
+	fi
 
 # What decides a provider's code: its Go files, those that star generates included, and its folders, whose time shows
 # that a file is gone. star's own part is its generator, with goast, which reads the Go code for it, and the engine's
@@ -401,16 +404,36 @@ GENERATOR := $(foreach folder,$(call folders,star/extensions/com.noblefactor.dev
 	pkg/op/helpers.go
 inputs = $(foreach folder,$(call folders,$(1)),$(folder)/. $(wildcard $(folder)/*.gen_test.go) \
 	$(filter-out %_test.go,$(wildcard $(folder)/*.go)))
-
-# star writes a provider's files, and then this makes its record in build/generated. So a run that stops halfway
-# leaves no record, and the next one generates that provider again. XDG_DATA_HOME names a folder that doesn't exist,
-# which hides the commands installed for you: loading them can make each run take over four times as long.
 GENERATED := $(PROVIDERS:%=build/generated/%)
+
+# A provider's code also depends on the packages that it imports from this module, directly or through others: a type in
+# one of them can decide which parameters a caller gives. star names the folders of those that it reads, and the
+# provider's list in build/generated has the files that were in them. When one comes or goes, the code is generated
+# again. The names of the actions have no say, because they are only constants.
+-include $(GENERATED:=.mk)
+sources = $(filter-out %_test.go %/action_names.gen.go,$(1))
+recorded = $(call sources,$(or $(IMPORTED_$(1)),none))
+imported = $(call sources,$(wildcard $(addsuffix *.go,$(sort $(dir $(call recorded,$(1)))))))
+moved = $(strip $(filter-out $(call recorded,$(1)),$(call imported,$(1))) \
+	$(filter-out $(call imported,$(1)),$(call recorded,$(1))))
+.PHONY: $(foreach provider,$(PROVIDERS),$(if $(call moved,$(provider)),build/generated/$(provider)))
+
+# star writes a provider's files, and then this makes its list and its record in build/generated. So a run that stops
+# halfway leaves no record, and the next one generates that provider again. XDG_DATA_HOME names a folder that doesn't
+# exist, which hides the commands installed for you: loading them can make each run take almost twice as long.
 .SECONDEXPANSION:
-$(GENERATED): build/generated/%: $$(call inputs,$$*) $(GENERATOR) go.mod build/generated/star
+$(GENERATED): build/generated/%: $$(call inputs,$$*) $$(call imported,$$*) $(GENERATOR) go.mod build/generated/star
 	echo "Generating the code of $*"
-	XDG_DATA_HOME="$(CURDIR)/build/none" "$(STAR)" devlore actions generate $* --silent
 	mkdir -p $(@D)
+	rm -f $@ $@.folders
+	XDG_DATA_HOME="$(CURDIR)/build/none" "$(STAR)" devlore actions generate $* --imports=$@.folders --silent
+	{
+		printf 'IMPORTED_$* :='
+		while IFS= read -r folder; do
+			printf ' %s' "$$folder"/*.go
+		done <$@.folders
+		echo
+	} >$@.mk
 	touch $@
 
 # What generated the code: which star, and the names of its generator's files, because a file that is gone has no time.
@@ -439,7 +462,7 @@ $(NO_PROVIDERS): $(EMPTY_FILES)
 
 $(SLASHED): %/: %
 
-inventory: $(EMPTY_FILES) ## Generate inventory files from op.Announce* call sites
+inventory: $(EMPTY_FILES) ## Write the two inventories, which link every provider into the programs
 	$(HOST_GO) run ./cmd/devlore-inventory pkg/op/inventory/inventory.gen.go $(MODULE) pkg/op
 	$(HOST_GO) run ./cmd/devlore-inventory cmd/star/inventory/inventory.gen.go $(MODULE) cmd/star
 

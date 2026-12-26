@@ -23,21 +23,31 @@ The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only 
 
 ## Code generation
 
-`make generate` runs `star` for each provider that changed, then writes the inventory. Every build and every test does this first. A provider has changed when one of its Go files, `star`'s generator, `pkg/op/helpers.go` or `go.mod` has, or when another `star` generated its code last. The Makefile finds a provider by its `provider.go`, and a package that has only resources, such as `mem`, by its `resource.go`. It finds one that has lost both by the code that `star` generated for it.
+`make generate` runs `star` for each provider that changed, then writes the inventory. Every build and every test does this first. A provider has changed when one of these has:
+
+- A Go file of the provider, but not a test that you wrote.
+- A Go file of another package in this module that `star` reads for the provider. These are the packages that the provider imports, directly or through others. All providers import `pkg/op`, so a change there counts for each of them. A package that only one system needs counts when the provider has a file for that system alone, or when a name means something else there. The names of another provider's actions don't count, because they're only constants.
+- `star`'s generator, or `go.mod`.
+
+It counts as changed, too, when another `star` generated its code last. `make --jobs=8 generate` generates the code of eight providers at the same time.
+
+The Makefile finds a provider by its `provider.go`, and a package that has only resources, such as `mem`, by its `resource.go`. It finds one that has lost both by the code that `star` generated for it.
 
 `make pkg/op/provider/<name>` generates the code of one provider, and `make cmd/star/provider/<name>` that of one of `star`'s own.
 
 `star` writes a constant with the name of each action to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each [other type that it announces](#types-that-star-announces) gets a file of its own there. `star` deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
 
-`star` replaces and deletes only its own files. It knows them by the comment before the `package` line. An empty file counts as well, because an interrupted run can leave one. make deletes it before anything else reads it. When you or another generator wrote a file whose name `star` needs, it says so, and changes nothing.
+`star` replaces and deletes only its own files. It knows them by the comment before the `package` line. An interrupted run can leave an empty file. So one with a name that `star` uses counts as well, and `make generate` deletes it. When you or another generator wrote a file whose name `star` needs, it says so, and changes nothing.
+
+make and `star` look at a file again right before they delete or replace it. They leave it alone when another program has written it by then.
 
 `star` reads the files in the provider's folder that Go compiles for macOS, Linux or Windows. So it leaves out the tests, the folders below, and a file that a build constraint keeps out of the programs, such as `//go:build ignore`. It doesn't read its own output either. The generated code is the same for every system, so `star` refuses a package that would need different code for one of them, such as a package with a method for Windows alone.
 
-Go itself says what each name in these files means, an imported one included, so `star` needs the `go` command. At a syntax error, and at a mistake in a declaration, `star` names the place, and changes nothing. Before `star` writes the generated code, Go's type checker reads it with your declarations. When the generated code has a mistake, `star` names the place, and changes nothing. That happens when the package has no `NewProvider`, for example, or when it uses the name of an action for something else. `star` leaves the bodies of your functions and the values of your variables to the build.
+Go itself says what each name in these files means, an imported one included, so `star` needs the `go` command. An imported package can have files for one system alone, too. So `star` reads your package again for each system where one of its names means something else. At a syntax error, and at a mistake in a declaration, `star` names the place, and changes nothing. Before `star` writes the generated code, Go's type checker reads it with your declarations, for each of these systems. When the generated code has a mistake, `star` names the place, and changes nothing. That happens when the package has no `NewProvider`, for example, or when it uses the name of an action for something else. `star` leaves the bodies of your functions, the values of your variables, and the mistakes in imported packages to the build.
 
 `star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. It also happens when a merge leaves a conflict in generated code. Then another `star` has to generate the code:
 
-- The one that you installed, with `make generate STAR=$HOME/.local/bin/star`. It can be too old for this tree's generator. Then its error names the function that it lacks, and `star self upgrade` installs a newer release, if there is one.
+- The one that you installed, with `make generate STAR=$HOME/.local/bin/star`. It can be too old for this tree's generator. Then its error names what it lacks, and `star self upgrade` installs a newer release, if there is one.
 - One that you saved earlier, with `make star-lkg`, after `make check` had passed. make uses it from then on, and says so, until you delete `build/star.lkg`.
 
 When a conflict begins before the comment by which `star` knows its files, `star` takes the file for somebody else's. Delete that file first.
@@ -55,11 +65,11 @@ On Windows, `make generate` writes only the inventory, because `star` isn't reli
 
 A script and a workflow both get every announced method, unless [a directive of the struct](#provider-struct-directives) names one of the two.
 
-An action that a run can undo returns a receipt. The method that the receipt names undoes it, or else `Compensate<Method>` does. Both the action and that method take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it.
+An action that a run can undo returns a receipt. The method that the receipt names undoes it, or else `Compensate<Method>` does. Both the action and that method take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it. `star` checks this for a receipt whose type has the name `Receipt`. The engine checks it for every receipt when a program starts.
 
-The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. The same goes for a pointer, a list, a map or a channel of contexts, and for a type that embeds one. `star` refuses such a method, whatever name the type has, and whichever package declares it.
+The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. The same goes for any other type with the methods of a context, whatever its name is, and whichever package declares it. It also goes for a pointer, a list, a map or a channel of such a type, and for a type that embeds one or has one as a type argument. `star` refuses a method with such a parameter.
 
-A struct can have a context in one of its fields, because whoever calls the method can leave the field out.
+Any other struct can have a context in one of its fields, because whoever calls the method can leave the field out.
 
 `star` also refuses a method with type parameters, because nobody who calls it can choose the types.
 

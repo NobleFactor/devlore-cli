@@ -278,12 +278,21 @@ because its compensation takes no activation record, and star needs one.
 Scan the code for its providers, and write the two inventory files.
 .It Cm generate
 Generate the code of each provider that changed, then the inventory.
-A provider has changed when one of its Go files, star's generator or
-.Pa go.mod
-has, or when another star generated its code last.
+A provider has changed when a Go file of its own has, or one of another package in this module that star reads for it.
+star reads the packages that the provider imports, directly or through others.
+It reads one that only a single system needs when the provider has a file for that system alone, or when a name means
+something else there.
+An edit to a test that a person wrote doesn't count, nor one to the names of another provider's actions.
+All providers import
+.Pa pkg/op ,
+so a change there counts for each of them.
+So does a change to star's generator or to
+.Pa go.mod ,
+and another star than the one that generated the code last.
 star deletes a file that a provider no longer needs, and all of its files when the provider and its resources are gone.
-It changes no file that it didn't generate, unless that file is empty.
-An interrupted run can leave an empty file, and make deletes it before anything else reads it.
+It changes no file that it didn't generate, unless that file is empty and has a name that star uses.
+An interrupted run can leave such a file.
+make deletes it, unless another program has filled it by then.
 Every build and every test does this first.
 To generate all code again, delete
 .Pa build/generated .
@@ -300,7 +309,7 @@ The tools, and this machine's copies of
 and
 .Xr writ 1 .
 .It Pa build/generated/
-When the code of each provider was generated, and by which star.
+When the code of each provider was generated, by which star, and which files of other packages it depends on.
 .It Pa build/star.lkg
 The star that
 .Cm star-lkg

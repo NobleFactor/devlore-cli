@@ -110,15 +110,16 @@ func TestLoad_SharesPackagesOfOtherModules(t *testing.T) {
 	}
 }
 
-// --- parseFiles ---
+// --- files ---
 
-// TestParseFiles_ReadsWhatIsThere proves that a mistake in one file of an imported package hides nothing else in it.
+// TestFiles_ReadsWhatIsThere proves that a mistake in one file of an imported package hides nothing else in it.
 //
 // The one file has a syntax error and the other is missing. Go reports both when it compiles the package.
-func TestParseFiles_ReadsWhatIsThere(t *testing.T) {
+func TestFiles_ReadsWhatIsThere(t *testing.T) {
 
-	folder := writePackage(t, map[string]string{"broken.go": "package sample\n\nvar = 1\n\ntype Name struct{}\n"})
-	files := parseFiles(folder, []string{"missing.go", "broken.go"})
+	broken := map[string]string{"broken.go": "package sample\n\nvar = 1\n\ntype Name struct{}\n"}
+	listed := listedPackage{Dir: writePackage(t, broken)}
+	files := listed.files([]string{"missing.go", "broken.go"})
 	if len(files) != 1 || files[0].Name.Name != "sample" {
 		t.Fatalf("read %d files, want the one of the package sample", len(files))
 	}

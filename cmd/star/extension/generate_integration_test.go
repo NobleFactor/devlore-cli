@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,19 +69,7 @@ func generateSample(t *testing.T, module string, files map[string]string) error 
 	t.Helper()
 
 	writeTree(t, module, files)
-	t.Chdir(module)
-
-	app := NewApplication(&cobra.Command{Use: "star"})
-	t.Cleanup(func() { _ = app.Close() })
-	if err := app.LoadExtensionsFrom(filepath.Join(module, "star", "extensions")); err != nil {
-		t.Fatalf("load the generator: %v", err)
-	}
-
-	command, ok := app.Commands()["devlore actions generate"]
-	if !ok {
-		t.Fatal(`command "devlore actions generate" is not registered`)
-	}
-	_, err := command.Run(nil, "sample")
+	_, err := sampleCommand(t, module).Run(nil, "sample")
 	return err
 }
 
@@ -108,6 +98,32 @@ func refuseSample(t *testing.T, files map[string]string, wants ...string) {
 		t.Errorf("the module holds\n%v, want the files as they were:\n%v",
 			slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(files)))
 	}
+}
+
+// sampleCommand makes a star that runs in a module, and loads the module's generator.
+//
+// Parameters:
+//   - `t`: the test, which ends when star doesn't have the command.
+//   - `module`: the module's folder, from sampleModule.
+//
+// Returns:
+//   - `*Command`: the command that generates a package's code.
+func sampleCommand(t *testing.T, module string) *Command {
+
+	t.Helper()
+
+	t.Chdir(module)
+	app := NewApplication(&cobra.Command{Use: "star"})
+	t.Cleanup(func() { _ = app.Close() })
+	if err := app.LoadExtensionsFrom(filepath.Join(module, "star", "extensions")); err != nil {
+		t.Fatalf("load the generator: %v", err)
+	}
+
+	command, ok := app.Commands()["devlore actions generate"]
+	if !ok {
+		t.Fatal(`command "devlore actions generate" is not registered`)
+	}
+	return command
 }
 
 // sampleFile writes a file of the package `sample`.
@@ -274,6 +290,36 @@ func sampleTexts(t *testing.T, module string) map[string]string {
 	return texts
 }
 
+// workBesideStar lets another program change something while star checks what it would write.
+//
+// It puts a go command of its own first on PATH, which does the other program's work and then what Go does. star asks
+// Go twice. Only the second time does it ask for the package `sample` by its import path, because the generated code
+// imports it. By then star has looked at every file.
+//
+// Parameters:
+//   - `t`: the test, which ends when the command can't be made. Windows needs a program and not a script, so there it
+//     doesn't run.
+//   - `work`: the other program's work, as a line for a shell.
+func workBesideStar(t *testing.T, work string) {
+
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a script can't stand in for a program on Windows")
+	}
+	path, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *example.com/fixture/sample*)\n\t" + work + "\nesac\n" +
+		"exec '" + path + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(folder, "go"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+string(filepath.ListSeparator)+os.Getenv("PATH"))
+}
+
 // endregion
 
 // --- Generate ---
@@ -348,6 +394,38 @@ func (l *link) CompensateOpen(name string) (*Repair, error) { return nil, nil }`
 			}
 		})
 	}
+}
+
+// TestGenerate_ChecksImportsOnEachSystem asserts that star refuses code that Go couldn't compile on one system alone.
+//
+// The provider has the same files on every system. The type that its constructor returns comes from another package,
+// and on Windows it's something else.
+func TestGenerate_ChecksImportsOnEachSystem(t *testing.T) {
+
+	files := map[string]string{
+		"sample/link.go": strings.Replace(strings.Replace(sampleResource("Link"),
+			framework, framework+"\n\t\"example.com/fixture/variant\"", 1),
+			"(Link, error) { return nil, nil }", `(variant.Result, error) { panic("") }`, 1),
+		"variant/result_unix.go": "//go:build unix\n\npackage variant\n\nimport " + framework +
+			"\n\ntype Result = op.Resource\n",
+		"variant/result_windows.go": "package variant\n\ntype Result = string\n",
+	}
+	t.Run("a resource that is a string on Windows", func(t *testing.T) {
+
+		refuseSample(t, files, "string does not implement op.Resource")
+	})
+
+	files["variant/result_windows.go"] = "package variant\n\nimport " + framework + "\n\ntype Result = op.Resource\n"
+	t.Run("a resource on each system", func(t *testing.T) {
+
+		module := sampleModule(t)
+		if err := generateSample(t, module, files); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		if want := "return provider.DiscoverLink("; !strings.Contains(announcement(t, module, "link"), want) {
+			t.Errorf("the announcement lacks %s", want)
+		}
+	})
 }
 
 // TestGenerate_DeletesFilesOfLostPackage asserts that star cleans up behind a provider, and behind each resource.
@@ -456,11 +534,44 @@ func TestGenerate_DryRunChangesNothing(t *testing.T) {
 	t.Cleanup(func() { DryRun = false })
 	module := sampleModule(t)
 	files := map[string]string{"sample/gen/obsolete.gen.go": obsolete, "sample/provider.go": sampleProvider("")}
-	if err := generateSample(t, module, files); err != nil {
+	writeTree(t, module, files)
+	if _, err := sampleCommand(t, module).Run(map[string]string{"imports": "sample.folders"}, "sample"); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
 	if got := sampleTexts(t, module); !maps.Equal(got, files) {
 		t.Errorf("after a dry run, the module holds\n%v, want the files as they were", slices.Sorted(maps.Keys(got)))
+	}
+}
+
+// TestGenerate_KeepsFilledFile asserts that star takes no file from a program that writes it at the same time.
+//
+// An empty file with a name of star's counts as star's own, because nothing gets lost with it. That's over as soon as
+// another program has filled it.
+func TestGenerate_KeepsFilledFile(t *testing.T) {
+
+	const schema = "// Code generated by schema-gen; DO NOT EDIT.\n\npackage sample\n"
+	for name, c := range map[string]struct{ file, work, left, want string }{
+		"file that star would delete": {"sample/gen/obsolete.gen.go", "cp schema.txt ", schema, ""},
+		"file that star would write": {
+			"sample/gen/provider.gen.go", "cp schema.txt ", schema,
+			"these files lack star's mark, and star needs their names: sample/gen/provider.gen.go",
+		},
+		"file that is gone by then": {"sample/gen/obsolete.gen.go", "rm ", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+
+			module := sampleModule(t)
+			workBesideStar(t, "cd '"+module+"' && "+c.work+c.file+" && cd - >/dev/null")
+			err := generateSample(t, module, map[string]string{
+				"sample/provider.go": sampleProvider(""), "schema.txt": schema, c.file: "",
+			})
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("generate ended with %v, want an error with %q, or none for none", err, c.want)
+			}
+			if got := sampleTexts(t, module)[c.file]; got != c.left {
+				t.Errorf("%s has the text %q, want %q", c.file, got, c.left)
+			}
+		})
 	}
 }
 
@@ -559,10 +670,39 @@ func (p *Provider) Read(code Code) string { return "" }`),
 	}
 }
 
-// TestGenerate_NamesMethodsAsEngineDoes asserts that star leaves out no exported method, and names each as pkg/op does.
+// TestGenerate_NamesFoldersOfImports asserts that star tells make which folders decide what it generates.
+//
+// A type that another package declares can keep a method from a caller. So star names the package's folder, also when
+// only one system needs it, or when only another package imports it.
+func TestGenerate_NamesFoldersOfImports(t *testing.T) {
+
+	const folders = "sample.folders"
+	wave := func(system, imported string) string {
+		return "//go:build " + system + "\n\n" + sampleFile(`"example.com/fixture/`+imported+`"`,
+			"func (p *Provider) Wave(value "+imported+".Value) string { return \"\" }")
+	}
+	module := sampleModule(t)
+	writeTree(t, module, map[string]string{
+		"far/far.go":         "package far\n\ntype Value struct{}\n",
+		"near/near.go":       "package near\n\nimport \"example.com/fixture/far\"\n\ntype Value = far.Value\n",
+		"sample/a.go":        wave("unix", "near"),
+		"sample/b.go":        wave("windows", "there"),
+		"sample/provider.go": sampleProvider(""),
+		"there/there.go":     "package there\n\ntype Value struct{}\n",
+	})
+	if _, err := sampleCommand(t, module).Run(map[string]string{"imports": folders}, "sample"); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if got, want := sampleTexts(t, module)[folders], "far\nnear\nthere\n"; got != want {
+		t.Errorf("the folders are %q, want %q", got, want)
+	}
+}
+
+// TestGenerate_NamesMethodsAsEngineDoes proves that star takes each exported method, and names it as pkg/op does.
 //
 // Go exports names in every alphabet, and pkg/op separates a word from a digit before it. For pkg/op, <Name>Planned
-// belongs to <Name>, so it is a method like any other when there is no <Name>.
+// belongs to <Name>, so it is a method like any other when there is no <Name>. A method can have any name that Go
+// allows, so the generated test for an attribute that isn't there asks for one that no method can have.
 func TestGenerate_NamesMethodsAsEngineDoes(t *testing.T) {
 
 	module := sampleModule(t)
@@ -587,14 +727,16 @@ func (p *Provider) Öffne2Dateien(größe2Tief int) *ÜberSicht { return nil }
 
 func (p *Provider) GreetPlanned(name string) (string, error) { return name, nil }
 
-func (p *Provider) ListPlanned() string { return "" }`),
+func (p *Provider) ListPlanned() string { return "" }
+
+func (p *Provider) NonexistentMethod() string { return "" }`),
 	}); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
 	for name, want := range map[string]string{
 		"provider": `map[string]op.MethodMetadata{ "Greet": {ParameterNames: []string{"name"}}, ` +
-			`"ListPlanned": {ParameterNames: []string{}}, ` +
+			`"ListPlanned": {ParameterNames: []string{}}, "NonexistentMethod": {ParameterNames: []string{}}, ` +
 			`"Öffne2Dateien": {ParameterNames: []string{"größe2_tief"}}, }`,
 		"über_sicht": `map[string]op.MethodMetadata{ "Read2Files": {ParameterNames: []string{"größe2_tief"}}, }`,
 		"übung":      `map[string][]string{ "Read2Files": {"größe2_tief"}, }`,
@@ -603,11 +745,16 @@ func (p *Provider) ListPlanned() string { return "" }`),
 			t.Errorf("the announcement of %s lacks %s:\n%s", name, want, got)
 		}
 	}
-	names := sampleTexts(t, module)["sample/action_names.gen.go"]
+	texts := sampleTexts(t, module)
+	names := texts["sample/action_names.gen.go"]
 	for _, want := range []string{`"sample.greet"`, `"sample.list_planned"`, `"sample.öffne2_dateien"`} {
 		if !strings.Contains(names, want) {
 			t.Errorf("the names of the actions lack %s:\n%s", want, names)
 		}
+	}
+	_, rest, _ := strings.Cut(texts["sample/gen/module.gen_test.go"], "const unknown = \"")
+	if unknown, _, _ := strings.Cut(rest, "\""); !strings.Contains(unknown, " ") {
+		t.Errorf("the generated test asks for the attribute %q, which a method can have", unknown)
 	}
 }
 
@@ -868,13 +1015,15 @@ func TestGenerate_RefusesContextParameter(t *testing.T) {
 	return ""
 }`),
 		}, "Provider.Read"},
-		"method of a returned type": {map[string]string{
+		"method of a returned type, with a context by another name": {map[string]string{
 			provider: sampleProvider(""),
-			more: sampleFile(`"context"`, `type Session struct{}
+			more: sampleFile(`"context"`, `type Input context.Context
+
+type Session struct{}
 
 type View = Session
 
-func (s *Session) Read(ctx context.Context) string { return "" }
+func (s *Session) Read(input Input) string { return "" }
 
 func (p *Provider) Open() (*View, error) { return nil, nil }`),
 		}, "Session.Read"},

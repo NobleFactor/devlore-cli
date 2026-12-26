@@ -48,7 +48,7 @@ func filesByReader(t *testing.T, folders []string) map[string]string {
 	t.Helper()
 
 	files := map[string]string{}
-	var reader Reader
+	reader := Reader{Folder: folders[0]}
 	for _, folder := range folders {
 		builds, err := reader.Builds(folder, nil)
 		if err != nil {
@@ -198,6 +198,24 @@ func TestBuilds_AsksGoOnlyForTags(t *testing.T) {
 	}
 	if builds, err := new(Reader).Builds(tagged, nil); err == nil || !strings.Contains(err.Error(), `"go"`) {
 		t.Errorf("without a go command, found %q with the error %v, want one about go", describe(builds), err)
+	}
+}
+
+// TestBuilds_AsksGoInModule proves that a package gets the settings of the module that it's compiled for.
+//
+// Another module's go.mod says nothing about them. Go can't even read the one here.
+func TestBuilds_AsksGoInModule(t *testing.T) {
+
+	other := writeFolder(t, map[string]string{
+		"go.mod": "module\n", "sample.go": "//go:build !ignore\n\npackage sample\n",
+	})
+	reader := Reader{Folder: writeFolder(t, map[string]string{"go.mod": "module example.com/own\n\ngo 1.27\n"})}
+	if builds, err := reader.Builds(other, nil); err != nil || len(builds) != 1 {
+		t.Errorf("for its own module, found %q with the error %v, want one build", describe(builds), err)
+	}
+	reader = Reader{Folder: other}
+	if builds, err := reader.Builds(other, nil); err == nil || !strings.Contains(err.Error(), "go.mod:1") {
+		t.Errorf("for the other module, found %q with the error %v, want one about go.mod", describe(builds), err)
 	}
 }
 

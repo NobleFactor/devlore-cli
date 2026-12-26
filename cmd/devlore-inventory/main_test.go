@@ -54,6 +54,39 @@ func announcing(t *testing.T, files map[string]string) ([]string, error) {
 	return folders, err
 }
 
+// checkStartUp compares the packages that announce themselves when a program starts with the expected ones.
+//
+// Parameters:
+//   - `t`: the test, which fails for each package that differs.
+//   - `files`: the text of each file, by its path in the tree.
+//   - `want`: the folders' paths of the packages that announce themselves.
+func checkStartUp(t *testing.T, files map[string]string, want []string) {
+
+	t.Helper()
+
+	got, err := announcing(t, files)
+	if err != nil {
+		t.Error(err)
+	}
+	for _, name := range slices.Sorted(slices.Values(slices.Concat(got, want))) {
+		if slices.Contains(got, name) != slices.Contains(want, name) {
+			t.Errorf("%s: found is %t, want %t", name, slices.Contains(got, name), slices.Contains(want, name))
+		}
+	}
+}
+
+// startUpSource wraps code into a file that can use pkg/op, and a package elsewhere that the inventory doesn't read.
+//
+// Parameters:
+//   - `code`: the code.
+//
+// Returns:
+//   - `string`: the file's text.
+func startUpSource(code string) string {
+
+	return "package sample\n\nimport (\n\t\"example.com/elsewhere\"\n\t\"" + framework + "\"\n)\n\n" + code + "\n"
+}
+
 // endregion
 
 // --- findAnnouncingPackages ---
@@ -75,9 +108,13 @@ func TestFindAnnouncingPackages_FollowsStartUp(t *testing.T) {
 		// The package's variables get their values first, then Go runs the package's init functions.
 		"call_in_conversion": {"var _ = any(register())\n\n" + register, true},
 		"call_in_group":      {"var _, _ = 1, register()\n\n" + register, true},
+		"call_in_target": {"var all = map[any]bool{}\n\nfunc init() { all[register()] = true }\n\n" +
+			register, true},
 		"call_in_value":      {"var _ = register()\n\n" + register, true},
 		"call_of_literal":    {"var _ = func() any { op.AnnounceProvider(nil); return nil }()", true},
 		"call_of_two_values": {"var a, b = both()\n\nfunc both() (any, any) { return op.AnnounceProvider, nil }", true},
+		"call_with_mistake":  {"func init() { run(1, 2) }\n\nfunc run(int) { register() }\n\n" + register, true},
+		"constant_mistaken":  {"const none\n\nfunc init() { println(none); register() }\n\n" + register, true},
 		"second_init":        {"func init() {}\n\nfunc init() { register() }\n\n" + register, true},
 
 		// A call can go through any name of the package's own.
@@ -90,6 +127,8 @@ func TestFindAnnouncingPackages_FollowsStartUp(t *testing.T) {
 			"func second() { register() }\n\n" + register, true},
 		"through_generic": {"func init() { run[kind]() }\n\n" +
 			"func run[T interface{ register() }]() { var t T; t.register() }\n\n" + kind, true},
+		"through_generic_type": {"func init() { box[int]{}.run() }\n\ntype box[T any] struct{}\n\n" +
+			"func (box[T]) run() { op.AnnounceProvider(nil) }", true},
 		"through_interface": {"func init() { var r interface{ register() } = kind{}; r.register() }\n\n" + kind, true},
 		"through_local":     {"func init() { f := op.AnnounceProvider; f(nil) }", true},
 		"through_locals":    {"func init() { f := op.AnnounceProvider; g := func() { f(nil) }; g() }", true},
@@ -116,13 +155,13 @@ func TestFindAnnouncingPackages_FollowsStartUp(t *testing.T) {
 		"dropped_later":     {"func init() { f := op.AnnounceProvider; _ = f }", false},
 		"dropped_with_type": {"func init() { var _ any = op.AnnounceProvider }", false},
 		"guarded_type":      {"var _ interface{ register() } = (*kind)(nil)\n\n" + kind, false},
+		"method_init":       {"type own struct{}\n\nfunc (own) init() { op.AnnounceProvider(nil) }", false},
 		"unused_function":   {register, false},
 		"unused_local_type": {"func init() { type local struct{ kind } }\n\n" + kind, false},
 		"unused_method":     {"func init() {}\n\n" + kind, false},
 		"unused_variable":   {"var f = op.AnnounceProvider\n\nfunc run() { f(nil) }", false},
 	} {
-		files[name+"/a.go"] = "package sample\n\nimport (\n\t\"example.com/elsewhere\"\n\t\"" + framework +
-			"\"\n)\n\n" + c.body + "\n"
+		files[name+"/a.go"] = startUpSource(c.body)
 		if c.announce {
 			want = append(want, name)
 		}
@@ -132,17 +171,236 @@ func TestFindAnnouncingPackages_FollowsStartUp(t *testing.T) {
 	files["two_files/a.go"] = "package sample\n\nfunc init() { register() }\n"
 	files["two_files/b.go"] = "package sample\n\nimport \"" + framework + "\"\n\n" + register + "\n"
 	want = append(want, "two_files")
+	checkStartUp(t, files, want)
+}
 
-	got, err := announcing(t, files)
-	slices.Sort(want)
-	for _, name := range slices.Concat(got, want) {
-		if slices.Contains(got, name) != slices.Contains(want, name) {
-			t.Errorf("%s: found is %t, want %t", name, slices.Contains(got, name), slices.Contains(want, name))
-		}
+// TestFindAnnouncingPackages_FollowsValues proves that a package counts when anybody can call what announces it.
+//
+// Go doesn't tell which methods an interface or another package calls. So each method of a value counts there.
+func TestFindAnnouncingPackages_FollowsValues(t *testing.T) {
+
+	const code = `
+
+type holder struct{ r runner }
+
+type kind struct{}
+
+type maker struct{}
+
+type runner interface{ register() }
+
+func (kind) register() { op.AnnounceProvider(nil) }
+
+func (maker) Make() kind { return kind{} }
+
+func pair() (kind, error) { return kind{}, nil }`
+
+	var want []string
+	files := map[string]string{}
+	for name, start := range map[string]string{
+		// The package itself calls the method, by its name or through an interface.
+		"appended":         "func init() { append([]runner{}, kind{})[0].register() }",
+		"as_argument":      "func init() { run(kind{}) }\n\nfunc run(r runner) { r.register() }",
+		"as_field":         "func init() { holder{kind{}}.r.register() }",
+		"as_field_by_name": "func init() { holder{r: kind{}}.r.register() }",
+		"as_field_in_list": "func init() { []*holder{{kind{}}}[0].r.register() }",
+		"as_field_later":   "func init() { h := holder{}; h.r = kind{}; h.r.register() }",
+		"as_key":           "func init() { for r := range map[runner]bool{kind{}: true} { r.register() } }",
+		"as_key_later": "func init() { all[kind{}]++; for r := range all { r.register() } }\n\n" +
+			"var all = map[runner]int{}",
+		"as_last_arguments": "func init() { run(1, kind{}) }\n\nfunc run(_ int, all ...runner) { all[0].register() }",
+		"as_type_argument":  "func init() { run[kind]() }\n\nfunc run[T runner]() { var t T; t.register() }",
+		"as_type_argument_of_method": "func init() { new(maker).run[kind](elsewhere.New()) }\n\n" +
+			"func (*maker) run[T runner, U any](U) { var t T; t.register() }",
+		"as_type_argument_of_two": "func init() { run[kind](elsewhere.New()) }\n\n" +
+			"func run[T runner, U any](U) { var t T; t.register() }",
+		"by_expression": "func init() { kind.register(kind{}) }",
+		"by_inference":  "func init() { run(kind{}) }\n\nfunc run[T runner](t T) { t.register() }",
+		"by_value":      "func init() { f := kind{}.register; f() }",
+		"converted":     "func init() { any(kind{}).(runner).register() }",
+		"inferred_in_vain": "func init() { run([]kind{{}}, elsewhere.New()) }\n\n" +
+			"func run[T runner](all []T, _ int) { all[0].register() }",
+		"later":             "func init() { var r runner; r = kind{}; r.register() }",
+		"panicked":          "func init() { defer func() { recover().(runner).register() }(); panic(kind{}) }",
+		"ranged":            "func init() { var r runner; for _, r = range []kind{{}} { r.register() } }",
+		"returned":          "func init() { made().register() }\n\nfunc made() runner { return kind{} }",
+		"returned_by_name":  "func init() { made().register() }\n\nfunc made() (r runner) { r = kind{}; return }",
+		"returned_in_pair":  "func init() { var r runner; r, _ = pair(); r.register() }",
+		"returned_on_spot":  "func init() { func() runner { return kind{} }().register() }",
+		"sent":              "func init() { c := make(chan runner, 1); c <- kind{}; (<-c).register() }",
+		"through_embedding": "func init() { var r runner = &outer{}; r.register() }\n\ntype outer struct{ kind }",
+		"through_generics": "func init() { box[kind]{}.run() }\n\ntype box[T runner] struct{ t T }\n\n" +
+			"func (b box[T]) run() { b.t.register() }",
+		"with_declared_type": "var r runner = kind{}\n\nfunc init() { r.register() }",
+
+		// Another package can call it, because it gets the value, or something that leads to one.
+		"handed":              "func init() { elsewhere.Run(kind{}) }",
+		"handed_box":          "func init() { elsewhere.Box[kind]{}.Run() }",
+		"handed_box_declared": "var box elsewhere.Box[*kind]\n\nfunc init() { box.Run() }",
+		"handed_box_embedded": "func init() { box{}.Run() }\n\ntype box struct{ elsewhere.Box[kind] }",
+		"handed_box_local":    "func init() { type own struct{ kind }; elsewhere.Box[own]{}.Run() }",
+		"handed_box_of_two":   "func init() { elsewhere.Pair[int, kind]{}.Run() }",
+		"handed_channel":      "func init() { elsewhere.Queue <- kind{} }",
+		"handed_function":     "func init() { elsewhere.Run(pair) }",
+		"handed_in_field":     "func init() { elsewhere.Table{Row: kind{}}.Run() }",
+		"handed_in_list":      "func init() { elsewhere.Run([]kind{{}}) }",
+		"handed_in_map":       "func init() { elsewhere.Run(map[string]*kind{}) }",
+		"handed_key":          "func init() { elsewhere.Table{kind{}: true}.Run() }",
+		"handed_key_by_name":  "var one = kind{}\n\nfunc init() { elsewhere.Table{one: true}.Run() }",
+		"handed_key_later":    "func init() { elsewhere.Default[kind{}] = true }",
+		"handed_keys":         "func init() { elsewhere.Run(map[kind]bool{}) }",
+		"handed_later":        "func init() { elsewhere.Default = kind{} }",
+		"handed_maker":        "func init() { elsewhere.Run(maker{}) }",
+		"handed_result":       "func init() { made().Run() }\n\nfunc made() elsewhere.Runner { return kind{} }",
+		"handed_taker":        "func init() { elsewhere.Run(func(kind) {}) }",
+		"handed_type":         "func init() { elsewhere.Run[kind]() }",
+		"handed_types":        "func init() { elsewhere.Run[int, kind]() }",
+		"handed_under_alias":  "func init() { var r own = kind{}; r.Run() }\n\ntype own = elsewhere.Runner",
+		"handed_under_name":   "func init() { var r own = kind{}; r.Run() }\n\ntype own elsewhere.Runner",
+		"handed_variable":     "func init() { var r elsewhere.Runner = kind{}; r.Run() }",
+	} {
+		files[name+"/a.go"] = startUpSource(start + code)
+		want = append(want, name)
 	}
-	if err != nil {
-		t.Error(err)
+	checkStartUp(t, files, want)
+}
+
+// TestFindAnnouncingPackages_DoubtsTypes proves that each method counts when a value's type depends on another package.
+//
+// Go's type checker gives up the type of the whole expression then, although its parts say which type it can be.
+func TestFindAnnouncingPackages_DoubtsTypes(t *testing.T) {
+
+	const code = `
+
+type box[T any] struct{}
+
+type boxes[T any] []T
+
+type couple[T, U any] struct{}
+
+type kind int
+
+type list []kind
+
+type own elsewhere.Type
+
+func (box[T]) register() { op.AnnounceProvider(nil) }
+
+func (boxes[T]) register() { op.AnnounceProvider(nil) }
+
+func (couple[T, U]) register() { op.AnnounceProvider(nil) }
+
+func (kind) register() { op.AnnounceProvider(nil) }
+
+func (own) register() { op.AnnounceProvider(nil) }
+
+func made[T any]() kind { return 1 }`
+
+	var want []string
+	files := map[string]string{}
+	for name, start := range map[string]string{
+		"added":           "func init() { (kind(1) + elsewhere.Size).register() }",
+		"added_to_other":  "func init() { (elsewhere.Size + kind(1)).register() }",
+		"appended":        "func init() { append(list{}, elsewhere.All()...)[0].register() }",
+		"asserted":        "func init() { elsewhere.New().(kind).register() }",
+		"box_of_other":    "func init() { box[elsewhere.Type]{}.register() }",
+		"boxes_of_other":  "func init() { boxes[elsewhere.Type]{}.register() }",
+		"converted":       "func init() { kind(elsewhere.Size).register() }",
+		"converted_first": "var one = kind(elsewhere.Size)\n\nfunc init() { one.register() }",
+		"couple_of_other": "func init() { couple[int, elsewhere.Type]{}.register() }",
+		"cut":             "var one own\n\nfunc init() { one[:1].register() }",
+		"in_array":        "var all [elsewhere.Size]kind\n\nfunc init() { all[0].register() }",
+		"in_array_in_field": "func init() { page{}.all[0].register() }\n\n" +
+			"type page struct{ all [elsewhere.Size]*kind }",
+		"in_list":        "func init() { for _, k := range list(elsewhere.All()) { k.register() } }",
+		"made_for_other": "func init() { made[elsewhere.Type]().register() }",
+		"negated":        "var one own\n\nfunc init() { (-one).register() }",
+		"repeated":       "func init() { high.register() }\n\nconst (\n\tlow = kind(elsewhere.Size + iota)\n\thigh\n)",
+	} {
+		files[name+"/a.go"] = startUpSource(start + code)
+		want = append(want, name)
 	}
+	checkStartUp(t, files, want)
+}
+
+// TestFindAnnouncingPackages_TellsMethodsApart proves that the call of one method doesn't lead to the others.
+//
+// The value can come from anywhere in the package, as long as its type stays known. A name in another package, or that
+// of a field, leads nowhere either.
+func TestFindAnnouncingPackages_TellsMethodsApart(t *testing.T) {
+
+	const code = `
+
+type Kind struct{}
+
+type box[T any] struct{ t T }
+
+type holder struct{ k Kind }
+
+type namer interface{ name() string }
+
+func (Kind) name() string { return "" }
+
+func (Kind) register() { op.AnnounceProvider(nil) }
+
+func (b box[T]) get() T { return b.t }
+
+func Register() { op.AnnounceProvider(nil) }
+
+func made() Kind { return Kind{} }
+
+func pair() (Kind, error) { return Kind{}, nil }`
+
+	files := map[string]string{}
+	for name, start := range map[string]string{
+		"appended":          "func init() { all := append([]Kind{}, Kind{}); all[0].name() }",
+		"as_argument":       "func init() { run(Kind{}) }\n\nfunc run(k Kind) { k.name() }",
+		"as_arguments":      "func init() { run(pair()) }\n\nfunc run(k Kind, _ error) { k.name() }",
+		"as_field":          "func init() { h := holder{Kind{}}; h.k = Kind{}; h.k.name() }",
+		"as_field_by_name":  "func init() { h := holder{k: Kind{}}; h.k.name() }",
+		"as_index":          "var all = map[Kind]bool{}\n\nfunc init() { println(all[Kind{}]) }",
+		"as_key":            "func init() { for k := range map[Kind]bool{{}: true} { k.name() } }",
+		"by_value":          "func init() { elsewhere.Run(Kind{}.name) }",
+		"called":            "func init() { _ = Kind{}.name() }",
+		"compared":          "func init() { if made() == (Kind{}) { return } }",
+		"compared_to_other": "func init() { if small := made() < elsewhere.Size; small { return } }",
+		"counted":           "var all [3]Kind\n\nfunc init() { println(len(all), cap(all[:])) }",
+		"deferred":          "func init() { defer Kind{}.name(); go made().name() }",
+		"dereferenced":      "func init() { k := &Kind{}; (*k).name() }",
+		"dropped":           "func init() { _ = Kind{}; var _ namer = made(); made() }",
+		"embedded":          "func init() { outer{}.name() }\n\ntype outer struct{ Kind }",
+		"field_name":        "func init() { elsewhere.Table{Kind: true, Register: true}.Run() }",
+		"in_box":            "func init() { println(box[int]{1}.get(), Kind{}.name()) }",
+		"in_closure":        "func init() { k := made(); func() { k.name() }() }",
+		"in_list":           "func init() { for _, k := range []Kind{{}} { k.name() } }",
+		"in_map":            "var all = map[string]Kind{\"a\": {}}\n\nfunc init() { all[\"a\"].name() }",
+		"in_pair":           "func init() { k, err := pair(); println(k.name(), err) }",
+		"in_pointer_list":   "func init() { []*Kind{{}}[0].name() }",
+		"other_element": "func init() { all[Kind{}].Write(Kind{}.name()) }\n\n" +
+			"var all map[Kind]elsewhere.Writer",
+		"other_field": "func init() { p := page{}; p.w.Write(p.name()) }\n\n" +
+			"type page struct { Kind; w elsewhere.Writer }",
+		"other_name": "func init() { elsewhere.Register(); elsewhere.Kind{}.Run() }",
+		"other_result": "func init() { reader(Kind{}).Read() }\n\n" +
+			"func reader(k Kind) elsewhere.Reader { return elsewhere.NewReader(k.name()) }",
+		"renamed":         "func init() { own(Kind{}).run() }\n\ntype own Kind\n\nfunc (own) run() {}",
+		"returned":        "func init() { made().name() }",
+		"returned_inside": "func init() { run() }\n\nfunc run() any { return func() Kind { return Kind{} }().name() }",
+		"sent":            "func init() { c := make(chan Kind, 1); c <- Kind{}; (<-c).name() }",
+		"switched":        "func init() { switch made() { case Kind{}: } }",
+		"unused":          "var n namer = Kind{}\n\nfunc init() { Kind{}.name() }",
+		"unused_result":   "var n namer = made()\n\nfunc init() { println() }",
+		"variable":        "var one = Kind{}\n\nfunc init() { one.name() }",
+		"variadic":        "func init() { run(Kind{}, Kind{}) }\n\nfunc run(all ...Kind) { all[0].name() }",
+		"variadic_spread": "func init() { run([]Kind{{}}...) }\n\nfunc run(all ...Kind) { all[0].name() }",
+	} {
+		files[name+"/a.go"] = startUpSource(start + code)
+	}
+
+	// Go's type checker knows what unsafe does.
+	files["measured/a.go"] = startUpSource("func init() { println(size) }" + code)
+	files["measured/b.go"] = "package sample\n\nimport \"unsafe\"\n\nvar size = unsafe.Sizeof(Kind{})\n"
+	checkStartUp(t, files, nil)
 }
 
 // TestFindAnnouncingPackages_KnowsEveryName proves that a package counts by whatever name it calls pkg/op.
