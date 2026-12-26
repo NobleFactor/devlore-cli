@@ -215,7 +215,7 @@ const helpBelowIndent = 4
 // no wrapping at all -- so without this every line's width is the author's to maintain by hand, correct only
 // on a terminal at least as wide as the constant they guessed (#755). Its help template prints `Long` verbatim
 // the same way (#759); [wrapLong] reflows it under one convention: an unindented line is prose and reflows
-// with its neighbors, an indented line is structure and keeps its break.
+// with its neighbors, an indented line is structure and keeps its break, and one that runs the program never breaks.
 //
 // pflag's own wrapping is not the answer either. It indents every continuation to the flag's description
 // column, having one indent level and no notion of structure, so a two-column usage -- `--output`'s ten
@@ -243,16 +243,18 @@ func wrapHelp(cmd *cobra.Command) {
 	})
 	template = strings.ReplaceAll(template, "  {{rpad .Name .NamePadding }} {{.Short}}", "{{wrappedCommand .}}")
 
-	cobra.AddTemplateFunc("wrappedLong", func(long string) string {
-		return wrapLong(long, displayWidth())
+	// Cobra keeps one set of these functions for every root in the process, so the template says which program it is.
+	cobra.AddTemplateFunc("wrappedLong", func(program, long string) string {
+		return wrapLong(long, program, displayWidth())
 	})
 	template = strings.ReplaceAll(template,
 		`Use "{{.CommandPath}} [command] --help" for more information about a command.`,
-		`{{printf "Use \"%s [command] --help\" for more information about a command." .CommandPath | wrappedLong}}`)
+		`{{printf "Use \"%s [command] --help\" for more information about a command." .CommandPath | wrappedLong .Root.Name}}`)
 	cmd.SetUsageTemplate(template)
 
 	help := cmd.HelpTemplate()
-	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}", "{{. | wrappedLong | trimTrailingWhitespaces}}")
+	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}",
+		"{{. | wrappedLong $.Root.Name | trimTrailingWhitespaces}}")
 	cmd.SetHelpTemplate(help)
 }
 
@@ -407,17 +409,19 @@ func usageTextColumn(line string) int {
 //
 // A `Long` is blocks separated by blank lines. Within a block, a line whose first character is not whitespace
 // is prose: consecutive prose lines are one paragraph, joined on single spaces and wrapped to width. A line that
-// begins with whitespace is structure -- a policy ladder, a table, a list, an example -- and keeps its break and
-// its indent; only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. Authored
-// breaks in prose are therefore not load-bearing, which is the point: an author who wants a line kept indents it.
+// begins with whitespace is structure -- a policy ladder, a table, a list -- and keeps its break and its indent;
+// only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. One that runs the program
+// never breaks, however long it is, because a reader copies it (see [isCommandLine]). Authored breaks in prose are
+// therefore not load-bearing, which is the point: an author who wants a line kept indents it.
 //
 // Parameters:
 //   - `long`: the command's `Long`, as authored.
+//   - `program`: the program's name, which is the name of its root command.
 //   - `width`: the column count to wrap to; zero or less leaves the text untouched.
 //
 // Returns:
 //   - `string`: the reflowed text, with every line right-trimmed.
-func wrapLong(long string, width int) string {
+func wrapLong(long, program string, width int) string {
 
 	if width <= 0 {
 		return long
@@ -440,7 +444,10 @@ func wrapLong(long string, width int) string {
 			lines = append(lines, "")
 		case line[0] == ' ' || line[0] == '\t':
 			flush()
-			lines = append(lines, wrapUsageLine(line, width))
+			if !isCommandLine(line, program) {
+				line = wrapUsageLine(line, width)
+			}
+			lines = append(lines, line)
 		default:
 			paragraph = append(paragraph, line)
 		}
@@ -448,6 +455,29 @@ func wrapLong(long string, width int) string {
 	flush()
 
 	return strings.Join(lines, "\n")
+}
+
+// isCommandLine reports whether a line of a `Long` runs the program: its name comes first, after any variables that the
+// line sets for that one run, as in `DEVLORE_VERSION=<tag> star self upgrade`.
+//
+// Parameters:
+//   - `line`: the line.
+//   - `program`: the program's name.
+//
+// Returns:
+//   - `bool`: whether a reader can copy the line and run it.
+func isCommandLine(line, program string) bool {
+
+	for _, word := range strings.Fields(line) {
+		if word == program {
+			return true
+		}
+		if !strings.Contains(word, "=") {
+			return false
+		}
+	}
+
+	return false
 }
 
 // wrapProse word-wraps one paragraph to width, measuring in runes.

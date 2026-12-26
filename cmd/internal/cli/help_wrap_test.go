@@ -212,7 +212,7 @@ func TestWrapLong_ProseReflowsToTheWidth(t *testing.T) {
 		"operations writ's runs performed, and store health."
 
 	for _, width := range []int{60, 100} {
-		got := strings.Split(wrapLong(long, width), "\n")
+		got := strings.Split(wrapLong(long, "probe", width), "\n")
 		for i, l := range got {
 			if len([]rune(l)) > width {
 				t.Errorf("width %d: line %d is %d columns: %q", width, i, len([]rune(l)), l)
@@ -229,7 +229,7 @@ func TestWrapLong_ProseReflowsToTheWidth(t *testing.T) {
 		}
 	}
 	// The author broke the first line at 82 columns; at 100 the paragraph packs past it.
-	if first := strings.SplitN(wrapLong(long, 100), "\n", 2)[0]; len([]rune(first)) <= 82 {
+	if first := strings.SplitN(wrapLong(long, "probe", 100), "\n", 2)[0]; len([]rune(first)) <= 82 {
 		t.Errorf("at 100 the first paragraph did not reflow past the authored break: %q", first)
 	}
 }
@@ -244,7 +244,7 @@ func TestWrapLong_StructureKeepsItsBreaks(t *testing.T) {
 		"  report           (default) Report every outcome; never fail\n" +
 		"  reject           Reject anything that is not valid"
 
-	got := strings.Split(wrapLong(long, 100), "\n")
+	got := strings.Split(wrapLong(long, "probe", 100), "\n")
 	want := strings.Split(long, "\n")
 	if len(got) != len(want) {
 		t.Fatalf("got %d lines, want %d:\n%s", len(got), len(want), strings.Join(got, "\n"))
@@ -262,7 +262,7 @@ func TestWrapLong_AnOverLongStructureLineHangsUnderItsColumn(t *testing.T) {
 
 	const long = "  modified-or-stale  Differs, but the run predates recorded content identity: attribution indeterminate"
 
-	got := strings.Split(wrapLong(long, 60), "\n")
+	got := strings.Split(wrapLong(long, "probe", 60), "\n")
 	if len(got) < 2 {
 		t.Fatalf("did not wrap at 60: %q", got)
 	}
@@ -276,11 +276,35 @@ func TestWrapLong_AnOverLongStructureLineHangsUnderItsColumn(t *testing.T) {
 	}
 }
 
+// TestWrapLong_ACommandNeverBreaks: a reader copies an indented line that runs the program, so it stays whole at any
+// width, with the variables it sets and its comment. A line that only mentions the program wraps like any other.
+func TestWrapLong_ACommandNeverBreaks(t *testing.T) {
+
+	for _, line := range []string{
+		"  probe completion bash > /etc/bash_completion.d/probe",
+		"  PROBE_VERSION=<tag> PROBE_HOME=/opt/probe probe self upgrade",
+		"  probe self uninstall --force    # skip the confirmation prompt",
+	} {
+		if got := wrapLong(line, "probe", 32); got != line {
+			t.Errorf("a command broke at 32 columns:\n got %q\nwant %q", got, line)
+		}
+	}
+
+	for _, line := range []string{
+		"  1. Copies the binary to where probe self upgrade looks for it",
+		"  PROBE_VERSION    that release, whatever channel probe is on",
+	} {
+		if got := wrapLong(line, "probe", 32); !strings.Contains(got, "\n") {
+			t.Errorf("a line that runs nothing didn't wrap at 32 columns: %q", got)
+		}
+	}
+}
+
 // TestWrapLong_ZeroWidthIsUntouched mirrors pflag's meaning of zero: no wrapping at all.
 func TestWrapLong_ZeroWidthIsUntouched(t *testing.T) {
 
 	const long = "a line the author wrapped\nand its continuation"
-	if got := wrapLong(long, 0); got != long {
+	if got := wrapLong(long, "probe", 0); got != long {
 		t.Errorf("width 0 changed the text: %q", got)
 	}
 }
@@ -289,7 +313,7 @@ func TestWrapLong_ZeroWidthIsUntouched(t *testing.T) {
 func TestWrapLong_MeasuresRunes(t *testing.T) {
 
 	long := strings.Repeat("é ", 25) + "fin"
-	for i, l := range strings.Split(wrapLong(long, 20), "\n") {
+	for i, l := range strings.Split(wrapLong(long, "probe", 20), "\n") {
 		if len([]rune(l)) > 20 {
 			t.Errorf("line %d is %d columns: %q", i, len([]rune(l)), l)
 		}
@@ -299,7 +323,7 @@ func TestWrapLong_MeasuresRunes(t *testing.T) {
 // TestWrapLong_TrailingWhitespaceGoes: every line is right-trimmed, so nothing an author left survives.
 func TestWrapLong_TrailingWhitespaceGoes(t *testing.T) {
 
-	for _, l := range strings.Split(wrapLong("prose with a trailing space \n  structure too \n", 80), "\n") {
+	for _, l := range strings.Split(wrapLong("prose with a trailing space \n  structure too \n", "probe", 80), "\n") {
 		if strings.TrimRight(l, " ") != l {
 			t.Errorf("trailing whitespace survived: %q", l)
 		}

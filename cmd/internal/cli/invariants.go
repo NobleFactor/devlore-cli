@@ -243,26 +243,45 @@ func CheckGroupsTakeNoAction(root *cobra.Command) []string {
 // bypasses the sink: `fmt.Print*`, the `print` and `println` builtins, any call to `OutOrStdout`, which is the
 // command's stdout under another name and is how a hand-shaped write escaped this walk (#794), and every mention of
 // `os.Stdout`. A mention is enough, because whatever gets the stream can write to it: `io.WriteString`, an encoder, a
-// child process. Only a call that asks about it, one of [stdoutQuestions], is not reported. Two functions are exempt
-// and only two: [RunInteractive], the seam every interactive child goes through, and [Emit], which calls `OutOrStdout`
-// to build the pipeline every result renders through (10-command-line-interface.md §5, §10).
+// child process. A mention that only reads is not reported: a call that asks about the stream, one of
+// [stdoutQuestions], and a comparison with it. A file can import `fmt` and `os` under names of its own, so the walk goes
+// by what a name imports. A dot import leaves no name to go by, and the linter refuses those.
+//
+// Two functions are exempt and only two, both in [sharedPackage]: [RunInteractive], the seam every interactive child goes
+// through, and [Emit], which calls `OutOrStdout` to build the pipeline every result renders through
+// (10-command-line-interface.md §5, §10). A function of either name anywhere else is reported like any other.
 //
 // Parameters:
-//   - `dirs`: package directories to walk, recursively; `testdata` directories are skipped.
+//   - `root`: the repository's root.
+//   - `dirs`: package directories to walk, recursively, as paths from the root; `testdata` directories are skipped.
 //
 // Returns:
 //   - `[]string`: one line per write, as `file:line: what`.
 //   - `error`: a file that cannot be read or parsed.
-func NoDirectStdout(dirs ...string) ([]string, error) {
+func NoDirectStdout(root string, dirs ...string) ([]string, error) {
+
+	paths := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(dir)))
+	}
 
 	var violations []string
-	err := walkGoFiles(dirs, func(filename string, file *ast.File, fset *token.FileSet) {
-		exempt := exemptBodies(file)
+	err := walkGoFiles(paths, func(filename string, file *ast.File, fset *token.FileSet) {
+		packages := importedPackages(file)
+		exempt := map[ast.Node]bool{}
+		if inSharedPackage(root, filename) {
+			exempt = exemptBodies(file)
+		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			if exempt[node] {
 				return false
 			}
-			what, settled := stdoutWrite(node)
+			for _, operand := range comparedOperands(node) {
+				if isOSStdout(operand, packages) {
+					exempt[operand] = true
+				}
+			}
+			what, settled := stdoutWrite(node, packages)
 			if what != "" {
 				violations = append(violations, fmt.Sprintf("%s: %s", fset.Position(node.Pos()), what))
 			}
@@ -277,8 +296,8 @@ func NoDirectStdout(dirs ...string) ([]string, error) {
 // [sharedPackage]: [BuildPipeline] is the one way to a rendering, and a second importer is a second convention
 // (10-command-line-interface.md §14). [runtimeResultFiles] are exempt, and say why.
 //
-// It takes the root and not the directories, so that a package in a new place is read too, and so that an exemption is
-// one file: a path that only ends like an exempt one is reported.
+// It takes the root and not the directories, so that a package in a new place is read too. An exemption is one folder or
+// one file, by its path from the root: a path that only ends the same is reported.
 //
 // Parameters:
 //   - `root`: the repository's root.
@@ -292,11 +311,11 @@ func NoPrivatePipeline(root string) ([]string, error) {
 	above := filepath.ToSlash(filepath.Clean(root)) + "/"
 	err := walkGoFiles([]string{root}, func(filename string, file *ast.File, fset *token.FileSet) {
 		name := strings.TrimPrefix(filepath.ToSlash(filename), above)
-		if strings.HasPrefix(name, sharedPackage+"/") || slices.Contains(runtimeResultFiles, name) {
+		if inSharedPackage(root, filename) || slices.Contains(runtimeResultFiles, name) {
 			return
 		}
 		for _, imp := range file.Imports {
-			if path, err := strconv.Unquote(imp.Path.Value); err == nil && path == resultImportPath {
+			if importPath(imp) == resultImportPath {
 				violations = append(violations,
 					fmt.Sprintf("%s: imports pkg/result; render through cli.Emit", fset.Position(imp.Pos())))
 			}
@@ -306,25 +325,33 @@ func NoPrivatePipeline(root string) ([]string, error) {
 	return violations, err
 }
 
-// exemptBodies returns the function bodies this walk does not look inside.
+// inSharedPackage reports whether a file is in [sharedPackage]'s own folder. A folder below it is another package, and
+// so is one whose path only ends the same.
+//
+// Parameters:
+//   - `root`: the repository's root.
+//   - `filename`: the file's path, below the root.
+//
+// Returns:
+//   - `bool`: whether the file is part of the shared package.
+func inSharedPackage(root, filename string) bool {
+	return filepath.Dir(filename) == filepath.Join(root, filepath.FromSlash(sharedPackage))
+}
+
+// exemptBodies returns the function bodies of [sharedPackage] that [NoDirectStdout] does not look inside.
 //
 // Two seams, and only these two: [RunInteractive] hands a child process the terminal, and [Emit] is the one
 // caller of `OutOrStdout`, because every result reaches stdout through the pipeline it builds
-// (10-command-line-interface.md §5, §10). Both live in package `cli`, so a function of either name anywhere
-// else is reported like any other.
+// (10-command-line-interface.md §5, §10).
 //
 // Parameters:
-//   - `file`: the parsed file.
+//   - `file`: a parsed file of the shared package.
 //
 // Returns:
-//   - `map[ast.Node]bool`: the bodies to skip; empty for every file outside package `cli`.
+//   - `map[ast.Node]bool`: the bodies to skip; empty when the file has neither function.
 func exemptBodies(file *ast.File) map[ast.Node]bool {
 
 	exempt := map[ast.Node]bool{}
-
-	if file.Name.Name != "cli" {
-		return exempt
-	}
 
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -339,26 +366,51 @@ func exemptBodies(file *ast.File) map[ast.Node]bool {
 	return exempt
 }
 
-// stdoutWrite classifies one AST node: the write that it is, and whether that settles everything inside it.
+// comparedOperands returns the expressions that a node only compares: both sides of `==` and `!=`, and what a switch
+// chooses by. Comparing a stream writes nothing to it, but a call inside an operand still can.
 //
 // Parameters:
 //   - `node`: any node.
 //
 // Returns:
+//   - `[]ast.Expr`: the expressions; empty when the node compares nothing.
+func comparedOperands(node ast.Node) []ast.Expr {
+
+	switch n := node.(type) {
+	case *ast.BinaryExpr:
+		if n.Op == token.EQL || n.Op == token.NEQ {
+			return []ast.Expr{n.X, n.Y}
+		}
+	case *ast.SwitchStmt:
+		return []ast.Expr{n.Tag}
+	case *ast.CaseClause:
+		return n.List
+	}
+
+	return nil
+}
+
+// stdoutWrite classifies one AST node: the write that it is, and whether that settles everything inside it.
+//
+// Parameters:
+//   - `node`: any node.
+//   - `packages`: what the node's file imports, from [importedPackages].
+//
+// Returns:
 //   - `what`: what was written and how, or "" when it is no write.
 //   - `settled`: whether the walk has nothing left to find inside the node.
-func stdoutWrite(node ast.Node) (what string, settled bool) {
+func stdoutWrite(node ast.Node, packages map[string]string) (what string, settled bool) {
 
 	switch n := node.(type) {
 	case *ast.CallExpr:
-		return callWrite(n), false
+		return callWrite(n, packages), false
 	case *ast.SelectorExpr:
 		switch {
-		case isOSStdout(n.X) && slices.Contains(stdoutQuestions, n.Sel.Name):
+		case isOSStdout(n.X, packages) && slices.Contains(stdoutQuestions, n.Sel.Name):
 			return "", true
-		case isOSStdout(n.X):
+		case isOSStdout(n.X, packages):
 			return "os.Stdout." + n.Sel.Name + " writes to stdout", true
-		case isOSStdout(n):
+		case isOSStdout(n, packages):
 			return "os.Stdout is written to or handed to something else; only RunInteractive may do that", true
 		}
 	}
@@ -371,10 +423,11 @@ func stdoutWrite(node ast.Node) (what string, settled bool) {
 //
 // Parameters:
 //   - `call`: the call expression.
+//   - `packages`: what the call's file imports, from [importedPackages].
 //
 // Returns:
 //   - `string`: what was written and how, or "".
-func callWrite(call *ast.CallExpr) string {
+func callWrite(call *ast.CallExpr, packages map[string]string) string {
 
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
@@ -383,7 +436,7 @@ func callWrite(call *ast.CallExpr) string {
 		}
 	case *ast.SelectorExpr:
 		switch {
-		case isIdent(fun.X, "fmt") && strings.HasPrefix(fun.Sel.Name, "Print"):
+		case isPackage(fun.X, packages, "fmt") && strings.HasPrefix(fun.Sel.Name, "Print"):
 			return "fmt." + fun.Sel.Name + " writes to stdout"
 		case fun.Sel.Name == "OutOrStdout":
 			return "OutOrStdout() is stdout under another name; a result reaches it through cli.Emit"
@@ -436,14 +489,72 @@ func goToolSkips(name string) bool {
 	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-// isIdent reports whether the expression is the bare identifier.
-func isIdent(expr ast.Expr, name string) bool {
-	ident, ok := expr.(*ast.Ident)
-	return ok && ident.Name == name
+// importedPackages returns the packages that a file imports, by the name that the file gives each. A file can rename a
+// package, and it can import one twice.
+//
+// Parameters:
+//   - `file`: the parsed file.
+//
+// Returns:
+//   - `map[string]string`: the path of each package, by its name in the file.
+func importedPackages(file *ast.File) map[string]string {
+
+	packages := make(map[string]string, len(file.Imports))
+	for _, imp := range file.Imports {
+		path := importPath(imp)
+		// The end of a path is the package's own name for `fmt` and `os`, and the walk asks for no others.
+		name := path[strings.LastIndex(path, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		packages[name] = path
+	}
+
+	return packages
 }
 
-// isOSStdout reports whether the expression is the selector `os.Stdout`.
-func isOSStdout(expr ast.Expr) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
-	return ok && isIdent(sel.X, "os") && sel.Sel.Name == "Stdout"
+// importPath returns the path that an import names, without its quotes.
+//
+// Parameters:
+//   - `imp`: the import.
+//
+// Returns:
+//   - `string`: the path, or "" when it isn't a string, which the parser reports before any walk sees it.
+func importPath(imp *ast.ImportSpec) string {
+
+	path, err := strconv.Unquote(imp.Path.Value)
+	if err != nil {
+		return ""
+	}
+
+	return path
+}
+
+// isPackage reports whether an expression is a file's name for a package.
+//
+// Parameters:
+//   - `expr`: the expression.
+//   - `packages`: what the file imports, from [importedPackages].
+//   - `path`: the package's path.
+//
+// Returns:
+//   - `bool`: whether the expression names the package.
+func isPackage(expr ast.Expr, packages map[string]string, path string) bool {
+
+	ident, ok := expr.(*ast.Ident)
+	return ok && packages[ident.Name] == path
+}
+
+// isOSStdout reports whether an expression is `os.Stdout`, under whatever name the file imports `os`.
+//
+// Parameters:
+//   - `expr`: the expression; parentheses around it make no difference.
+//   - `packages`: what the file imports, from [importedPackages].
+//
+// Returns:
+//   - `bool`: whether the expression is the stream.
+func isOSStdout(expr ast.Expr, packages map[string]string) bool {
+
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Stdout" && isPackage(sel.X, packages, "os")
 }

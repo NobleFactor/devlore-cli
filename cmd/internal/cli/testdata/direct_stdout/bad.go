@@ -2,7 +2,8 @@
 // Copyright Noble Factor. All rights reserved.
 
 // Package bad is a fixture: ways a command package can reach stdout without the sink, each numbered in a comment, and
-// the questions to os.Stdout that write nothing. NoDirectStdout must report the numbered lines and no other.
+// the questions to os.Stdout and the comparisons with it, which write nothing. NoDirectStdout must report the numbered
+// lines and no other, here and in the files beside this one.
 package bad
 
 import (
@@ -32,8 +33,14 @@ func writes() {
 	var out io.Writer = os.Stdout                // 9: a name that writes later
 	_ = []io.Writer{out, os.Stdout}              // 10: one of several
 
-	_ = os.Stdout.Fd()                   // a read: not reported
-	_ = os.Stdout.Name()                 // a read: not reported
-	_, _ = os.Stdout.Stat()              // a read: not reported
+	_ = os.Stdout.Fd()      // a read: not reported
+	_ = os.Stdout.Name()    // a read: not reported
+	_, _ = os.Stdout.Stat() // a read: not reported
+	_ = out == os.Stdout    // a comparison: not reported
+	_ = os.Stdout != nil    // a comparison: not reported
+	switch out {
+	case os.Stdout: // a comparison: not reported
+	}
+	_ = io.MultiWriter(os.Stdout) == nil // 11: a comparison whose operand hands the stream on
 	fmt.Fprintln(os.Stderr, "narration") // stderr: not reported
 }

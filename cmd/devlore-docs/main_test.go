@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,7 +50,8 @@ func TestRun_EveryProgramHasATree(t *testing.T) {
 }
 
 // TestHelp_FitsANarrowTerminal asks every command of every program for its help in a terminal of 32 columns. No line
-// may be wider, unless it is one word, the name of a flag, or a command line for the reader to copy.
+// may be wider, unless it is one word, the name of a flag, or a command line for the reader to copy. Every command line
+// that a description has is there whole.
 //
 // The tests in cmd/internal/cli hold the layout. This one holds the programs to it, with the names and the descriptions
 // that they have: a program with a template of its own, or a list that no wrapper sees, fails here.
@@ -71,8 +74,18 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		if err := cmd.Help(); err != nil {
 			t.Fatalf("%s: %v", cmd.CommandPath(), err)
 		}
+		lines := strings.Split(help.String(), "\n")
+
+		// A command line is indented, and it can set variables before it names the program.
+		runs := regexp.MustCompile(`^\s+(\S+=\S+ )*` + regexp.QuoteMeta(cmd.Root().Name()) + ` `)
+		for _, line := range strings.Split(cmd.Long, "\n") {
+			if line = strings.TrimRight(line, " "); runs.MatchString(line) && !slices.Contains(lines, line) {
+				t.Errorf("%s: its help breaks a command that a reader copies: %q", cmd.CommandPath(), line)
+			}
+		}
+
 		copied := false
-		for _, line := range strings.Split(help.String(), "\n") {
+		for _, line := range lines {
 			switch line {
 			case "Usage:", "Aliases:", "Examples:":
 				copied = true
@@ -80,7 +93,7 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 				copied = false
 			}
 			text := strings.TrimSpace(line)
-			whole := copied || strings.HasPrefix(text, "-") || strings.HasPrefix(text, cmd.Root().Name()+" ")
+			whole := copied || strings.HasPrefix(text, "-") || runs.MatchString(line)
 			if len([]rune(line)) > width && strings.Contains(text, " ") && !whole {
 				t.Errorf("%s: a line of its help has %d columns: %q", cmd.CommandPath(), len([]rune(line)), line)
 			}
@@ -93,5 +106,16 @@ func TestHelp_FitsANarrowTerminal(t *testing.T) {
 		writ.NewRootCmd(), lore.NewRootCmd(), starRoot, devloretest.NewRootCmd(),
 	} {
 		check(root)
+	}
+
+	// One command by name, so that the test can't pass because it found none.
+	var help bytes.Buffer
+	starRoot.SetOut(&help)
+	if err := starRoot.Help(); err != nil {
+		t.Fatal(err)
+	}
+	const example = "\n  star completion bash > /etc/bash_completion.d/star\n"
+	if !strings.Contains(help.String(), example) {
+		t.Errorf("at %d columns the help of star has no %q:\n%s", width, example, help.String())
 	}
 }

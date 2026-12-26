@@ -3,7 +3,7 @@ title: "Lanes 1 to 4: a version result, a complete walk, silence before argv, an
 issue: https://github.com/NobleFactor/devlore-cli/issues/795
 status: complete
 created: 2026-09-13
-updated: 2026-12-24
+updated: 2026-12-25
 documents:
   - kind: "Design"
     path: "docs/architecture/10-command-line-interface.md"
@@ -169,7 +169,7 @@ lanes 1 through 4.
 
 The last check before #887 closed compared each promise with the code. Rows 3, 6, 7 and 8 of the test plan had no test, although the behavior was right on every program. One pull request, for NobleFactor/noblefactor-engprod#746, adds them:
 
-- [x] The walk's fixture has a write through `OutOrStdout()`, and the walk reports it (row 3). The walk also reports every other way to hand `os.Stdout` on, such as `io.WriteString`.
+- [x] The walk's fixture has a write through `OutOrStdout()`, and the walk reports it (row 3). The walk also reports every other way to hand `os.Stdout` on, such as `io.WriteString`, under whatever name a file imports `os`.
 - [x] `TestCommandLineScenario` runs `lore`, `star` and `writ`. It checks the exit code of a bad flag, an unknown command, a bad `--output` and an unknown configuration key, and that `--silent` leaves stderr empty and the result as it was (rows 6 to 8). `cmd/devlore-test` checks the same codes for its own program, and `make test` runs those tests every time. They build the program themselves, which Go's test cache doesn't see, so it gave the result for an older one.
 
 ## Test Plan
