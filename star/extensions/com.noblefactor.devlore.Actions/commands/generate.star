@@ -4,21 +4,29 @@
 # generate.star - Generate receivers and actions from provider structs
 #
 # Reads a provider struct's methods via goast.methods(), then calls
-# goast.render() to produce planned receivers, graph actions, and
-# immediate receivers.
+# goast.render() to produce the provider's announcement, the names of its
+# actions, and the tests of both.
 #
 # The Provider struct carries directives:
 #
+# // +devlore:surface=script|workflow names the one surface that a provider reaches
+# // +devlore:placement=promoted puts its methods at the root of the namespace
 #
 # Methods carry directives:
 #
 # // +devlore:defaults param=value,... marks params as optional with defaults
+# // +devlore:claim=name,... states the guarantees that a method makes
+# // +devlore:property makes a getter read like an attribute
 #
 # Planners link by convention, not directive: a package type named
 # <MethodName>Planner is the method's planner, emitted into the method's
 # announcement metadata.
 #
-# Generated files live in gen/ subpackage with provider import alias.
+# Generated files live in gen/ subpackage with provider import alias. The names of
+# the actions live in the provider's own package.
+
+# The package that declares ActivationRecord.
+OP_PACKAGE = "github.com/NobleFactor/devlore-cli/pkg/op"
 
 # Infrastructure methods excluded from code generation -- not starlark-facing. Pack/Unpack are the op.Packer /
 # op.Unpacker content-transport seam (graph document content section), dispatched by the framework only.
@@ -34,18 +42,6 @@ SKIP_METHODS = [
     "Type",
     "Unpack",
 ]
-
-# Template to output filename mapping.
-GEN_TEMPLATE_FILES = {
-    "provider": "gen/provider.gen.go",
-    "receiver_type_test": "gen/receiver_type.gen_test.go",
-    "module_test": "gen/module.gen_test.go",
-    "action_test": "gen/action.gen_test.go",
-    "resource": "gen/resource.gen.go",
-    # action_names lands in the PACKAGE ROOT (not gen/) so callers write file.WriteText, not gen.WriteText.
-    "action_names": "action_names.gen.go",
-    # dependent_type uses dynamic filenames: gen/<type_snake>.gen.go
-}
 
 # Local templates shipped with this extension (loaded from templates/ dir).
 LOCAL_TEMPLATES = {
@@ -110,12 +106,6 @@ def to_snake(name):
             result.append(ch)
     return "".join(result)
 
-def lc_first(name):
-    """Lowercase the first character of a name."""
-    if not name:
-        return name
-    return name[0].lower() + name[1:]
-
 # =============================================================================
 # Directive Parsing
 # =============================================================================
@@ -141,8 +131,10 @@ def struct_surface(path):
             raw = line[idx + len("+devlore:surface="):].strip()
             values = [v.strip() for v in raw.split("|")]
             for value in values:
-                if value not in ["script", "workflow"]:
-                    fail("invalid +devlore:surface value %r on Provider struct (valid: script, workflow; omit for both)" % value)
+                if value in ["script", "workflow"]:
+                    continue
+                fail("invalid +devlore:surface value %r on Provider struct (valid: script, workflow; omit for both)" %
+                     value)
             return values
     return []
 
@@ -233,7 +225,8 @@ def parse_claims(doc, method_name):
         if not line.startswith("+devlore:claim"):
             continue
         if not line.startswith("+devlore:claim="):
-            fail("method %s: +devlore:claim takes an '=' and a comma-separated claim list (got %r)" % (method_name, line))
+            fail("method %s: +devlore:claim takes an '=' and a comma-separated claim list (got %r)" %
+                 (method_name, line))
         if declared:
             fail("method %s: +devlore:claim appears more than once; name every claim on one line" % method_name)
         declared = True
@@ -278,7 +271,8 @@ def parse_property(doc, method_name):
         if line == "+devlore:property":
             found = True
         elif line.startswith("+devlore:property"):
-            fail("method %s: +devlore:property is a bare flag and takes no value or arguments (got %r)" % (method_name, line))
+            fail("method %s: +devlore:property is a bare flag and takes no value or arguments (got %r)" %
+                 (method_name, line))
     return found
 
 # =============================================================================
@@ -305,42 +299,65 @@ def is_custom_return(returns):
         return r[1:]
     return ""
 
-def filter_ctx_param(params):
-    """Strip a leading *op.ActivationRecord from the params list.
+def package_imports(path):
+    """Map each Go file below path to its imports, which have a path and an alias."""
+    return {f.path: f.imports for f in goast.deps(path).files}
+
+def names_type(spelling, package, name, imports):
+    """Report whether spelling, in a file with these imports, is the type called name of the given package.
+
+    A file can give an import another name, and a dot import puts the type into the file's own scope.
+    """
+    for imp in imports:
+        if imp.path != package:
+            continue
+        qualifier = imp.alias or package.split("/")[-1]
+        if spelling == (name if qualifier == "." else qualifier + "." + name):
+            return True
+    return False
+
+def takes_activation_first(method, imports):
+    """Report whether the method's first parameter is an *op.ActivationRecord."""
+    if len(method.params) == 0 or not method.params[0].type.startswith("*"):
+        return False
+    return names_type(method.params[0].type[1:], OP_PACKAGE, "ActivationRecord", imports[method.file])
+
+def caller_params(method, imports):
+    """Return the parameters that a caller gives: all but a leading *op.ActivationRecord.
 
     [op.Method.Invoke] fills it in, and the remaining parameters align with the names that a caller gives. So neither
     the announce map nor the starlark-facing surface lists it.
     """
-    if len(params) > 0 and params[0].type == "*op.ActivationRecord":
-        return params[1:]
-    return params
+    return method.params[1:] if takes_activation_first(method, imports) else method.params
 
-def validate_activation_floor(methods, type_name):
-    """Enforce the step-27 required floor at generation time — the compile-time exit gate.
+def refuse_context_params(methods, type_name, imports):
+    """Fail if a method takes a context.Context: pkg/op doesn't fill it in, and a caller can't give one."""
+    for m in methods:
+        for p in m.params:
+            if names_type(p.type.lstrip("*[]."), "context", "Context", imports[m.file]):
+                fail("%s.%s takes a context.Context: take *op.ActivationRecord first, which has the context" %
+                     (type_name, m.name))
 
-    Activation-first is REQUIRED for the methods that cannot correctly run without dispatch identity:
-      - compensable actions (a *Receipt or *op.RecoveryStack among the returns) — they claim production and
-        commit receipts through the activation's Unit;
-      - Compensate* companions — the recovery machinery dispatches them with an activation in hand.
-    Everything else is PERMITTED to take one (the read side stays exactly as it is today); this check never
-    fires for fallible or pure actions. Runs over the UNFILTERED method list so Compensate* companions —
-    excluded from the starlark surface — are validated too. pkg/op mirrors this rule at registration
-    (op.NewMethod and the compensating-action index) as the backstop for hand-announced types.
+def validate_activation_floor(methods, type_name, imports):
+    """Fail unless each compensable action and each Compensate* companion takes *op.ActivationRecord first.
 
-    No method takes a context.Context first: pkg/op doesn't fill it in, and a caller can't give one.
+    A compensable action has a *Receipt or an *op.RecoveryStack among its returns: it claims production and commits
+    receipts through the activation's Unit. The recovery machinery dispatches its companion with an activation in hand.
+    Every other method may take one.
+
+    The check runs over the UNFILTERED method list, because the starlark surface leaves the companions out. pkg/op has
+    the same rule at registration (op.NewMethod and the compensating-action index), for hand-announced types.
     """
     for m in methods:
         if not m.name[0].isupper():
             continue  # unexported helpers are not announced surface
-        if len(m.params) > 0 and m.params[0].type == "context.Context":
-            fail("%s.%s takes a context.Context first: declare *op.ActivationRecord, which has the context" % (type_name, m.name))
-        first_is_activation = len(m.params) > 0 and m.params[0].type == "*op.ActivationRecord"
+        if takes_activation_first(m, imports):
+            continue
         if m.name.startswith("Compensate"):
-            if not first_is_activation:
-                fail("step-27 required floor: compensating action %s.%s must declare *op.ActivationRecord as its first parameter" % (type_name, m.name))
-        elif _returns_compensator(m.returns) and "error" in m.returns:
-            if not first_is_activation:
-                fail("step-27 required floor: compensable action %s.%s (returns %s) must declare *op.ActivationRecord as its first parameter" % (type_name, m.name, m.returns))
+            fail("compensating action %s.%s must take *op.ActivationRecord first" % (type_name, m.name))
+        if _returns_compensator(m.returns) and "error" in m.returns:
+            fail("compensable action %s.%s returns %s, so it must take *op.ActivationRecord first" %
+                 (type_name, m.name, m.returns))
 
 def validate_action_name_consts(path, provider, const_names):
     """Fail if an action-name const would collide with a package-level identifier in the provider package.
@@ -356,9 +373,10 @@ def validate_action_name_consts(path, provider, const_names):
     for s in goast.structs(path):
         package_level[s.name] = "type"
     for name in const_names:
-        if name in package_level:
-            fail("action-name const %r collides with package-level %s %r in %s -- rename one to avoid a Go redeclaration" %
-                 (name, package_level[name], name, provider))
+        if name not in package_level:
+            continue
+        fail("action-name const %r collides with package-level %s %r in %s -- rename one to avoid a Go redeclaration" %
+             (name, package_level[name], name, provider))
 
 def _returns_compensator(returns):
     """Report whether the return tuple carries a compensator (an exact *Receipt or *RecoveryStack token).
@@ -383,8 +401,7 @@ def filter_methods(methods, include_list):
     Compensate and Planned companions are not registered as standalone
     starlark-callable actions. They are attached to their forward method
     by methodFromReflectedMethod in pkg/op/receiver_type.go via naming-
-    convention reflection lookup. See docs/architecture/4-resource-management.md
-    §6.8 "Companion triplet".
+    convention reflection lookup.
     """
     filtered = []
     all_names = {}
@@ -405,11 +422,12 @@ def filter_methods(methods, include_list):
         filtered.append(m)
     return filtered, all_names
 
-def build_method_descriptors(methods, all_names, defaults_map, planner_map):
+def build_method_descriptors(methods, all_names, defaults_map, planner_map, imports):
     """Build method descriptor dicts from filtered method list.
 
     defaults_map: method_name → {param_name: default_value}
     planner_map: method_name → planner type name (Go identifier); missing key means default planner
+    imports: Go file → its imports, from package_imports
     """
     descriptors = []
     for m in methods:
@@ -419,7 +437,7 @@ def build_method_descriptors(methods, all_names, defaults_map, planner_map):
         pure = "error" not in m.returns
 
         params = []
-        for p in filter_ctx_param(m.params):
+        for p in caller_params(m, imports):
             default_val = method_defaults.get(p.name, "")
             is_variadic = p.variadic or (p.name == "args" and p.type.startswith("[]"))
             is_kwargs = p.name == "kwargs" and p.type.startswith("map[string]")
@@ -467,7 +485,8 @@ def build_method_descriptors(methods, all_names, defaults_map, planner_map):
             # returnTypeString renders "" for an action, "error" for an error-only fallible action, and the bare
             # value type otherwise. Only a value-returning method (function or fallible function) can be a property.
             if m.returns == "" or m.returns == "error":
-                fail("method %s: +devlore:property requires a value-returning method, but it returns %r" % (m.name, m.returns))
+                fail("method %s: +devlore:property requires a value-returning method, but it returns %r" %
+                     (m.name, m.returns))
 
         # +devlore:claim= states the guarantees the method makes. Only the shape-checkable rule lands here: a
         # method returning a receipt or a recovery stack mutates by construction, so it can never be
@@ -475,7 +494,8 @@ def build_method_descriptors(methods, all_names, defaults_map, planner_map):
         claims = parse_claims(m.doc, m.name)
         if "deterministic" in claims:
             if "Receipt" in m.returns or "RecoveryStack" in m.returns:
-                fail("method %s: claims deterministic but returns %r, which mutates by construction" % (m.name, m.returns))
+                fail("method %s: claims deterministic but returns %r, which mutates by construction" %
+                     (m.name, m.returns))
 
         desc = {
             "name": m.name,
@@ -494,167 +514,6 @@ def build_method_descriptors(methods, all_names, defaults_map, planner_map):
         descriptors.append(desc)
     return descriptors
 
-# =============================================================================
-# Struct Converter Helpers
-# =============================================================================
-
-def go_type_to_kind(go_type):
-    """Map a Go type string to a converter field kind."""
-    if go_type == "string":
-        return "string"
-    if go_type == "int":
-        return "int"
-    if go_type == "int64":
-        return "int64"
-    if go_type == "bool":
-        return "bool"
-    if go_type == "[]string":
-        return "string_slice"
-    return ""
-
-def cross_pkg_converter(pkg_alias, bare_type):
-    """Build a cross-package converter function name: statstatsgen.StatsToStarlark."""
-    return pkg_alias + "gen." + bare_type + "ToStarlark"
-
-def cross_pkg_import_info(pkg_alias):
-    """Build a cross-package import info dict for a sibling provider."""
-    return {"alias": pkg_alias + "gen", "pkg": pkg_alias}
-
-def build_converter_field(field, structs_by_name):
-    """Build a single converter field descriptor from a struct field."""
-    kind = go_type_to_kind(field.type)
-    snake = to_snake(field.name)
-
-    if kind:
-        return {
-            "go_name": field.name,
-            "snake_name": snake,
-            "kind": kind,
-        }
-
-    # Pointer to struct: *Stats or *starstats.Stats → struct_ptr
-    if field.type.startswith("*"):
-        inner = field.type[1:]
-        if inner in structs_by_name:
-            return {
-                "go_name": field.name,
-                "snake_name": snake,
-                "kind": "struct_ptr",
-                "converter": inner + "ToStarlark",
-                "nullable": True,
-                "nil_expr": "starlark.None",
-            }
-        if "." in inner:
-            pkg_alias, bare = inner.split(".", 1)
-            return {
-                "go_name": field.name,
-                "snake_name": snake,
-                "kind": "struct_ptr",
-                "converter": cross_pkg_converter(pkg_alias, bare),
-                "nullable": True,
-                "nil_expr": "starlark.None",
-                "cross_pkg_import": cross_pkg_import_info(pkg_alias),
-            }
-
-    # Slice of struct: []T or []pkg.T → struct_slice
-    if field.type.startswith("[]"):
-        elem = field.type[2:]
-        if elem in structs_by_name:
-            return {
-                "go_name": field.name,
-                "snake_name": snake,
-                "kind": "struct_slice",
-                "converter": elem + "ToStarlark",
-            }
-        if "." in elem:
-            pkg_alias, bare = elem.split(".", 1)
-            return {
-                "go_name": field.name,
-                "snake_name": snake,
-                "kind": "struct_slice",
-                "converter": cross_pkg_converter(pkg_alias, bare),
-                "cross_pkg_import": cross_pkg_import_info(pkg_alias),
-            }
-
-    # Direct struct value: T or pkg.T → struct_value
-    if field.type in structs_by_name:
-        return {
-            "go_name": field.name,
-            "snake_name": snake,
-            "kind": "struct_value",
-            "converter": field.type + "ToStarlark",
-        }
-    if "." in field.type:
-        pkg_alias, bare = field.type.split(".", 1)
-        return {
-            "go_name": field.name,
-            "snake_name": snake,
-            "kind": "struct_value",
-            "converter": cross_pkg_converter(pkg_alias, bare),
-            "cross_pkg_import": cross_pkg_import_info(pkg_alias),
-        }
-
-    return None
-
-def collect_pointer_types(all_data_structs, structs_by_name, dependent_descriptors, provider_methods):
-    """Collect all struct types that are referenced as pointers.
-
-    A type needs a pointer receiver in its converter if it appears as:
-    - *T return type from a method (dependent type or provider method)
-    - *T field in another struct (struct_ptr kind)
-    """
-    pointer_types = {}
-
-    # From provider method returns: (*T, error) means T is pointer-referenced.
-    for desc in provider_methods:
-        ret = is_custom_return(desc["returns"])
-        if ret and ret in all_data_structs:
-            pointer_types[ret] = True
-
-    # From dependent type method returns: (*T, error) means T is pointer-referenced.
-    for type_name, descs in dependent_descriptors.items():
-        for desc in descs:
-            ret = is_custom_return(desc["returns"])
-            if ret and ret in all_data_structs:
-                pointer_types[ret] = True
-
-    # From struct fields: *T fields mark T as pointer-referenced.
-    for struct_name in all_data_structs:
-        if struct_name not in structs_by_name:
-            continue
-        info = structs_by_name[struct_name]
-        for field in info.fields:
-            if field.type.startswith("*"):
-                inner = field.type[1:]
-                if inner in all_data_structs:
-                    pointer_types[inner] = True
-
-    return pointer_types
-
-def build_converter(struct_name, structs_by_name, pointer_types):
-    """Build a converter descriptor for a struct type."""
-    if struct_name not in structs_by_name:
-        return None
-
-    info = structs_by_name[struct_name]
-    fields = []
-    for field in info.fields:
-        fd = build_converter_field(field, structs_by_name)
-        if fd:
-            fields.append(fd)
-
-    is_pointer = struct_name in pointer_types
-    func_name = struct_name + "ToStarlark"
-    starlark_name = to_snake(struct_name)
-
-    return {
-        "func_name": func_name,
-        "go_type": struct_name,
-        "is_pointer": is_pointer,
-        "starlark_name": starlark_name,
-        "fields": fields,
-    }
-
 def collect_type_graph(path, provider_methods, structs_by_name, provider_struct_name):
     """Walk the type graph starting from Provider methods.
 
@@ -662,9 +521,7 @@ def collect_type_graph(path, provider_methods, structs_by_name, provider_struct_
     property-tag struct scan below never pulls the provider into the dependent-type path — the provider is emitted by
     AnnounceProvider, and a +devlore:property method on it (config.Get) must not also be announced as a value type.
 
-    Returns:
-      - dependent_types: list of type names that need HasAttrs wrappers (have methods)
-      - data_structs: set of type names that need struct converters (no methods, just data)
+    Returns the names of the dependent types: they have methods of their own, so each needs an announcement.
     """
     # Find custom return types from Provider methods
     custom_returns = []
@@ -674,7 +531,6 @@ def collect_type_graph(path, provider_methods, structs_by_name, provider_struct_
             custom_returns.append(type_name)
 
     dependent_types = []
-    data_structs = {}
     seen = {provider_struct_name: True}
 
     def walk_return_type(type_name):
@@ -702,10 +558,6 @@ def collect_type_graph(path, provider_methods, structs_by_name, provider_struct_
                 sub_type = is_custom_return(m.returns)
                 if sub_type:
                     walk_return_type(sub_type)
-        else:
-            # Data struct — needs converter only
-            if type_name in structs_by_name:
-                data_structs[type_name] = True
 
     for t in custom_returns:
         walk_return_type(t)
@@ -722,54 +574,7 @@ def collect_type_graph(path, provider_methods, structs_by_name, provider_struct_
                 walk_return_type(struct_name)
                 break
 
-    return dependent_types, data_structs
-
-def collect_all_data_structs(dependent_descriptors, data_structs, structs_by_name):
-    """Collect all data structs referenced by dependent type methods.
-
-    Walks method returns of dependent types plus transitive struct field references.
-    """
-    # Start with directly referenced data structs
-    all_data = dict(data_structs)
-
-    # Add data structs from dependent type method returns
-    for descs in dependent_descriptors.values():
-        for desc in descs:
-            type_name = is_custom_return(desc["returns"])
-            if type_name and type_name in structs_by_name and type_name not in dependent_descriptors:
-                all_data[type_name] = True
-
-    # Transitively walk struct fields to find nested struct references.
-    # Use iterative expansion since Starlark has no while loops.
-    queue = list(all_data.keys())
-    for _ in range(100):  # safety limit for transitive closure
-        if not queue:
-            break
-        current = queue[0]
-        queue = queue[1:]
-        if current not in structs_by_name:
-            continue
-        info = structs_by_name[current]
-        for field in info.fields:
-            # Slice of struct: []T
-            if field.type.startswith("[]"):
-                elem = field.type[2:]
-                if elem in structs_by_name and elem not in all_data:
-                    all_data[elem] = True
-                    queue.append(elem)
-            # Pointer to struct: *T
-            elif field.type.startswith("*"):
-                elem = field.type[1:]
-                if elem in structs_by_name and elem not in all_data:
-                    all_data[elem] = True
-                    queue.append(elem)
-            # Direct struct embed: T (if it's a known struct)
-            elif field.type in structs_by_name and field.type not in all_data:
-                inner = field.type
-                all_data[inner] = True
-                queue.append(inner)
-
-    return all_data
+    return dependent_types
 
 # =============================================================================
 # Resource Detection
@@ -938,7 +743,7 @@ def resource_implementation_name(path, struct_name):
 
     return struct_name
 
-def detect_resource_params(path, struct_name):
+def detect_resource_params(path, struct_name, imports):
     """Detect parameterized methods on the named Resource type.
 
     Finds exported methods that take parameters and return (T) or (T, error). Methods returning only error
@@ -951,6 +756,7 @@ def detect_resource_params(path, struct_name):
     Parameters:
       - path:        the package path.
       - struct_name: the announced Resource type name (e.g., "Resource", "Function").
+      - imports:     Go file → its imports, from package_imports.
 
     Returns:
       list of {"name": GoName, "params": [snake_name, ...]} dicts, or [] if none found.
@@ -979,13 +785,14 @@ def detect_resource_params(path, struct_name):
         # Skip methods with unnamed parameters.
         has_unnamed = False
         param_names = []
-        for p in filter_ctx_param(m.params):
+        for p in caller_params(m, imports):
             if p.name == "_" or not p.name:
                 has_unnamed = True
                 break
             param_names.append(to_snake(p.name))
         if has_unnamed:
             continue
+        refuse_context_params([m], struct_name, imports)
         result.append({"name": m.name, "params": param_names})
     return result
 
@@ -1034,11 +841,11 @@ def compute_provider_import(path):
         return module_path + "/" + rel
     return module_path
 
-def emit_provider_receiver(command, path, provider, struct_short, struct_name, surfaces, placement,
-                      all_method_names, provider_descriptors,
-                      output_dir, write_files):
-    """Generate receivers in gen/ mode with type graph walking."""
+def render_provider(command, path, provider, struct_short, struct_name, surfaces, placement, provider_descriptors,
+                    imports):
+    """Render a provider's files, walking its type graph. Returns each file's name and text."""
 
+    output = {}
     pkg = provider
     provider_import = compute_provider_import(path)
     note("Provider import: " + provider_import)
@@ -1078,11 +885,10 @@ def emit_provider_receiver(command, path, provider, struct_short, struct_name, s
             planner_map[desc["name"]] = planner_name
 
     # -------------------------------------------------------------------------
-    # Walk type graph to find dependent types and data structs
+    # Walk type graph to find dependent types
     # -------------------------------------------------------------------------
-    dependent_types, data_structs = collect_type_graph(path, provider_descriptors, structs_by_name, struct_name)
+    dependent_types = collect_type_graph(path, provider_descriptors, structs_by_name, struct_name)
     note("Dependent types: " + str(dependent_types))
-    note("Data structs: " + str(list(data_structs.keys())))
 
     # -------------------------------------------------------------------------
     # Build dependent type method descriptors
@@ -1091,6 +897,7 @@ def emit_provider_receiver(command, path, provider, struct_short, struct_name, s
     for type_name in dependent_types:
         type_methods = goast.methods(path, receiver_type=type_name)
         filtered, dep_all_names = filter_methods(type_methods, [])
+        refuse_context_params(filtered, type_name, imports)
 
         # Parse defaults for dependent type methods
         dep_defaults = {}
@@ -1099,72 +906,50 @@ def emit_provider_receiver(command, path, provider, struct_short, struct_name, s
             if md:
                 dep_defaults[m.name] = md
 
-        descs = build_method_descriptors(filtered, dep_all_names, dep_defaults, {})
+        descs = build_method_descriptors(filtered, dep_all_names, dep_defaults, {}, imports)
         dependent_descriptors[type_name] = descs
-
-    # -------------------------------------------------------------------------
-    # Collect all data structs (transitively)
-    # -------------------------------------------------------------------------
-    all_data_structs = collect_all_data_structs(dependent_descriptors, data_structs, structs_by_name)
-    note("All data structs for converters: " + str(list(all_data_structs.keys())))
-
-    # Data struct returns are handled by WrapReceiver's auto-bridging via
-    # classifyReturn → marshalReflect → marshalStruct. No converter annotation needed.
 
     # -------------------------------------------------------------------------
     # Re-build Provider method descriptors with defaults and planners applied
     # -------------------------------------------------------------------------
     all_methods_raw = goast.methods(path, receiver_type=struct_name)
-    validate_activation_floor(all_methods_raw, struct_name)
+    refuse_context_params([m for m in all_methods_raw if m.name[0].isupper()], struct_name, imports)
+    validate_activation_floor(all_methods_raw, struct_name, imports)
     filtered_raw, all_names_raw = filter_methods(all_methods_raw, [])
-    provider_method_descs = build_method_descriptors(filtered_raw, all_names_raw, defaults_map, planner_map)
+    provider_method_descs = build_method_descriptors(filtered_raw, all_names_raw, defaults_map, planner_map, imports)
 
     # Data struct returns are handled by WrapReceiver's auto-bridging via
     # classifyReturn → marshalReflect → marshalStruct. No converter annotation needed.
 
     # -------------------------------------------------------------------------
-    # Generate: Provider immediate receiver (gen/immediate.gen.go)
+    # Generate: Provider announcement (gen/provider.gen.go)
     # -------------------------------------------------------------------------
-    namespace = provider
-    if surfaces == ["workflow"]:
-        # A workflow-only provider is reached through plan.<provider> in gen/ mode
-        namespace = "plan." + provider
-
-    # Collect cross-package imports from provider method result_exprs and struct_params
-    provider_cross_imports = collect_cross_pkg_imports(provider_import, [], [provider_method_descs])
-
     provider_desc = {
         "package": pkg,
         "provider": provider,
         "struct_name": struct_short,
-        "namespace": namespace,
-        "impl_type": struct_name,
-        "registered": True,
         "provider_import": provider_import,
         "methods": provider_method_descs,
-        "all_methods": list(all_names_raw.keys()),
         "surfaces": surfaces,
         "placement": placement,
     }
-    if provider_cross_imports:
-        provider_desc["cross_package_imports"] = provider_cross_imports
 
-    emit_file(command, "provider", provider_desc, "gen/provider.gen.go",
-             struct_short, len(provider_method_descs), output_dir, write_files)
+    render_file(command, "provider", provider_desc, "gen/provider.gen.go",
+                struct_short, len(provider_method_descs), output)
 
     # Generate receiver type tests (always — type descriptor exists for all providers).
-    emit_file(command, "receiver_type_test", provider_desc, "gen/receiver_type.gen_test.go",
-             struct_short, len(provider_method_descs), output_dir, write_files)
+    render_file(command, "receiver_type_test", provider_desc, "gen/receiver_type.gen_test.go",
+                struct_short, len(provider_method_descs), output)
 
     # Generate script-surface tests (starlark module protocol).
     if len(surfaces) == 0 or "script" in surfaces:
-        emit_file(command, "module_test", provider_desc, "gen/module.gen_test.go",
-                 struct_short, len(provider_method_descs), output_dir, write_files)
+        render_file(command, "module_test", provider_desc, "gen/module.gen_test.go",
+                    struct_short, len(provider_method_descs), output)
 
     # Generate workflow-surface tests (action wrappers — dry-run, compensable, undo).
     if len(surfaces) == 0 or "workflow" in surfaces:
-        emit_file(command, "action_test", provider_desc, "gen/action.gen_test.go",
-                 struct_short, len(provider_method_descs), output_dir, write_files)
+        render_file(command, "action_test", provider_desc, "gen/action.gen_test.go",
+                    struct_short, len(provider_method_descs), output)
 
     # Generate action-name consts (step 32) into the PACKAGE ROOT — one op.ActionName per plan-mode action, so
     # callers write plan.Plan(file.WriteText, …) instead of a string literal. Gated on the same surface that gives
@@ -1172,13 +957,8 @@ def emit_provider_receiver(command, path, provider, struct_short, struct_name, s
     if len(surfaces) == 0 or "workflow" in surfaces:
         action_const_names = [d["name"] for d in provider_method_descs]
         validate_action_name_consts(path, provider, action_const_names)
-        emit_file(command, "action_names", provider_desc, "action_names.gen.go",
-                 struct_short, len(provider_method_descs), output_dir, write_files)
-
-    # node_builder_test emission retired with NodeBuilder (Phase 5). Planner-shim
-    # tests will be reintroduced when the plan.Provider.Invocation path lands.
-
-    generated_count = 1
+        render_file(command, "action_names", provider_desc, "action_names.gen.go",
+                    struct_short, len(provider_method_descs), output)
 
     # -------------------------------------------------------------------------
     # Dependent type receivers (gen/<type_snake>.gen.go)
@@ -1196,88 +976,28 @@ def emit_provider_receiver(command, path, provider, struct_short, struct_name, s
             "methods": dep_descs,
         }
         dep_filename = "gen/" + type_snake + ".gen.go"
-        emit_file(command, "dependent_type", dep_desc, dep_filename,
-                 type_name, len(dep_descs), output_dir, write_files)
+        render_file(command, "dependent_type", dep_desc, dep_filename,
+                    type_name, len(dep_descs), output)
 
-    # Struct converters are no longer generated — op.Marshal handles all
-    # struct-to-Starlark conversion via reflection.
+    render_resources(command, path, provider, provider_import, detect_resources(path), imports, output)
+    return output
 
-    # -------------------------------------------------------------------------
-    # Generate: Resource descriptors — one gen file per Resource type in the package.
-    # -------------------------------------------------------------------------
-    for struct_name, constructor_name, source_types in detect_resources(path):
-        snake = to_snake(struct_name)
-        resource_params = detect_resource_params(path, struct_name)
+def render_resources(command, path, provider, provider_import, resources, imports, output):
+    """Render one file per Resource type, named after it: Resource becomes gen/resource.gen.go."""
+    for struct_name, constructor_name, source_types in resources:
         resource_desc = {
-            "package": pkg,
+            "package": provider,
             "provider": provider,
             "provider_import": provider_import,
             "provider_type_prefix": "provider.",
             "struct_name": struct_name,
             "constructor_name": constructor_name,
-            "resource_params": resource_params,
+            "resource_params": detect_resource_params(path, struct_name, imports),
             "source_types": source_types,
             "source_imports": _source_imports(path, source_types),
         }
-        emit_file(command, "resource", resource_desc, "gen/" + snake + ".gen.go",
-                 struct_name, 1, output_dir, write_files)
-        generated_count += 1
-
-    succeed("Done. Generated %d file(s) in gen/ mode for %s" % (generated_count, struct_short))
-
-def collect_cross_pkg_imports(provider_import, converters, method_desc_lists):
-    """Collect cross-package imports from converter fields and method result_exprs.
-
-    Returns a list of {"alias": "starstatsgen", "path": "github.com/.../starstats/gen"}.
-    """
-    if "/" not in provider_import:
-        return []
-
-    base = provider_import.rsplit("/", 1)[0]  # e.g., ".../pkg/op/provider"
-    imports = {}
-
-    # From converter fields with cross_pkg_import info
-    for conv in converters:
-        for field in conv.get("fields", []):
-            cpkg = field.get("cross_pkg_import")
-            if cpkg and cpkg["alias"] not in imports:
-                imports[cpkg["alias"]] = base + "/" + cpkg["pkg"] + "/gen"
-
-    # From method descriptors with cross-package result_expr
-    for desc_list in method_desc_lists:
-        for desc in desc_list:
-            expr = desc.get("result_expr", "")
-            if "gen." in expr:
-                # Extract alias from e.g. "starstatsgen.StatsToStarlark(%s)"
-                alias = expr.split(".")[0]
-                if alias.endswith("gen") and alias not in imports:
-                    pkg = alias[:-3]
-                    imports[alias] = base + "/" + pkg + "/gen"
-
-    result = []
-    for alias in sorted(imports.keys()):
-        result.append({"alias": alias, "path": imports[alias]})
-    return result
-
-def annotate_result_exprs(descriptors, data_structs, provider_prefix):
-    """Set result_expr on methods whose return type is a data struct or cross-package type.
-
-    Local data structs use converter functions (e.g., IndexToStarlark(result)).
-    Cross-package types use qualified converter calls (e.g., starindexgen.IndexToStarlark(result)).
-
-    provider_prefix: if non-empty, prefixed to converter calls for gen/ mode
-    (currently not needed since converters live in same package).
-    """
-    for desc in descriptors:
-        type_name = is_custom_return(desc["returns"])
-        if type_name and "." in type_name:
-            # Cross-package type: starindex.Index → starindexgen.IndexToStarlark
-            pkg_alias, bare = type_name.split(".", 1)
-            converter = cross_pkg_converter(pkg_alias, bare)
-            desc["result_expr"] = converter + "(%s)"
-        elif type_name and type_name in data_structs:
-            converter = type_name + "ToStarlark"
-            desc["result_expr"] = converter + "(%s)"
+        render_file(command, "resource", resource_desc, "gen/" + to_snake(struct_name) + ".gen.go",
+                    struct_name, 1, output)
 
 # =============================================================================
 # Pre-computation Helpers for goast.render()
@@ -1366,29 +1086,6 @@ def is_simple_defaultable_type(go_type):
         return False
     return True
 
-def compute_provider_init(desc):
-    """Pre-compute the ImmediateFactory body code.
-
-    Generates the Go code that constructs an empty provider and delegates to New<StructName><WrapperSuffix>.
-    """
-    prefix = compute_provider_type_prefix(desc)
-    struct_name = desc["struct_name"]
-    wrapper_suffix = desc.get("wrapper_suffix", "Receiver")
-
-    return "\t\t\treturn New%s%s(&%sProvider{})" % (struct_name, wrapper_suffix, prefix)
-
-def compute_descriptor_init(desc):
-    """Pre-compute the NewImmediate method body for the provider descriptor.
-
-    Same shape as compute_provider_init but with single-tab indentation (method body level, not nested inside a
-    closure).
-    """
-    prefix = compute_provider_type_prefix(desc)
-    struct_name = desc["struct_name"]
-    wrapper_suffix = desc.get("wrapper_suffix", "Receiver")
-
-    return "\treturn New%s%s(&%sProvider{})" % (struct_name, wrapper_suffix, prefix)
-
 def prepare_render_data(descriptor, template_name):
     """Prepare a descriptor dict for goast.render().
 
@@ -1397,10 +1094,6 @@ def prepare_render_data(descriptor, template_name):
     """
     # Shallow copy to avoid mutating the original
     desc = dict(descriptor)
-
-    # Apply defaults for optional fields
-    if not desc.get("wrapper_suffix", ""):
-        desc["wrapper_suffix"] = "Receiver"
 
     # Pre-compute provider type prefix
     desc["provider_type_prefix"] = compute_provider_type_prefix(desc)
@@ -1416,10 +1109,6 @@ def prepare_render_data(descriptor, template_name):
 
         reaches_script = len(surfaces) == 0 or "script" in surfaces
         reaches_workflow = len(surfaces) == 0 or "workflow" in surfaces
-
-        desc["has_actions"] = reaches_workflow
-        desc["has_planned"] = reaches_workflow
-        desc["has_immediate"] = reaches_script
 
         # Surfaces is a bit field -- one or more, joined. Placement is a value -- exactly one.
         surface_terms = []
@@ -1458,26 +1147,47 @@ def prepare_render_data(descriptor, template_name):
 
     return desc
 
-def emit_file(command, template_name, descriptor, filename, label, method_count, output_dir, write_files):
-    """Generate a single file from a template and descriptor."""
+def render_file(command, template_name, descriptor, filename, label, method_count, output):
+    """Render one file from a template and a descriptor into output, which maps each file's name to its text."""
     note("Generating %s for %s (%d items)..." % (template_name, label, method_count))
     template_content = load_template(template_name, command.extension.dir)
 
     # Pre-compute template values and render via goast.render()
     render_data = prepare_render_data(descriptor, template_name)
-    code = goast.render(template=template_content, data=render_data)
+    output[filename] = goast.render(template=template_content, data=render_data)
 
-    if write_files and output_dir:
-        out_path = output_dir + "/" + filename
-        # Ensure gen/ subdirectory exists. Explicit modes pending 13.0(f) step 12 (umask deferred-default);
-        # without them the slot defaults to FileMode(0) and the written files become inaccessible.
+def write_output(path, output, dry_run):
+    """Write the rendered files below path, then delete the generated files there that this run didn't render.
+
+    Every file is rendered before the first one is written, so a provider with an error in it keeps the files it has.
+    One that loses a surface, a resource or a returned type no longer renders the file for it, and Go would go on
+    compiling the old one. Handwritten files stay, in the gen folder too: only *.gen.go and *.gen_test.go are deleted.
+    A file that is right already isn't written again, because star keeps a copy of each file that it replaces.
+    """
+    for filename, code in output.items():
+        out_path = path + "/" + filename
+        if file.exists(out_path) and file.read_text(out_path) == code:
+            note("Unchanged: " + out_path)
+            continue
+        if dry_run:
+            note("would write " + out_path)
+            continue
         out_dir = file.parent(out_path)
         if not file.exists(out_dir):
             file.mkdir(out_dir, mode = 0o755)
         file.write_text(out_path, code, mode = 0o644)
         succeed("Wrote " + out_path)
-    else:
-        note("would write " + output_dir + "/" + filename)
+
+    for pattern in ["*.gen.go", "*.gen_test.go", "gen/*.gen.go", "gen/*.gen_test.go"]:
+        for entry in file.glob(path + "/" + pattern, include_gitignored = True):
+            filename = pattern[:pattern.rindex("*")] + file.name(entry.source_path.abs())
+            if filename in output:
+                continue
+            if dry_run:
+                note("would delete " + path + "/" + filename)
+                continue
+            file.remove(entry)
+            succeed("Deleted " + path + "/" + filename)
 
 # =============================================================================
 # Entry Point
@@ -1496,55 +1206,35 @@ def run(command, ctx):
     # All providers use the same struct name
     struct_name = "Provider"
 
+    provider = path.split("/")[-1]
+    imports = package_imports(path)
+
     # -------------------------------------------------------------------------
     # Discover Provider methods (may be absent for resource-only packages)
     # -------------------------------------------------------------------------
     methods = goast.methods(path, receiver_type=struct_name)
-    has_provider = len(methods) > 0
 
-    if has_provider:
-        filtered, all_method_names = filter_methods(methods, [])
-        if len(filtered) == 0:
-            fail("no eligible methods after filtering for " + struct_name)
-    else:
+    if len(methods) == 0:
         # No Provider struct — check for Resource structs before failing.
         resources = detect_resources(path)
         if not resources:
             fail("no Provider struct and no Resource struct in " + path)
 
-        # Resource-only package: emit one gen file per detected Resource type, named after the
-        # type (e.g., Resource → gen/resource.gen.go, Function → gen/function.gen.go). The
-        # template is parameterized by struct_name + constructor_name; same template, multiple
-        # outputs.
-        output_dir = path
-        write_files = not ctx.dry_run
-        provider = path.split("/")[-1]
-        provider_import = compute_provider_import(path)
-        for struct_name, constructor_name, source_types in resources:
-            snake = to_snake(struct_name)
-            resource_params = detect_resource_params(path, struct_name)
-            resource_desc = {
-                "package": provider,
-                "provider": provider,
-                "provider_import": provider_import,
-                "provider_type_prefix": "provider.",
-                "struct_name": struct_name,
-                "constructor_name": constructor_name,
-                "resource_params": resource_params,
-                "source_types": source_types,
-                "source_imports": _source_imports(path, source_types),
-            }
-            emit_file(command, "resource", resource_desc, "gen/" + snake + ".gen.go",
-                     struct_name, 1, output_dir, write_files)
-        succeed("Done. Generated %d resource descriptor(s) for %s" % (len(resources), provider))
+        output = {}
+        render_resources(command, path, provider, compute_provider_import(path), resources, imports, output)
+        write_output(path, output, ctx.dry_run)
+        succeed("Done. Generated %d file(s) for %s" % (len(output), provider))
         return
+
+    filtered, all_method_names = filter_methods(methods, [])
+    if len(filtered) == 0:
+        fail("no eligible methods after filtering for " + struct_name)
 
     note("Found " + str(len(filtered)) + " methods for " + struct_name)
 
     # -------------------------------------------------------------------------
     # Derive names, surfaces, and placement from struct directives
     # -------------------------------------------------------------------------
-    provider = path.split("/")[-1]
     struct_short = provider.title()
     surfaces = struct_surface(path)
     placement = struct_placement(path)
@@ -1559,7 +1249,7 @@ def run(command, ctx):
 
     for m in filtered:
         params = []
-        for p in filter_ctx_param(m.params):
+        for p in caller_params(m, imports):
             # Infer *args from variadic (...T) or slice ([]T) params.
             # Infer **kwargs from map[string]any params.
             is_variadic = p.variadic or (p.type.startswith("[]") and not p.type.startswith("[]byte"))
@@ -1587,14 +1277,9 @@ def run(command, ctx):
         all_descriptors.append(desc)
 
     # -------------------------------------------------------------------------
-    # Parse common flags
+    # Render the provider's files, then write them
     # -------------------------------------------------------------------------
-    output_dir = path
-    write_files = not ctx.dry_run
-
-    # -------------------------------------------------------------------------
-    # Dispatch to gen/ mode
-    # -------------------------------------------------------------------------
-    emit_provider_receiver(command, path, provider, struct_short, struct_name, surfaces, placement,
-                      all_method_names, all_descriptors,
-                      output_dir, write_files)
+    output = render_provider(command, path, provider, struct_short, struct_name, surfaces, placement, all_descriptors,
+                             imports)
+    write_output(path, output, ctx.dry_run)
+    succeed("Done. Generated %d file(s) for %s" % (len(output), struct_short))

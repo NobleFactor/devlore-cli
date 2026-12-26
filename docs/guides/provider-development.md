@@ -8,30 +8,47 @@ order: 10
 
 # How to create and modify providers
 
-A provider is a Go package with a `Provider` struct. Each exported method of that struct becomes a function that a script calls, and an action that a workflow runs. The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only `star` has are in `cmd/star/provider/<name>/`.
+A provider is a Go package with a `Provider` struct. `star` reads the struct and [its methods](#methods-that-star-announces), and writes the code that announces them to the engine. A script then calls an announced method as a function, and a workflow runs it as an action.
 
-`star` reads the struct and its methods, and writes the code that announces them to the engine.
+The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only `star` has are in `cmd/star/provider/<name>/`.
 
 ## Development loop
 
 1. Edit `provider.go`: add or change methods of the `Provider` struct.
 2. Update the tests.
-3. Run `make test`. It generates every provider's code, then runs all tests.
+3. Run `make test`. It generates the code of what changed, then runs all tests.
 4. Fix what fails, and repeat.
 
 <a id="makefile-rules"></a>
 
 ## Code generation
 
-`make generate` runs `star` for every provider, then writes the inventory. Every build and every test does this first. The Makefile finds a provider by its `provider.go`, and a package that has only a resource, such as `mem`, by its `resource.go`.
+`make generate` runs `star` for each provider that changed, then writes the inventory. Every build and every test does this first. A provider has changed when one of its Go files has, when `star`'s generator has, or when another `star` generated its code last. The Makefile finds a provider by its `provider.go`, and a package that has only resources, such as `mem`, by its `resource.go`.
 
-`make pkg/op/provider/<name>` generates the code of one provider.
+`make pkg/op/provider/<name>` generates the code of one provider, and `make cmd/star/provider/<name>` that of one of `star`'s own.
 
-`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns.
+`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns. `star` deletes a generated file that the package no longer needs.
 
-`star` contains the code that it generates, so a change can leave one that doesn't build or start. Run `make star-lkg` after `make check` passes. That saved `star` then generates the code, and make says so, until you delete `build/star.lkg`.
+`star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. Then another `star` has to generate the code:
+
+- The one that you installed, with `make generate STAR=$HOME/.local/bin/star`.
+- One that you saved earlier, with `make star-lkg`, after `make check` had passed. make uses it from then on, and says so, until you delete `build/star.lkg`.
 
 On Windows, `make generate` writes only the inventory, because `star` isn't reliable there. A build there uses the committed code.
+
+## Methods that star announces
+
+`star` announces the exported methods of the struct, except for these:
+
+- The ones that the framework calls itself: `Attr`, `AttrNames`, `Freeze`, `Hash`, `Pack`, `ResolveAttr`, `String`, `Truth`, `Type` and `Unpack`.
+- `Compensate<Method>`, which undoes what `<Method>` did.
+- `<Method>Planned`, which says at plan time what `<Method>` returns.
+
+A script and a workflow both get every announced method, unless [a directive of the struct](#provider-struct-directives) names one of the two.
+
+An action that a run can undo returns a receipt, and `Compensate<Method>` undoes it. Both take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it. The record has the run's context, so `star` refuses a method that takes a `context.Context`, in any place.
+
+The same rules hold for the methods of a type that a method returns, and for the methods of a resource.
 
 ## Provider struct directives
 
@@ -77,10 +94,12 @@ These go in the documentation comment of a method:
 | --- | --- |
 | `+devlore:defaults` | Makes each parameter that it names optional, with the default given. A name without a value, such as `name=`, has no default |
 | `+devlore:claim=` | States what the method promises: `deterministic`, `idempotent` or `sandboxed` |
-| `+devlore:property` | Turns a method without parameters into a property. A script reads `config.get`, for example, and doesn't call it |
+| `+devlore:property` | Turns a method into a property. A script reads `config.get`, for example, and doesn't call it. The method takes nothing from its caller, and returns a value, which an error can follow |
 
 ## Adding a new provider
 
 1. Create `pkg/op/provider/<name>/provider.go`. It needs a `Provider` struct that embeds `op.ProviderBase`, and its constructor, `NewProvider`.
-2. Add methods. `star` finds the exported ones by itself. `Compensate<Method>` isn't an action of its own, because it undoes what `<Method>` did. Both take an `*op.ActivationRecord` first, and so does each method that needs the run's context.
-3. Run `make test`.
+2. Add [methods that `star` announces](#methods-that-star-announces), and their directives.
+3. Write unit tests in the package, and a fixture that calls the methods from a script, `cmd/devlore-test/devloretest/data/test_<name>.star`.
+4. Run `make test`.
+5. Add the provider to the [catalog](../architecture/3.5-provider-catalog.md), and write its design. [Action namespaces](../architecture/3-operation-namespaces.md) has the rules for both the code and the names.

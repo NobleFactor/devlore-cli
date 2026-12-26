@@ -129,6 +129,11 @@ and
 use
 .Pa build/star
 even when there is a saved one.
+A star that you name does all of the work, the checks included.
+Give its full path, because make takes a
+.Ql ~
+as it is.
+The path can have spaces in it.
 .It Va GOLANGCI_LINT_VERSION , GOCYCLO_VERSION
 The versions of golangci-lint and gocyclo that CI installs and this Makefile expects.
 .It Va BASE_LAYER
@@ -158,7 +163,7 @@ which keeps make's own messages out of the result.
 .Ss Build
 .Bl -tag -width Ds
 .It Cm build , all
-Generate code, then build every product for
+Generate the code of what changed, then build every product for
 .Va PLATFORM ,
 the tools, and the command line reference in
 .Pa docs/cli .
@@ -211,8 +216,8 @@ then
 .It Cm check-all
 Run everything of CI that this machine can, and name the rest.
 .It Cm quality-gate
-Run every check that CI requires before a merge.
-Stage the generated files that changed first, because it compares them with what git has.
+Generate all code again, and run every check that CI requires before a merge.
+Stage the generated files that changed or are new first, because it compares them with what git has.
 .It Cm vet , vet-all
 Run
 .Ic go vet
@@ -221,8 +226,8 @@ for this system, or for every one that we support.
 Run golangci-lint through
 .Xr star 1 ,
 as CI does, or by itself for every system that we support.
-.It Cm golangci-lint-pinned
-Check that the golangci-lint on
+.It Cm golangci-lint-pinned , gocyclo-pinned
+Check that the golangci-lint or the gocyclo on
 .Ev PATH
 is the version that CI uses.
 .It Cm shell-lint
@@ -261,17 +266,23 @@ Remove
 .El
 .Ss Code generation
 .Bl -tag -width Ds
-.It Pa pkg/op/provider/<name>
-Generate the code of that provider alone.
-The providers of
+.It Pa pkg/op/provider/<name> , cmd/star/provider/<name>
+Generate the code of that provider alone, unless it is up to date.
+The second form names a provider of
 .Xr star 1
-itself are at
-.Pa cmd/star/provider/<name> .
+itself.
+For
+.Pa pkg/op/provider/elevator
+this fails, because its compensation takes no activation record, and star needs one.
 .It Cm inventory
 Scan the code for its providers, and write the two inventory files.
 .It Cm generate
-Generate all code: every provider's, then the inventory.
+Generate the code of each provider that changed, then the inventory.
+A provider has changed when one of its Go files has, or star's generator, or the star that generated its code last.
+A generated file that a provider no longer needs is deleted.
 Every build and every test does this first.
+To generate all code again, delete
+.Pa build/generated .
 On Windows it writes only the inventory, because star isn't reliable there yet, and a build uses the committed code.
 .El
 .Sh FILES
@@ -284,6 +295,8 @@ The tools, and this machine's copies of
 .Xr star 1
 and
 .Xr writ 1 .
+.It Pa build/generated/
+When the code of each provider was generated.
 .It Pa build/star.lkg
 The star that
 .Cm star-lkg

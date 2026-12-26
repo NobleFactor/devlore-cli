@@ -1,7 +1,7 @@
 ---
 title: "The Makefile installs no tools, and runs commands"
 issue: https://github.com/NobleFactor/devlore-cli/issues/1006
-status: complete
+status: active
 created: 2026-12-25
 updated: 2026-12-25
 documents:
@@ -9,8 +9,12 @@ documents:
     path: docs/devlore-cli.1
   - kind: Guide
     path: docs/guides/provider-development.md
+  - kind: Guide
+    path: wiki/Releasing.md
   - kind: Design
     path: docs/architecture/3-operation-namespaces.md
+  - kind: Status record
+    path: docs/architecture/3-operation-namespaces.status.md
   - kind: Related work
     url: https://github.com/NobleFactor/devlore-cli/issues/1019
     text: "Dependencies are updated every month (#1019)"
@@ -18,7 +22,7 @@ documents:
 
 # Plan: the Makefile installs no tools, and runs commands
 
-Two pull requests carry out this plan. The first, [#1282](https://github.com/NobleFactor/devlore-cli/pull/1282), rewrote the Makefile, and broke how it generates code. The second [repairs that](#the-repair). It also shows every target in `make help`, and keeps the manual in step with the Makefile. Together they take the Makefile from 1,028 lines to 449.
+Two pull requests carry out this plan. The first, [#1282](https://github.com/NobleFactor/devlore-cli/pull/1282), rewrote the Makefile, and broke how it generates code. The second [repairs that](#the-repair). It also shows every target in `make help`, and keeps the manual in step with the Makefile. Together they take the Makefile from 1,028 lines to 394, and move five programs out of its recipes. [Section 6](#milestones) says what the plan still needs.
 
 ## Issue 1006
 
@@ -31,7 +35,7 @@ Two pull requests carry out this plan. The first, [#1282](https://github.com/Nob
 | Change | What changes | Why |
 | --- | --- | --- |
 | 1 | Nothing installs a tool, or says how to install one. Each tool runs by its name, from `PATH`, and the Makefile names the version it expects when one is missing | The Makefile looked for `gocyclo` where Go hadn't put it |
-| 2 | `make complexity` is one command | When `gocyclo` crashed, the check passed |
+| 2 | `make complexity` runs one command, once it knows that `gocyclo` has the right version | When `gocyclo` crashed, the check passed |
 | 3 | CI installs `gocyclo`, at the version that the Makefile names, and puts `golangci-lint` in the folder that `GOBIN` names | CI's machine starts without them |
 | 4 | There is no target `psscriptanalyzer-pinned` | `make powershell-lint` loads the analyzer by its version, and PowerShell stops when it isn't there |
 
@@ -53,14 +57,15 @@ The issue proposed a `tool` directive in `go.mod` for `gocyclo`. That isn't need
 
 | Change | What changes | Why |
 | --- | --- | --- |
-| 8 | One rule generates every provider's code, every time | There were 30 rules, and a list of the 30. They went by the age of files, which doesn't say whether the code is right |
-| 9 | There is no target `regenerate` | `make generate` does what it did |
+| 8 | One rule covers the code of every provider | There were 30 rules, and a list of the 30, and each new provider needed one more |
+| 9 | There is no target `regenerate` | The quality gate generates all the code, and so does `make generate` without `build/generated` |
 | 10 | The gate compares only generated files with git, and asks `go mod tidy -diff` about `go.mod` | It failed on any edit that wasn't staged |
 | 11 | The checks use this tree's own star, even when there is a saved one. Whenever make uses another star, it says so | `build/star.lkg` took star's place whenever the file existed, without a word, so the checks could pass on code that another star had generated |
 | 12 | `make dist` makes the checksums after the archives, and `make check` tests after the gate, under `-j` too | Nothing said that one comes after the other |
 | 13 | The Makefile has no `verify-ldflags` and no `build-all`, and it drops two tools and nine variables. `make docs` generates the reference once | Nothing uses them. `verify-ldflags` checked the settings of GoReleaser, which nothing runs |
-| 14 | A comment says why, and not what happened when | The Makefile had 383 lines of comments, and has 79 |
+| 14 | A comment says why, and not what happened when | The Makefile had 383 lines of comments, and has 84 |
 | 15 | The manual, `docs/devlore-cli.1`, is in `mdoc`, and has every target and variable | It left out 7 targets and 3 variables |
+| 16 | What takes a program of its own is a [script](#scripts) | Five recipes held one |
 
 <a id="the-repair"></a>
 
@@ -81,30 +86,61 @@ In #1282, one file stood for all that star writes for a provider, and its age de
 | 5 | A template of star's changes | Only `make regenerate` uses the change | Only `make regenerate` uses the change | `make generate` uses the change |
 | 6 | There is a new provider | It needs its own rule in the Makefile | It needs nothing | It needs nothing |
 
-The repair has one plain rule: star generates every provider's code, every time. So an ordinary make doesn't skip a provider that hasn't changed, which [#572](https://github.com/NobleFactor/devlore-cli/issues/572) asked for and [#702](https://github.com/NobleFactor/devlore-cli/issues/702) kept. make could tell only by the age of files, which is why it missed files in the first and the fourth case. The rule adds about three seconds to an ordinary make. The repair also does this:
+After star has written all files of a provider, make records that in `build/generated`. star runs for a provider when one of these is newer than its record:
 
-1. It brings `make star-lkg` back, which #1282 removed. [Action namespaces](../../architecture/3-operation-namespaces.md#step-2--make-generate) and [the projected provider API](../../architecture/3.2-projected-provider-api.md#consumers) both pin code generation to a last known good star, so that a broken tree can't strand the generated files. No design changes.
-2. A build on Windows uses the committed code, and says so, because star isn't reliable there. The quality gate, on Linux, proves that the committed code is what star generates.
-3. While it generates code, star leaves out the commands of the user's own. On a Mac that has the organization's commands, `make generate` takes 4 seconds without them, and 22 with them.
-4. When an action and another part of a provider's package have the same name, star gives that name. Before, it failed on the text of that message.
-5. When a provider's method takes a `context.Context` first, star says that the method has to take the activation record, which has the context. `pkg/op` fills in that record, and nothing else.
-6. The Makefile finds a package that has only a resource by its `resource.go`. It named `mem`, the only one, by hand, so it would have left out the next one without a word.
+- A Go file of the provider, and star's own output is among those.
+- A folder of the provider, because its time changes when it loses a file.
+- A file of star's generator, or `go.mod`.
+
+It also runs for every provider when another star generated the code last. So a second build generates nothing, as [#572](https://github.com/NobleFactor/devlore-cli/issues/572) asked for and [#702](https://github.com/NobleFactor/devlore-cli/issues/702) kept.
+
+Ages alone prove nothing. So the quality gate deletes the records, and star generates all the code. Then the gate compares the generated files with git, and fails when one differs, or when git doesn't know it.
+
+The repair also does this:
+
+1. It brings `make star-lkg` back, which #1282 removed. [Action namespaces](../../architecture/3-operation-namespaces.md#step-2--make-generate) and [the projected provider API](../../architecture/3.2-projected-provider-api.md#consumers) both pin code generation to a last known good star, so that a broken tree can't strand the generated files.
+2. A star that someone names with `STAR` does all the work of that make, lint included. Its path can have a space in it.
+3. When a provider no longer needs a generated file, star deletes it. That includes flow's `module.gen_test.go`, which star stopped writing in [#697](https://github.com/NobleFactor/devlore-cli/pull/697).
+4. No method takes a `context.Context`, in any place, by any name that the file gives the package: star refuses it. The same holds for the methods of a resource, and of a type that a provider returns. A method takes the activation record instead, which has the context, and which `pkg/op` fills in.
+5. When an action and another part of a provider's package have the same name, star gives that name. Before, it failed on the text of that message.
+6. While it generates code, star leaves out the commands of the user's own. On a Mac that has the organization's commands, all 30 providers take 4 seconds without them, and 22 with them.
+7. The Makefile finds a package that has only a resource by its `resource.go`. It named `mem`, the only one, by hand, so it would have left out the next one without a word.
+8. Asked for the code of a folder that star can't generate code for, make says why. This covers `elevator`, and any folder that has neither a provider nor a resource.
+9. A build on Windows uses the committed code, and says so, because star isn't reliable there. The quality gate, on Linux, proves that the committed code is what star generates.
+10. `make checksums` lists only the archives. Run twice, it listed the file of its first run.
+11. The inventory's files say which program writes them, `devlore-inventory`. They named one that doesn't exist.
 
 <a id="help-and-manual"></a>
 
-### 4.2 Help, the manual and the guide
+### 4.2 Help, the manual and the documents
 
-1. Every target that someone runs has a help comment. `make help` left out `all`, `print-VARIABLE`, and the target that generates the code of one provider.
-2. There is no `HELP_COLWIDTH`, because nothing sets the width of the help's first column.
+1. Every target that someone runs has a help comment. `make help` left out `all`, `print-VARIABLE`, and the target that generates the code of one provider. It also shows each target of a rule that has several.
+2. There is no `HELP_COLWIDTH`. The first column of the help is as wide as its longest name.
 3. The manual has the headings of `make help`, and make's exit statuses.
-4. A test, `cmd/devlore-docs/manual_test.go`, fails when a target has no help comment, when the Makefile and the manual differ in a target, its heading or a variable, and when `mandoc` has a warning. CI runs it on every platform, and has `mandoc` on macOS.
-5. The guide to writing a provider no longer asks for a rule in the Makefile, and it has the directives that star reads. Since [#726](https://github.com/NobleFactor/devlore-cli/pull/726), it had asked for two values that star refuses and five directives that star ignores.
+4. A test, `cmd/devlore-docs/manual_test.go`, runs the program that prints the help. It fails when a target isn't there, when the Makefile and the manual differ in a target, its heading or a variable, and when `mandoc` has a warning. CI runs it on every platform, and has `mandoc` on macOS.
+5. The guide to writing a provider no longer asks for a rule in the Makefile. It has the directives that star reads, and says which methods star announces. Since [#726](https://github.com/NobleFactor/devlore-cli/pull/726), it had asked for two values that star refuses and five directives that star ignores.
+6. The design of action namespaces has the files, the surfaces and the rules for methods that star has.
+7. The page about releases says where the version of a build comes from. It named a default that doesn't exist.
 
 <a id="version-stamp"></a>
 
 ### 4.3 The version stamp
 
 A build ends by asking `writ` for its version, to prove that the stamps are in the programs. It asked this machine's own among the products, which an earlier build can have left there. So after a commit, `make build PLATFORM=windows/amd64` failed on a good build. It asks `build/writ`, which every build makes for this machine.
+
+<a id="scripts"></a>
+
+### 4.4 The scripts
+
+These programs were in recipes, and are in `scripts/`:
+
+| Script | What it does | Target |
+| --- | --- | --- |
+| `Show-MakeHelp.awk` | Prints the help | `help` |
+| `Test-VersionStamp.sh` | Asks `writ` for its version and channel | `build` |
+| `Test-ToolVersion.sh` | Compares a lint tool's version with the one that the Makefile names | `golangci-lint-pinned`, `gocyclo-pinned` |
+| `Test-GeneratedCode.sh` | Compares the generated files with git | `quality-gate` |
+| `Build-Distribution.sh` | Builds the archives of a release | `dist-all` |
 
 <a id="checks"></a>
 
@@ -125,12 +161,25 @@ A build ends by asking `writ` for its version, to prove that the stamps are in t
 ### 5.2 The repair
 
 1. `make check` passes on macOS, with a saved star in place that always fails, so no check uses it. `make test-race` and `make test-scenario` pass there too.
-2. Each case of [the table](#code-generation) ran in copies of develop, with all three Makefiles.
-3. When someone really deletes each of the 159 files, `make generate` brings 146 back. For the other 13 it stops with an error, because star needs them to build or start. With a saved star, all of them come back, even after someone deletes them all at once.
-4. These pass too: all the generated files spoiled, the installed star named with `STAR`, `-j8`, a folder with a space in its name, and `GOOS=windows` on a Mac. Stale code in a commit fails the gate's comparison.
-5. With an extra method in 29 providers, all three Makefiles give the same code, byte for byte.
-6. Every target that neither CI nor `make check` runs works in a copy of develop.
-7. The test of the manual fails, as it should, for eight ways of breaking the step between the Makefile and the manual.
-8. These checks prove nothing about star on Windows. No build, test or scenario there generates code.
+2. The gate passes with another star, too. That one generates the code of all 30 providers and runs star's three lint checks, and nothing runs this tree's own, which always fails there.
+3. The first build generates the code of 30 providers, and the second and the third of none. After an edit to one of 242 Go files, make generates the code of its provider alone. After one to any of the generator's 21 files, it generates the code of all.
+4. Each case of [the table](#code-generation) ran in copies of develop, with all three Makefiles.
+5. When someone really deletes each of the 159 files, `make generate` brings 146 back. For the other 13 it stops with an error, because star needs them to build or start. With a saved star, all of them come back, even after someone deletes them all at once.
+6. These pass too: all the generated files spoiled, the installed star named with `STAR`, `-j8`, a folder with a space in its name, a star with one in its path, and `GOOS=windows` on a Mac. Several targets at once, such as `make -j8 star generate`, build star once.
+7. The gate's comparison fails for stale code in a commit, and for a generated file that git doesn't know.
+8. With an extra method in 29 providers, all three Makefiles give the same code in 159 files, byte for byte. Three more files differ on purpose: both inventories name another program, and flow has no `module.gen_test.go`.
+9. The archives of all six platforms have the same bytes with the Makefile of #1282 and with this one.
+10. Every target that neither CI nor `make check` runs works in a copy of develop.
+11. The tests of the help and the manual fail, as they should, for ten ways of breaking the step between them and the Makefile. Tests of star's generator cover the files that it deletes and the contexts that it refuses.
+12. These checks prove nothing about star on Windows. No build, test or scenario there generates code.
 
-One generated file, flow's `module.gen_test.go`, never comes back, because star stopped writing it in [#697](https://github.com/NobleFactor/devlore-cli/pull/697). The repair leaves it alone.
+<a id="milestones"></a>
+
+## 6. Completion milestones
+
+| Milestone | Required? | Expected evidence | State and result |
+| --- | --- | --- | --- |
+| Implementation | Yes | Both pull requests hold what sections 1 to 4 say, and have passed review and audit | #1282 is complete. The repair needs its review and its audit |
+| Merge | Yes | Both pull requests are on develop | #1282 merged on 2026-12-25. The repair is open |
+| Deployment | No. Every checkout has the Makefile, and nothing installs it | None | None |
+| Verification | Yes | CI passes on develop, and the release that it builds there has every archive | Pending |

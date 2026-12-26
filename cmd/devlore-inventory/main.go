@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Noble Factor. All rights reserved.
 
-// New-OpInventory scans Go package trees for calls to op.AnnounceReceiver() and
-// op.AnnounceResource(), then generates a blank-import file that ensures all
-// self-registering packages are linked into the binary.
+// Command devlore-inventory links the packages that announce themselves to the engine into a program.
 //
-// Any Go program that uses pkg/op should run this tool and import the generated
-// inventory file.
+// It scans Go code for calls to op.AnnounceProvider and op.AnnounceResource, and writes a file of blank imports, one
+// for each package with such a call. A program that uses pkg/op imports the package of that file.
 //
 // Usage:
 //
@@ -28,16 +26,17 @@ import (
 	"strings"
 )
 
-// announceSelectors are the op.Announce* functions that trigger self-registration
-// via init().
+// announceSelectors are the functions of pkg/op that a package calls in its init to announce itself.
 var announceSelectors = map[string]bool{
 	"AnnounceProvider": true,
 	"AnnounceResource": true,
 }
 
+// main writes the inventory that its arguments ask for.
 func main() {
+
 	if len(os.Args) < 4 {
-		fmt.Fprintf(os.Stderr, "usage: New-OpInventory <output> <module> <search-root>...\n")
+		fmt.Fprintf(os.Stderr, "usage: devlore-inventory <output> <module> <search-root>...\n")
 		os.Exit(64) // EX_USAGE
 	}
 
@@ -51,15 +50,13 @@ func main() {
 		os.Exit(66) // EX_NOINPUT
 	}
 
-	// Convert directory paths to import paths. Import paths are always slash-separated; the walked
-	// directories carry the OS separator (backslashes on Windows — caught by the scenario's windows leg).
+	// An import path always has slashes. A folder's path has the system's separators, which are backslashes on Windows.
 	imports := make([]string, len(packages))
 	for i, dir := range packages {
 		imports[i] = module + "/" + filepath.ToSlash(dir)
 	}
 
-	// Derive Go package name from the output file's directory.
-	// Special case: cmd/*/ directories use package main.
+	// The package has the name of the output's folder, but a folder right below cmd holds package main.
 	dir := filepath.Dir(output)
 	packageName := filepath.Base(dir)
 	if filepath.Base(filepath.Dir(dir)) == "cmd" {
@@ -76,47 +73,17 @@ func main() {
 	fmt.Fprintf(os.Stderr, "wrote %s (%d packages)\n", output, len(imports))
 }
 
-// findAnnouncingPackages walks the given roots and returns sorted, unique
-// directory paths containing non-test .go files that call op.AnnounceReceiver()
-// or op.AnnounceResource().
-func findAnnouncingPackages(roots []string) []string {
-	seen := map[string]bool{}
-	fset := token.NewFileSet()
+// region HELPER FUNCTIONS
 
-	for _, root := range roots {
-		//nolint:errcheck,gosec // diagnose-ignored-error: walker skips (see docs/architecture/2.8-eventing-infrastructure.md); G703: repo path from the local tool's argv.
-		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			//nolint:nilerr // the walker skips unreadable entries by design; nothing to propagate.
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-
-			f, parseErr := parser.ParseFile(fset, path, nil, 0)
-			if parseErr != nil {
-				//nolint:nilerr // unparseable files are skipped by design; the inventory covers what parses.
-				return nil
-			}
-
-			if containsOpAnnounce(f) {
-				seen[filepath.Dir(path)] = true
-			}
-			return nil
-		})
-	}
-
-	dirs := make([]string, 0, len(seen))
-	for dir := range seen {
-		dirs = append(dirs, dir)
-	}
-	sort.Strings(dirs)
-	return dirs
-}
-
-// containsOpAnnounce reports whether f contains a call to any op.Announce* function.
+// containsOpAnnounce reports whether a file calls one of the functions that announce a package.
+//
+// Parameters:
+//   - `f`: the parsed file.
+//
+// Returns:
+//   - `bool`: true when it has such a call.
 func containsOpAnnounce(f *ast.File) bool {
+
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		if found {
@@ -142,19 +109,69 @@ func containsOpAnnounce(f *ast.File) bool {
 	return found
 }
 
-// writeInventory generates the inventory file with blank imports.
+// findAnnouncingPackages lists the folders whose Go code announces a package, tests left out.
 //
-// The SPDX header is emitted by the generator itself: the relicense (#389) stamped headers onto
-// the committed files, but `make generate` rewrites them under every build and test, so a header
-// the generator does not emit is deleted on the next regeneration (#396). The lines match the
-// repository convention exactly, so `star lint copyright` accepts regenerated output unchanged.
+// Parameters:
+//   - `roots`: the folders to search, with all that is below them.
+//
+// Returns:
+//   - `[]string`: each folder once, sorted.
+func findAnnouncingPackages(roots []string) []string {
+
+	seen := map[string]bool{}
+	fset := token.NewFileSet()
+
+	for _, root := range roots {
+		// The walk skips what it can't read, so its error is always nil. gosec's G703 is about the path, which is an
+		// argument of this local tool.
+		//nolint:errcheck,gosec // diagnose-ignored-error: skipped; see docs/architecture/2.8-eventing-infrastructure.md
+		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			//nolint:nilerr // the walker skips unreadable entries by design; nothing to propagate.
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+
+			f, parseErr := parser.ParseFile(fset, path, nil, 0)
+			if parseErr != nil {
+				//nolint:nilerr // unparsable files are skipped by design; the inventory covers what parses.
+				return nil
+			}
+
+			if containsOpAnnounce(f) {
+				seen[filepath.Dir(path)] = true
+			}
+			return nil
+		})
+	}
+
+	dirs := make([]string, 0, len(seen))
+	for dir := range seen {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	return dirs
+}
+
+// writeInventory writes the file of blank imports, with the header that `star lint copyright` asks for.
+//
+// Parameters:
+//   - `path`: the file to write.
+//   - `packageName`: the name of its package.
+//   - `imports`: the import paths, sorted.
+//
+// Returns:
+//   - `error`: why the file couldn't be written.
 func writeInventory(path, packageName string, imports []string) error {
+
 	var b strings.Builder
 
 	b.WriteString("// SPDX-License-Identifier: Apache-2.0\n")
 	b.WriteString("// Copyright Noble Factor. All rights reserved.\n")
 	b.WriteString("\n")
-	b.WriteString("// Code generated by New-OpInventory; DO NOT EDIT.\n")
+	b.WriteString("// Code generated by devlore-inventory; DO NOT EDIT.\n")
 	b.WriteString("\n")
 	//nolint:gosec // G705: markdown text output; no HTML sink.
 	fmt.Fprintf(&b, "package %s\n", packageName)
@@ -169,3 +186,5 @@ func writeInventory(path, packageName string, imports []string) error {
 	//nolint:gosec // G306: the generated inventory document is shared content (0o644).
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
+
+// endregion

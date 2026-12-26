@@ -13,9 +13,18 @@ import (
 	"testing"
 )
 
+// helpRecipe is what `make help` runs. The tests run the same program, without make.
+const helpRecipe = "\tawk -f scripts/Show-MakeHelp.awk $(MAKEFILE_LIST)"
+
 var (
+	// helpPath is the program that prints the help.
+	helpPath = filepath.Join("..", "..", "scripts", "Show-MakeHelp.awk")
+
 	// internalTargets are the targets that only the Makefile's own rules ask for, so nobody has to find them.
-	internalTargets = []string{"$(STAR)", "FORCE", "build/star", "committed-code"}
+	internalTargets = []string{
+		"$(GENERATED)", "$(NO_PROVIDERS)", "$(PLATFORM_BUILDS)", "$(SLASHED)",
+		"FORCE", "build/generated/star", "build/star", "committed-code", "other-star",
+	}
 
 	// makefilePath is the repository's Makefile.
 	makefilePath = filepath.Join("..", "..", "Makefile")
@@ -29,6 +38,40 @@ var (
 	// variableLine matches the definition of a variable that someone can give, and captures its name.
 	variableLine = regexp.MustCompile(`^(\w+) \?=`)
 )
+
+// helpEntries lists the targets that `make help` shows.
+//
+// Parameters:
+//   - `t`: the test, which is skipped where awk isn't installed, and stops when awk fails.
+//
+// Returns:
+//   - `[]string`: each target after its heading, as `Test: cover`.
+func helpEntries(t *testing.T) []string {
+
+	t.Helper()
+
+	awk, err := exec.LookPath("awk")
+	if err != nil {
+		t.Skip("awk isn't installed")
+	}
+	output, err := exec.CommandContext(t.Context(), awk, "-f", helpPath, makefilePath).Output()
+	if err != nil {
+		t.Fatalf("awk -f %s: %v", helpPath, err)
+	}
+
+	var entries []string
+	heading := ""
+	for line := range strings.Lines(string(output)) {
+		line = strings.TrimRight(line, "\r\n")
+		if entry, found := strings.CutPrefix(line, "  "); found {
+			target, _, _ := strings.Cut(entry, " ")
+			entries = append(entries, heading+": "+target)
+		} else if line != "" {
+			heading = line
+		}
+	}
+	return entries
+}
 
 // linesOf returns the lines of a file.
 //
@@ -49,54 +92,13 @@ func linesOf(t *testing.T, path string) []string {
 	return strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
 }
 
-// makefileEntries lists what someone can give to make, as the Makefile defines it.
-//
-// Parameters:
-//   - `t`: the test, which stops when the Makefile can't be read.
-//
-// Returns:
-//   - `entries`: each target after its heading, as `Test: cover`, and each variable, as `Variables: STAR`.
-//   - `withoutHelp`: the targets that `make help` leaves out, because they have no help comment.
-func makefileEntries(t *testing.T) (entries, withoutHelp []string) {
-
-	t.Helper()
-
-	heading := ""
-	for _, line := range linesOf(t, makefilePath) {
-		if text, found := strings.CutPrefix(line, "##@ "); found {
-			heading = text
-		}
-		if match := variableLine.FindStringSubmatch(line); match != nil {
-			entries = append(entries, "Variables: "+match[1])
-		}
-
-		match := ruleLine.FindStringSubmatch(line)
-		if len(match) == 0 || strings.Contains(line, ":=") {
-			continue // It is no rule, or it only sets a variable.
-		}
-		_, help, hasHelp := strings.Cut(match[2], "## ")
-		for target := range strings.FieldsSeq(match[1]) {
-			if slices.Contains(internalTargets, target) {
-				continue
-			}
-			if !hasHelp {
-				withoutHelp = append(withoutHelp, target)
-			} else if strings.HasPrefix(target, "$") {
-				target, _, _ = strings.Cut(help, ": ")
-			}
-			entries = append(entries, heading+": "+target)
-		}
-	}
-	return entries, withoutHelp
-}
-
 // manualEntries lists what someone can give to make, as the manual documents it.
 //
 // Parameters:
 //   - `t`: the test, which stops when the manual can't be read.
 //
 // Returns:
-//   - `[]string`: the targets and the variables, in the form that [makefileEntries] gives them.
+//   - `[]string`: each target in the form that [helpEntries] gives it, and each variable as `Variables: STAR`.
 func manualEntries(t *testing.T) []string {
 
 	t.Helper()
@@ -124,34 +126,76 @@ func manualEntries(t *testing.T) []string {
 	return entries
 }
 
-// --- Makefile ---
+// publicTargets lists the targets that someone runs, from the Makefile's rules.
+//
+// Parameters:
+//   - `t`: the test, which stops when the Makefile can't be read.
+//
+// Returns:
+//   - `[]string`: each target. A rule whose targets are in a variable gives the names in its help comment, or the
+//     variable, when it has no such comment.
+func publicTargets(t *testing.T) []string {
 
-// TestMakefile_HasAHelpCommentForEveryTarget proves that `make help` shows every target that someone runs.
-func TestMakefile_HasAHelpCommentForEveryTarget(t *testing.T) {
+	t.Helper()
 
-	_, withoutHelp := makefileEntries(t)
-	for _, target := range withoutHelp {
-		t.Errorf("the Makefile's rule for %s has no help comment: end its first line with `## <what it does>`", target)
+	var targets []string
+	for _, line := range linesOf(t, makefilePath) {
+		match := ruleLine.FindStringSubmatch(line)
+		if len(match) == 0 || strings.Contains(line, ":=") || slices.Contains(internalTargets, match[1]) {
+			continue // It is no rule, or it only sets a variable, or nobody has to find it.
+		}
+		names := match[1]
+		if _, help, found := strings.Cut(match[2], "## "); found && strings.HasPrefix(names, "$") {
+			names, _, _ = strings.Cut(strings.ReplaceAll(help, ", ", " "), ": ")
+		}
+		targets = append(targets, strings.Fields(names)...)
+	}
+	return targets
+}
+
+// --- Help ---
+
+// TestHelp_ShowsEveryTarget proves that `make help` shows every target that someone runs.
+func TestHelp_ShowsEveryTarget(t *testing.T) {
+
+	if !slices.Contains(linesOf(t, makefilePath), helpRecipe) {
+		t.Errorf("the Makefile has no recipe line %q, which is what this test runs", helpRecipe)
+	}
+
+	var shown []string
+	for _, entry := range helpEntries(t) {
+		_, target, _ := strings.Cut(entry, ": ")
+		shown = append(shown, target)
+	}
+	for _, target := range publicTargets(t) {
+		if !slices.Contains(shown, target) {
+			t.Errorf("make help doesn't show %s: end the first line of its rule with `## <what it does>`", target)
+		}
 	}
 }
 
 // --- Manual ---
 
-// TestManual_HasWhatTheMakefileHas proves that the manual documents each target and variable, and none that is gone.
+// TestManual_HasWhatMakeHas proves that the manual documents each target and variable, and none that is gone.
 //
 // A target also has to be under the same heading in the manual as in `make help`.
-func TestManual_HasWhatTheMakefileHas(t *testing.T) {
+func TestManual_HasWhatMakeHas(t *testing.T) {
 
-	inMakefile, _ := makefileEntries(t)
+	inMake := helpEntries(t)
+	for _, line := range linesOf(t, makefilePath) {
+		if match := variableLine.FindStringSubmatch(line); match != nil {
+			inMake = append(inMake, "Variables: "+match[1])
+		}
+	}
 	inManual := manualEntries(t)
 
-	for _, entry := range inMakefile {
+	for _, entry := range inMake {
 		if !slices.Contains(inManual, entry) {
 			t.Errorf("the Makefile has %q, and docs/devlore-cli.1 has no entry for it", entry)
 		}
 	}
 	for _, entry := range inManual {
-		if !slices.Contains(inMakefile, entry) {
+		if !slices.Contains(inMake, entry) {
 			t.Errorf("docs/devlore-cli.1 has an entry for %q, which the Makefile doesn't have", entry)
 		}
 	}
