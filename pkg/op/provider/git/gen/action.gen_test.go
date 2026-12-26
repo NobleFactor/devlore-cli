@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/git/gen"
 )
 
-// TestActionNames asserts every announced git action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced git action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Checkout,
@@ -31,8 +33,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the git provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every git action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Checkout,
@@ -44,6 +48,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Checkout ---
 
 // TestCheckoutAction_DryRun asserts Checkout plans and narrates without executing.
 func TestCheckoutAction_DryRun(t *testing.T) {
@@ -69,6 +75,8 @@ func TestCheckoutAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Clone ---
+
 // TestCloneAction_DryRun asserts Clone plans and narrates without executing.
 func TestCloneAction_DryRun(t *testing.T) {
 
@@ -92,6 +100,14 @@ func TestCloneAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// TestCloneAction_CompensableInterface asserts Clone satisfies op.CompensableAction.
+func TestCloneAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.Clone)
+}
+
+// --- Observe ---
 
 // TestObserveAction_DryRun asserts Observe plans and narrates without executing.
 func TestObserveAction_DryRun(t *testing.T) {
@@ -117,6 +133,8 @@ func TestObserveAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Pull ---
+
 // TestPullAction_DryRun asserts Pull plans and narrates without executing.
 func TestPullAction_DryRun(t *testing.T) {
 
@@ -141,11 +159,7 @@ func TestPullAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestCloneAction_CompensableInterface asserts Clone satisfies op.CompensableAction.
-func TestCloneAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.Clone)
-}
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable git action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

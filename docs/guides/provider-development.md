@@ -27,11 +27,13 @@ The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only 
 
 `make pkg/op/provider/<name>` generates the code of one provider, and `make cmd/star/provider/<name>` that of one of `star`'s own.
 
-`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each [other type that it announces](#types-that-star-announces) gets a file of its own there. `star` deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
+`star` writes a constant with the name of each action to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each [other type that it announces](#types-that-star-announces) gets a file of its own there. `star` deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
 
-`star` replaces and deletes only its own files. It knows them by the comment before the `package` line. An empty file counts as well, because an interrupted run can leave one. When you or another generator wrote a file whose name `star` needs, it says so, and changes nothing.
+`star` replaces and deletes only its own files. It knows them by the comment before the `package` line. An empty file counts as well, because an interrupted run can leave one. make deletes it before anything else reads it. When you or another generator wrote a file whose name `star` needs, it says so, and changes nothing.
 
-`star` reads the files in the provider's folder that Go compiles for macOS, Linux or Windows. So it leaves out the tests, the folders below, and a file that a build constraint keeps out of the programs, such as `//go:build ignore`. It doesn't read its own output either. At a syntax error in one of the others, it names the place, and changes nothing. The generated code is the same for every system, so `star` refuses a package that would need different code for one of them, such as a package with a method for Windows alone.
+`star` reads the files in the provider's folder that Go compiles for macOS, Linux or Windows. So it leaves out the tests, the folders below, and a file that a build constraint keeps out of the programs, such as `//go:build ignore`. It doesn't read its own output either. The generated code is the same for every system, so `star` refuses a package that would need different code for one of them, such as a package with a method for Windows alone.
+
+Go itself says what each name in these files means, an imported one included, so `star` needs the `go` command. At a syntax error, and at a mistake in a declaration, `star` names the place, and changes nothing. Before `star` writes the generated code, Go's type checker reads it with your declarations. When the generated code has a mistake, `star` names the place, and changes nothing. That happens when the package has no `NewProvider`, for example, or when it uses the name of an action for something else. `star` leaves the bodies of your functions and the values of your variables to the build.
 
 `star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. It also happens when a merge leaves a conflict in generated code. Then another `star` has to generate the code:
 
@@ -55,10 +57,7 @@ A script and a workflow both get every announced method, unless [a directive of 
 
 An action that a run can undo returns a receipt. The method that the receipt names undoes it, or else `Compensate<Method>` does. Both the action and that method take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it.
 
-The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. The same goes for a pointer, a list, a map or a channel of contexts, and for a type that embeds one. Two checks find such a parameter:
-
-1. `star` refuses it, whatever name the package's own files give it.
-2. `make test` fails for one that `star` can't see, because its type comes from another package. A test looks at the Go type of each parameter that the engine announces.
+The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. The same goes for a pointer, a list, a map or a channel of contexts, and for a type that embeds one. `star` refuses such a method, whatever name the type has, and whichever package declares it.
 
 A struct can have a context in one of its fields, because whoever calls the method can leave the field out.
 
@@ -74,7 +73,7 @@ A script can also call the methods of other types. `star` announces these types 
 
 | Type | How `star` finds it |
 | --- | --- |
-| A resource `T` | The package has its constructor, `Discover<T>`, which takes an `*op.RuntimeEnvironment` and an `any`, and returns a value and an error |
+| A resource `T` | The package has its constructor, `Discover<T>`, which takes an `*op.RuntimeEnvironment` and an `any`, and returns the resource and an error |
 | A type with exported methods, besides those that the framework calls itself | A method of the provider, or of another type in this table, returns a pointer to it, alone or with an error. `star` leaves out a type with type parameters |
 | A type with a property | One of its methods has the directive [`+devlore:property`](#method-directives) |
 
@@ -87,6 +86,8 @@ A script can also call the methods of other types. `star` announces these types 
 5. Go compiles the type's file on every system, and no other type needs it. So `star` refuses `TableWindows`, for example, because Go compiles `table_windows.gen.go` on Windows alone.
 
 A type called `<Method>Planner` isn't announced by itself. `star` names it as the planner of that method, and the first two rules hold for it, too.
+
+The engine checks more when a program starts, such as that a planner has the methods of `op.Planner`, and that no parameter has the name `options`. The generated tests fail for a provider that breaks one of these rules, and give the reason.
 
 ## Provider struct directives
 

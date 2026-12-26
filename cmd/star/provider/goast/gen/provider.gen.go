@@ -12,15 +12,17 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// init announces the goast provider to the receiver registry, with its flags, its constructor and
-// the metadata of every method it offers. Registration happens on import, which is why a provider is reached
-// by a blank import of its gen package.
+// init announces the goast provider to the receiver registry.
+//
+// The announcement holds the provider's flags, its constructor and the metadata of every method that it offers. It
+// happens on import, so a blank import of a provider's gen package makes that provider available.
 func init() {
+
 	op.AnnounceProvider(reflect.TypeFor[provider.Provider](),
 		op.NewProviderFlags(op.SurfaceScript|op.SurfaceWorkflow, op.PlacementQualified),
 		func(ctx *op.RuntimeEnvironment) (any, error) { return provider.NewProvider(ctx), nil },
 		map[string]op.MethodMetadata{
-			"Builds":             {ParameterNames: []string{"path", "leave_out?"}},
+			"Builds":             {ParameterNames: []string{"folder", "leave_out?"}},
 			"Callable":           {ParameterNames: []string{"path", "name"}},
 			"Calls":              {ParameterNames: []string{"scope", "name?"}},
 			"CheckLineWidth":     {ParameterNames: []string{"content", "width"}},
@@ -34,6 +36,7 @@ func init() {
 			"LoadSourceFile":     {ParameterNames: []string{"path"}},
 			"Methods":            {ParameterNames: []string{"path", "name?", "receiver_type?", "returns?"}},
 			"Metrics":            {ParameterNames: []string{"path"}},
+			"Mistakes":           {ParameterNames: []string{"folder", "files", "leave_out?"}},
 			"RawString":          {ParameterNames: []string{"scope"}},
 			"Render":             {ParameterNames: []string{"template", "data"}},
 			"ReturnString":       {ParameterNames: []string{"scope"}},

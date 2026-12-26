@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced starcomplexity action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced starcomplexity action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.ComputeComplexity,
@@ -28,8 +30,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the starcomplexity provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every starcomplexity action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.ComputeComplexity,
@@ -38,6 +42,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- ComputeComplexity ---
 
 // TestComputeComplexityAction_DryRun asserts ComputeComplexity plans and narrates without executing.
 func TestComputeComplexityAction_DryRun(t *testing.T) {
@@ -62,6 +68,8 @@ func TestComputeComplexityAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable starcomplexity action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

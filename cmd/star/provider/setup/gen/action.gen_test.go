@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced setup action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced setup action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.CheckHook,
@@ -34,8 +36,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the setup provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every setup action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.CheckHook,
@@ -50,6 +54,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- CheckHook ---
 
 // TestCheckHookAction_DryRun asserts CheckHook plans and narrates without executing.
 func TestCheckHookAction_DryRun(t *testing.T) {
@@ -75,6 +81,8 @@ func TestCheckHookAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- InitConfig ---
+
 // TestInitConfigAction_DryRun asserts InitConfig plans and narrates without executing.
 func TestInitConfigAction_DryRun(t *testing.T) {
 
@@ -98,6 +106,8 @@ func TestInitConfigAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- InstallHook ---
 
 // TestInstallHookAction_DryRun asserts InstallHook plans and narrates without executing.
 func TestInstallHookAction_DryRun(t *testing.T) {
@@ -123,6 +133,8 @@ func TestInstallHookAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- PrecommitCheck ---
+
 // TestPrecommitCheckAction_DryRun asserts PrecommitCheck plans and narrates without executing.
 func TestPrecommitCheckAction_DryRun(t *testing.T) {
 
@@ -146,6 +158,8 @@ func TestPrecommitCheckAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- PrecommitInstall ---
 
 // TestPrecommitInstallAction_DryRun asserts PrecommitInstall plans and narrates without executing.
 func TestPrecommitInstallAction_DryRun(t *testing.T) {
@@ -171,6 +185,8 @@ func TestPrecommitInstallAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Tools ---
+
 // TestToolsAction_DryRun asserts Tools plans and narrates without executing.
 func TestToolsAction_DryRun(t *testing.T) {
 
@@ -195,6 +211,8 @@ func TestToolsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- UninstallHook ---
+
 // TestUninstallHookAction_DryRun asserts UninstallHook plans and narrates without executing.
 func TestUninstallHookAction_DryRun(t *testing.T) {
 
@@ -218,6 +236,8 @@ func TestUninstallHookAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable setup action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

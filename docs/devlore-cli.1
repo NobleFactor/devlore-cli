@@ -283,6 +283,7 @@ A provider has changed when one of its Go files, star's generator or
 has, or when another star generated its code last.
 star deletes a file that a provider no longer needs, and all of its files when the provider and its resources are gone.
 It changes no file that it didn't generate, unless that file is empty.
+An interrupted run can leave an empty file, and make deletes it before anything else reads it.
 Every build and every test does this first.
 To generate all code again, delete
 .Pa build/generated .

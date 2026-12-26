@@ -19,8 +19,8 @@ This page records which parts of [action namespaces](3-operation-namespaces.md) 
 | Two files of blank imports, the inventory, link every announced provider into the programs | Built. Since [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006), a file can import `pkg/op` by any name |
 | Each action's name is a constant that the compiler checks | Built |
 | An action that a run can undo takes the activation record first, and so does its companion | Built. `star` checks it, and `op.NewMethod` checks it again |
-| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the types that the package declares, and a test the Go types of every announced method |
-| Go's own rules decide which files belong to a package, and what a name in them means | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
+| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the Go type of each parameter |
+| Go's own rules decide which files belong to a package, what a name in them means, and whether the generated code compiles | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
 | Scripts and workflows call an announced method by the names in the document | Built. Since [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006), `star` makes these names with the engine's own function |
 | make generates the code of what changed. `star` deletes its files that a provider no longer needs, and all of them when a package has lost both its provider and its resources. It changes no file of anyone else, unless that file is empty | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
 

@@ -20,8 +20,8 @@ var (
 
 	// internalTargets are the targets that only the Makefile's own rules ask for, so nobody has to find them.
 	internalTargets = []string{
-		"$(GENERATED)", "$(NO_PROVIDERS)", "$(PLATFORM_BUILDS)", "$(SLASHED)", "build/generated/star", "build/star",
-		"ci-only", "committed-code", "committed-files", "host-build", "other-star",
+		"$(EMPTY_FILES)", "$(GENERATED)", "$(NO_PROVIDERS)", "$(PLATFORM_BUILDS)", "$(SLASHED)", "build/generated/star",
+		"build/star", "ci-only", "committed-code", "committed-files", "host-build", "other-star",
 	}
 
 	// makeCall matches a command that runs make for some targets, and does nothing else.

@@ -15,8 +15,11 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op/starlarkbridge"
 )
 
+// --- Module ---
+
 // TestModule_AttrNames asserts the ui module advertises exactly its announced attributes.
 func TestModule_AttrNames(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
@@ -34,6 +37,7 @@ func TestModule_AttrNames(t *testing.T) {
 
 // TestModule_Attr asserts every advertised ui attribute resolves.
 func TestModule_Attr(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)
@@ -50,8 +54,8 @@ func TestModule_Attr(t *testing.T) {
 	}
 }
 
-// TestModule_Attr_Unknown asserts an attribute the ui module does not have is an error.
-func TestModule_Attr_Unknown(t *testing.T) {
+// TestModule_AttrUnknown asserts an attribute the ui module does not have is an error.
+func TestModule_AttrUnknown(t *testing.T) {
 
 	var r starlark.HasAttrs
 	var err error
@@ -67,6 +71,7 @@ func TestModule_Attr_Unknown(t *testing.T) {
 
 // TestModule_Type asserts the ui module reports its own Starlark type name.
 func TestModule_Type(t *testing.T) {
+
 	r, err := starlarkbridge.NewGoReceiver(provider.NewProvider(newCtx(t)))
 	if err != nil {
 		t.Fatalf("NewGoReceiver: %v", err)

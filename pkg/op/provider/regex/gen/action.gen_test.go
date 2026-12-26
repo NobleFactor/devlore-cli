@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/regex/gen"
 )
 
-// TestActionNames asserts every announced regex action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced regex action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Find,
@@ -35,8 +37,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the regex provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every regex action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Find,
@@ -52,6 +56,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Find ---
 
 // TestFindAction_DryRun asserts Find plans and narrates without executing.
 func TestFindAction_DryRun(t *testing.T) {
@@ -77,6 +83,8 @@ func TestFindAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- FindAll ---
+
 // TestFindAllAction_DryRun asserts FindAll plans and narrates without executing.
 func TestFindAllAction_DryRun(t *testing.T) {
 
@@ -100,6 +108,8 @@ func TestFindAllAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- FindAllSubmatch ---
 
 // TestFindAllSubmatchAction_DryRun asserts FindAllSubmatch plans and narrates without executing.
 func TestFindAllSubmatchAction_DryRun(t *testing.T) {
@@ -125,6 +135,8 @@ func TestFindAllSubmatchAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- FindSubmatch ---
+
 // TestFindSubmatchAction_DryRun asserts FindSubmatch plans and narrates without executing.
 func TestFindSubmatchAction_DryRun(t *testing.T) {
 
@@ -148,6 +160,8 @@ func TestFindSubmatchAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Match ---
 
 // TestMatchAction_DryRun asserts Match plans and narrates without executing.
 func TestMatchAction_DryRun(t *testing.T) {
@@ -173,6 +187,8 @@ func TestMatchAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Replace ---
+
 // TestReplaceAction_DryRun asserts Replace plans and narrates without executing.
 func TestReplaceAction_DryRun(t *testing.T) {
 
@@ -196,6 +212,8 @@ func TestReplaceAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- ReplaceLiteral ---
 
 // TestReplaceLiteralAction_DryRun asserts ReplaceLiteral plans and narrates without executing.
 func TestReplaceLiteralAction_DryRun(t *testing.T) {
@@ -221,6 +239,8 @@ func TestReplaceLiteralAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Split ---
+
 // TestSplitAction_DryRun asserts Split plans and narrates without executing.
 func TestSplitAction_DryRun(t *testing.T) {
 
@@ -244,6 +264,8 @@ func TestSplitAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable regex action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

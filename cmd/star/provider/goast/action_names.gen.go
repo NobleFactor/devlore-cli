@@ -10,8 +10,8 @@ import "github.com/NobleFactor/devlore-cli/pkg/op"
 // Action-name constants for the goast provider's plan-mode actions.
 //
 // Each constant is the short dotted action label its method dispatches under. Pass these to plan.Plan,
-// op.ReceiverRegistry().BuildAction, RuntimeEnvironment.ActionByName, or WithActionNamed in place of a string
-// literal so a typo is a compile error and rename / find-references work through the constant.
+// op.ReceiverRegistry().BuildAction, RuntimeEnvironment.ActionByName, or WithActionNamed in place of a string literal
+// so a typo is a compile error and rename / find-references work through the constant.
 const (
 	Builds             op.ActionName = "goast.builds"
 	Callable           op.ActionName = "goast.callable"
@@ -27,6 +27,7 @@ const (
 	LoadSourceFile     op.ActionName = "goast.load_source_file"
 	Methods            op.ActionName = "goast.methods"
 	Metrics            op.ActionName = "goast.metrics"
+	Mistakes           op.ActionName = "goast.mistakes"
 	RawString          op.ActionName = "goast.raw_string"
 	Render             op.ActionName = "goast.render"
 	ReturnString       op.ActionName = "goast.return_string"

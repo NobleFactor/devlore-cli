@@ -14,8 +14,10 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
 
-// TestActionNames asserts every announced goast action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced goast action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Builds,
@@ -32,6 +34,7 @@ func TestActionNames(t *testing.T) {
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
+		provider.Mistakes,
 		provider.RawString,
 		provider.Render,
 		provider.ReturnString,
@@ -48,8 +51,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the goast provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every goast action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Builds,
@@ -66,6 +71,7 @@ func TestRegister(t *testing.T) {
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
+		provider.Mistakes,
 		provider.RawString,
 		provider.Render,
 		provider.ReturnString,
@@ -78,6 +84,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Builds ---
 
 // TestBuildsAction_DryRun asserts Builds plans and narrates without executing.
 func TestBuildsAction_DryRun(t *testing.T) {
@@ -103,6 +111,8 @@ func TestBuildsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Callable ---
+
 // TestCallableAction_DryRun asserts Callable plans and narrates without executing.
 func TestCallableAction_DryRun(t *testing.T) {
 
@@ -126,6 +136,8 @@ func TestCallableAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Calls ---
 
 // TestCallsAction_DryRun asserts Calls plans and narrates without executing.
 func TestCallsAction_DryRun(t *testing.T) {
@@ -151,6 +163,8 @@ func TestCallsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- CheckLineWidth ---
+
 // TestCheckLineWidthAction_DryRun asserts CheckLineWidth plans and narrates without executing.
 func TestCheckLineWidthAction_DryRun(t *testing.T) {
 
@@ -174,6 +188,8 @@ func TestCheckLineWidthAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompilesEverywhere ---
 
 // TestCompilesEverywhereAction_DryRun asserts CompilesEverywhere plans and narrates without executing.
 func TestCompilesEverywhereAction_DryRun(t *testing.T) {
@@ -199,6 +215,8 @@ func TestCompilesEverywhereAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Composites ---
+
 // TestCompositesAction_DryRun asserts Composites plans and narrates without executing.
 func TestCompositesAction_DryRun(t *testing.T) {
 
@@ -222,6 +240,8 @@ func TestCompositesAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- ConstGroups ---
 
 // TestConstGroupsAction_DryRun asserts ConstGroups plans and narrates without executing.
 func TestConstGroupsAction_DryRun(t *testing.T) {
@@ -247,6 +267,8 @@ func TestConstGroupsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Deps ---
+
 // TestDepsAction_DryRun asserts Deps plans and narrates without executing.
 func TestDepsAction_DryRun(t *testing.T) {
 
@@ -270,6 +292,8 @@ func TestDepsAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Format ---
 
 // TestFormatAction_DryRun asserts Format plans and narrates without executing.
 func TestFormatAction_DryRun(t *testing.T) {
@@ -295,6 +319,8 @@ func TestFormatAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Funcs ---
+
 // TestFuncsAction_DryRun asserts Funcs plans and narrates without executing.
 func TestFuncsAction_DryRun(t *testing.T) {
 
@@ -318,6 +344,8 @@ func TestFuncsAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- GeneratedMark ---
 
 // TestGeneratedMarkAction_DryRun asserts GeneratedMark plans and narrates without executing.
 func TestGeneratedMarkAction_DryRun(t *testing.T) {
@@ -343,6 +371,8 @@ func TestGeneratedMarkAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- LoadSourceFile ---
+
 // TestLoadSourceFileAction_DryRun asserts LoadSourceFile plans and narrates without executing.
 func TestLoadSourceFileAction_DryRun(t *testing.T) {
 
@@ -366,6 +396,8 @@ func TestLoadSourceFileAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Methods ---
 
 // TestMethodsAction_DryRun asserts Methods plans and narrates without executing.
 func TestMethodsAction_DryRun(t *testing.T) {
@@ -391,6 +423,8 @@ func TestMethodsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Metrics ---
+
 // TestMetricsAction_DryRun asserts Metrics plans and narrates without executing.
 func TestMetricsAction_DryRun(t *testing.T) {
 
@@ -414,6 +448,34 @@ func TestMetricsAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Mistakes ---
+
+// TestMistakesAction_DryRun asserts Mistakes plans and narrates without executing.
+func TestMistakesAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.Mistakes)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.Mistakes)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
+// --- RawString ---
 
 // TestRawStringAction_DryRun asserts RawString plans and narrates without executing.
 func TestRawStringAction_DryRun(t *testing.T) {
@@ -439,6 +501,8 @@ func TestRawStringAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Render ---
+
 // TestRenderAction_DryRun asserts Render plans and narrates without executing.
 func TestRenderAction_DryRun(t *testing.T) {
 
@@ -462,6 +526,8 @@ func TestRenderAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- ReturnString ---
 
 // TestReturnStringAction_DryRun asserts ReturnString plans and narrates without executing.
 func TestReturnStringAction_DryRun(t *testing.T) {
@@ -487,6 +553,8 @@ func TestReturnStringAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- ReturnStrings ---
+
 // TestReturnStringsAction_DryRun asserts ReturnStrings plans and narrates without executing.
 func TestReturnStringsAction_DryRun(t *testing.T) {
 
@@ -510,6 +578,8 @@ func TestReturnStringsAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- SortDeclarations ---
 
 // TestSortDeclarationsAction_DryRun asserts SortDeclarations plans and narrates without executing.
 func TestSortDeclarationsAction_DryRun(t *testing.T) {
@@ -535,6 +605,8 @@ func TestSortDeclarationsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Structs ---
+
 // TestStructsAction_DryRun asserts Structs plans and narrates without executing.
 func TestStructsAction_DryRun(t *testing.T) {
 
@@ -559,6 +631,8 @@ func TestStructsAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- TypeDoc ---
+
 // TestTypeDocAction_DryRun asserts TypeDoc plans and narrates without executing.
 func TestTypeDocAction_DryRun(t *testing.T) {
 
@@ -582,6 +656,8 @@ func TestTypeDocAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable goast action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/encryption/gen"
 )
 
-// TestActionNames asserts every announced encryption action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced encryption action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.DecryptSopsFile,
@@ -29,8 +31,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the encryption provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every encryption action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.DecryptSopsFile,
@@ -40,6 +44,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- DecryptSopsFile ---
 
 // TestDecryptSopsFileAction_DryRun asserts DecryptSopsFile plans and narrates without executing.
 func TestDecryptSopsFileAction_DryRun(t *testing.T) {
@@ -65,6 +71,14 @@ func TestDecryptSopsFileAction_DryRun(t *testing.T) {
 	}
 }
 
+// TestDecryptSopsFileAction_CompensableInterface asserts DecryptSopsFile satisfies op.CompensableAction.
+func TestDecryptSopsFileAction_CompensableInterface(t *testing.T) {
+
+	_ = getCompensable(t, provider.DecryptSopsFile)
+}
+
+// --- EncryptFile ---
+
 // TestEncryptFileAction_DryRun asserts EncryptFile plans and narrates without executing.
 func TestEncryptFileAction_DryRun(t *testing.T) {
 
@@ -89,17 +103,13 @@ func TestEncryptFileAction_DryRun(t *testing.T) {
 	}
 }
 
-// TestDecryptSopsFileAction_CompensableInterface asserts DecryptSopsFile satisfies op.CompensableAction.
-func TestDecryptSopsFileAction_CompensableInterface(t *testing.T) {
-
-	_ = getCompensable(t, provider.DecryptSopsFile)
-}
-
 // TestEncryptFileAction_CompensableInterface asserts EncryptFile satisfies op.CompensableAction.
 func TestEncryptFileAction_CompensableInterface(t *testing.T) {
 
 	_ = getCompensable(t, provider.EncryptFile)
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable encryption action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

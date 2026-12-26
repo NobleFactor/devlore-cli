@@ -58,6 +58,93 @@ func announcing(t *testing.T, files map[string]string) ([]string, error) {
 
 // --- findAnnouncingPackages ---
 
+// TestFindAnnouncingPackages_FollowsStartUp proves that a package counts when it can announce itself at a start.
+//
+// Naming a function that announces isn't enough, because Go calls none for it. A listed package that never announces
+// itself can break the build: Go refuses a package that imports the inventory and stands in it.
+func TestFindAnnouncingPackages_FollowsStartUp(t *testing.T) {
+
+	const register = "func register() any { op.AnnounceProvider(nil); return nil }"
+	const kind = "type kind struct{}\n\nfunc (kind) register() { op.AnnounceProvider(nil) }"
+	var want []string
+	files := map[string]string{}
+	for name, c := range map[string]struct {
+		body     string
+		announce bool
+	}{
+		// The package's variables get their values first, then Go runs the package's init functions.
+		"call_in_conversion": {"var _ = any(register())\n\n" + register, true},
+		"call_in_group":      {"var _, _ = 1, register()\n\n" + register, true},
+		"call_in_value":      {"var _ = register()\n\n" + register, true},
+		"call_of_literal":    {"var _ = func() any { op.AnnounceProvider(nil); return nil }()", true},
+		"call_of_two_values": {"var a, b = both()\n\nfunc both() (any, any) { return op.AnnounceProvider, nil }", true},
+		"second_init":        {"func init() {}\n\nfunc init() { register() }\n\n" + register, true},
+
+		// A call can go through any name of the package's own.
+		"through_alias":     {"func init() { other{}.register() }\n\ntype other = kind\n\n" + kind, true},
+		"through_embedded":  {"func init() { elsewhere.Run(outer{}) }\n\ntype outer struct{ kind }\n\n" + kind, true},
+		"through_embedding": {"func init() { outer{}.register() }\n\ntype outer struct{ kind }\n\n" + kind, true},
+		"through_field": {"func init() { all[0].run() }\n\n" +
+			"var all = []struct{ run func() any }{{register}}\n\n" + register, true},
+		"through_functions": {"func init() { first() }\n\nfunc first() { second() }\n\n" +
+			"func second() { register() }\n\n" + register, true},
+		"through_generic": {"func init() { run[kind]() }\n\n" +
+			"func run[T interface{ register() }]() { var t T; t.register() }\n\n" + kind, true},
+		"through_interface": {"func init() { var r interface{ register() } = kind{}; r.register() }\n\n" + kind, true},
+		"through_local":     {"func init() { f := op.AnnounceProvider; f(nil) }", true},
+		"through_locals":    {"func init() { f := op.AnnounceProvider; g := func() { f(nil) }; g() }", true},
+		"through_method":    {"func init() { new(kind).register() }\n\n" + kind, true},
+		"through_result": {"func init() { chosen()(nil) }\n\n" +
+			"func chosen() func(any) { return op.AnnounceProvider }", true},
+		"through_setter": {"var f func(any)\n\nfunc init() { set(); f(nil) }\n\n" +
+			"func set() { f = op.AnnounceProvider }", true},
+		"through_shared_type": {"var one = kind{}\n\nfunc init() { elsewhere.Run(one) }\n\n" + kind, true},
+
+		// Another package may call what it gets.
+		"handed_in_literal": {"func init() { elsewhere.Run(func() { op.AnnounceProvider(nil) }) }", true},
+		"handed_on":         {"func init() { elsewhere.Run(op.AnnounceProvider) }", true},
+		"handed_to_field":   {"func init() { elsewhere.Hook = op.AnnounceProvider }", true},
+
+		// Nothing calls these.
+		"dropped":           {"var _ = op.AnnounceProvider", false},
+		"dropped_beside":    {"func init() { _, n := op.AnnounceProvider, 1; println(n) }", false},
+		"dropped_converted": {"type f func(any)\n\nvar _ = f(op.AnnounceProvider)", false},
+		"dropped_in_group":  {"var _, _ = op.AnnounceProvider, elsewhere.New()", false},
+		"dropped_in_init":   {"func init() { _ = op.AnnounceProvider }", false},
+		"dropped_in_list": {"var _ = append([]any{op.AnnounceProvider}, func() { register() })\n\n" +
+			register, false},
+		"dropped_later":     {"func init() { f := op.AnnounceProvider; _ = f }", false},
+		"dropped_with_type": {"func init() { var _ any = op.AnnounceProvider }", false},
+		"guarded_type":      {"var _ interface{ register() } = (*kind)(nil)\n\n" + kind, false},
+		"unused_function":   {register, false},
+		"unused_local_type": {"func init() { type local struct{ kind } }\n\n" + kind, false},
+		"unused_method":     {"func init() {}\n\n" + kind, false},
+		"unused_variable":   {"var f = op.AnnounceProvider\n\nfunc run() { f(nil) }", false},
+	} {
+		files[name+"/a.go"] = "package sample\n\nimport (\n\t\"example.com/elsewhere\"\n\t\"" + framework +
+			"\"\n)\n\n" + c.body + "\n"
+		if c.announce {
+			want = append(want, name)
+		}
+	}
+
+	// The call and what leads to it can be in two files.
+	files["two_files/a.go"] = "package sample\n\nfunc init() { register() }\n"
+	files["two_files/b.go"] = "package sample\n\nimport \"" + framework + "\"\n\n" + register + "\n"
+	want = append(want, "two_files")
+
+	got, err := announcing(t, files)
+	slices.Sort(want)
+	for _, name := range slices.Concat(got, want) {
+		if slices.Contains(got, name) != slices.Contains(want, name) {
+			t.Errorf("%s: found is %t, want %t", name, slices.Contains(got, name), slices.Contains(want, name))
+		}
+	}
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 // TestFindAnnouncingPackages_KnowsEveryName proves that a package counts by whatever name it calls pkg/op.
 //
 // The names of the functions say nothing by themselves, because a package can use them for something else.
@@ -76,6 +163,7 @@ func TestFindAnnouncingPackages_KnowsEveryName(t *testing.T) {
 		"by_quotes/a.go":   source("`"+framework+"`", announce),
 		"by_variable/a.go": source(quoted, "var announce = (op.AnnounceProvider)\n\nfunc init() { announce(nil) }"),
 		"plain/a.go":       source(quoted, announce),
+		"plain/go.mod/a":   "This folder makes no module.",
 		"plain/b.go":       source(quoted, "func init() { op.AnnounceResource(nil) }"),
 
 		// These don't.
@@ -86,19 +174,24 @@ func TestFindAnnouncingPackages_KnowsEveryName(t *testing.T) {
 			"var _ = T{AnnounceProvider: true}"),
 		"own_function/a.go": source("_ "+quoted, "func AnnounceProvider() {}\n\nfunc init() { AnnounceProvider() }"),
 		"own_method/a.go": source(". "+quoted, "type T struct{}\n\nfunc (T) AnnounceProvider() {}\n\n"+
-			"var _ = T.AnnounceProvider"),
-		"own_variable/a.go":   source(quoted, "func f(op struct{ AnnounceProvider func() }) { op.AnnounceProvider() }"),
-		"plain/.old/a.go":     source(quoted, announce),
-		"plain/_old/a.go":     source(quoted, announce),
-		"plain/testdata/a.go": "package broken {",
+			"func init() { T{}.AnnounceProvider() }"),
+		"own_variable/a.go": source(quoted, "type T struct{ AnnounceProvider func() }\n\n"+
+			"func f(op T) { op.AnnounceProvider() }\n\nfunc init() { f(T{func() {}}) }"),
 
 		// Go builds no package from these, or none that another package can import.
 		"hidden/_a.go":      source(quoted, announce),
+		"module/a.go":       source(quoted, announce),
+		"module/go.mod":     "module example.com/another\n",
+		"plain/.old/a.go":   source(quoted, announce),
+		"plain/_old/a.go":   source(quoted, announce),
 		"program/a.go":      strings.Replace(source(quoted, announce), "package sample", "package main", 1),
 		"tagged/a.go":       "//go:build ignore\n\n" + source(quoted, announce),
 		"tested/a_test.go":  source(quoted, announce),
 		"tool/a.go":         "package sample\n",
 		"tool/generator.go": "//go:build ignore\n\npackage main\n\nimport " + quoted + "\n\n" + announce + "\n",
+
+		"plain/testdata/a.go": "package broken {",
+		"vendor/another/a.go": source(quoted, announce),
 	})
 
 	want := []string{"by_argument", "by_dot", "by_name", "by_quotes", "by_variable", "plain"}
@@ -128,6 +221,7 @@ func TestFindAnnouncingPackages_LeavesOutLostProvider(t *testing.T) {
 		"lost/gen/provider.gen.go":     star + announces,
 		"lost/provider_test.go":        "package lost\n",
 		"lost/tool.go":                 "//go:build ignore\n\npackage main\n",
+		"lost_broken/gen/thing.gen.go": star + "package gen {\n",
 		"lost_wholly/gen/thing.gen.go": star + announces,
 	})
 
@@ -139,16 +233,25 @@ func TestFindAnnouncingPackages_LeavesOutLostProvider(t *testing.T) {
 
 // TestFindAnnouncingPackages_StopsAtUnreadableCode proves that no package gets lost because of an error in its code.
 //
-// The inventory itself may have one, because the program writes that file again.
+// It names each error, also when it has found out about the package before. The inventory itself may have an error,
+// because the program writes that file again.
 func TestFindAnnouncingPackages_StopsAtUnreadableCode(t *testing.T) {
 
-	const broken = "package broken\n\nfunc init( {\n"
-	for name, c := range map[string]struct{ text, want string }{
-		"provider/provider.go":         {broken, ":3:12: "},
-		"provider/gen/provider.gen.go": {broken, ":3:12: "},
-		"provider/gen/resource.gen.go": {"", ":1:1: "},
+	const announces = "package sample\n\nimport \"" + framework + "\"\n\nfunc init() { op.AnnounceProvider(nil) }\n"
+	const broken = "package sample\n\nfunc init( {\n"
+	for name, c := range map[string]struct{ text, beside, want string }{
+		"command/z.go":               {strings.Replace(broken, "sample", "main", 1), "package main\n", ":3:12: "},
+		"provider/gen/empty.gen.go":  {"", announces, ":1:1: "},
+		"provider/gen/marked.gen.go": {gosource.StarMark + "\n\n" + broken, announces, ":5:12: "},
+		"provider/z.go":              {broken, announces, ":3:12: "},
+		"provider/z_windows.go":      {broken, announces, ":3:12: "},
 	} {
-		got, err := announcing(t, map[string]string{name: c.text})
+		beside := filepath.ToSlash(filepath.Dir(name)) + "/a.go"
+		got, err := announcing(t, map[string]string{
+			"provider/provider.go": "package sample\n",
+			beside:                 c.beside,
+			name:                   c.text,
+		})
 		if want := filepath.FromSlash(name) + c.want; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("found %v with the error %v, want an error with %q", got, err, want)
 		}

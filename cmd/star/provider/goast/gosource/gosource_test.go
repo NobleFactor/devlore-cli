@@ -4,6 +4,8 @@
 package gosource
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +33,71 @@ func describe(builds []Build) []string {
 		lines = append(lines, strings.Join(build.Systems, " ")+": package "+build.Name+" of "+strings.Join(names, " "))
 	}
 	return lines
+}
+
+// filesByReader names the files that a Reader finds in folders.
+//
+// Parameters:
+//   - `t`: the test, which ends when the Reader fails.
+//   - `folders`: the folders.
+//
+// Returns:
+//   - `map[string]string`: the names of the files, by a system and a folder. Those without any files aren't in it.
+func filesByReader(t *testing.T, folders []string) map[string]string {
+
+	t.Helper()
+
+	files := map[string]string{}
+	var reader Reader
+	for _, folder := range folders {
+		builds, err := reader.Builds(folder, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, build := range builds {
+			var names []string
+			for _, file := range build.Files {
+				names = append(names, filepath.Base(file))
+			}
+			for _, system := range build.Systems {
+				if len(names) > 0 {
+					files[system+" "+folder] = strings.Join(names, " ")
+				}
+			}
+		}
+	}
+	return files
+}
+
+// filesOfGo names the files that the go command compiles for the packages of a module.
+//
+// Parameters:
+//   - `t`: the test, which ends when the command fails.
+//   - `root`: the module's folder.
+//
+// Returns:
+//   - `map[string]string`: the names of the files, as filesByReader has them.
+//   - `[]string`: the packages' folders.
+func filesOfGo(t *testing.T, root string) (files map[string]string, folders []string) {
+
+	t.Helper()
+
+	files = map[string]string{}
+	seen := map[string]bool{}
+	for _, system := range systems {
+		found, err := List(root, system, "-e", "-find", "-f", `{{.Dir}};{{join .GoFiles " "}}`, "./...")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(string(found)) {
+			folder, names, _ := strings.Cut(strings.TrimSpace(line), ";")
+			seen[folder] = true
+			if names != "" {
+				files[system+" "+folder] = names
+			}
+		}
+	}
+	return files, slices.Sorted(maps.Keys(seen))
 }
 
 // writeFolder writes files into a folder of their own.
@@ -62,10 +129,43 @@ func writeFolder(t *testing.T, files map[string]string) string {
 
 // --- Builds ---
 
+// TestBuilds_AgreesWithGo proves that Builds finds the files that the go command compiles, on every system.
+//
+// It compares the two for each package of this repository, and for one whose files name the tags that Go sets by
+// itself. Those depend on the environment, as the build does.
+func TestBuilds_AgreesWithGo(t *testing.T) {
+
+	tagged := map[string]string{"go.mod": "module example.com/tagged\n\ngo 1.27\n", "sample.go": "package sample\n"}
+	for i, constraint := range []string{
+		"!amd64 || amd64.v1", "amd64.v3", "arm64.v8.0", "arm64.v9.0", "goexperiment.dwarf5", "!goexperiment.dwarf5",
+		"gc", "gccgo", "go1.27", "go1.99", "integration", "!unix",
+	} {
+		tagged[fmt.Sprintf("tag%02d.go", i)] = "//go:build " + constraint + "\n\npackage sample\n"
+	}
+	module := writeFolder(t, tagged)
+
+	compare := func(root string) {
+		want, folders := filesOfGo(t, root)
+		if got := filesByReader(t, folders); !maps.Equal(got, want) || len(want) == 0 {
+			for key := range want {
+				if got[key] != want[key] {
+					t.Errorf("for %s, found %q, want %q", key, got[key], want[key])
+				}
+			}
+			t.Errorf("in %s, found the files of %d packages, want those of %d", root, len(got), len(want))
+		}
+	}
+	compare(filepath.Join("..", "..", "..", "..", ".."))
+	compare(module)
+	t.Setenv("GOAMD64", "v3")
+	t.Setenv("GOFLAGS", "-tags=integration")
+	compare(module)
+}
+
 // TestBuilds_HasOneForEachSetOfFiles proves that systems share a build only when Go compiles the same files for them.
 func TestBuilds_HasOneForEachSetOfFiles(t *testing.T) {
 
-	builds, err := Builds(writeFolder(t, map[string]string{
+	builds, err := new(Reader).Builds(writeFolder(t, map[string]string{
 		"all.go":            "package sample\n",
 		"fast_arm64.go":     "package sample\n",
 		"names_unix.go":     "//go:build unix\n\npackage sample\n",
@@ -83,6 +183,21 @@ func TestBuilds_HasOneForEachSetOfFiles(t *testing.T) {
 	}
 	if got := describe(builds); err != nil || !slices.Equal(got, want) {
 		t.Errorf("found\n%s\nwith the error %v, want\n%s", strings.Join(got, "\n"), err, strings.Join(want, "\n"))
+	}
+}
+
+// TestBuilds_AsksGoOnlyForTags proves that a package whose files name no tags needs no go command.
+func TestBuilds_AsksGoOnlyForTags(t *testing.T) {
+
+	plain := writeFolder(t, map[string]string{"sample.go": "package sample\n"})
+	tagged := writeFolder(t, map[string]string{"sample.go": "//go:build !ignore\n\npackage sample\n"})
+	t.Setenv("PATH", "")
+
+	if builds, err := new(Reader).Builds(plain, nil); err != nil || len(builds) != 1 {
+		t.Errorf("without a go command, found %q with the error %v, want one build", describe(builds), err)
+	}
+	if builds, err := new(Reader).Builds(tagged, nil); err == nil || !strings.Contains(err.Error(), `"go"`) {
+		t.Errorf("without a go command, found %q with the error %v, want one about go", describe(builds), err)
 	}
 }
 
@@ -106,13 +221,13 @@ func TestBuilds_LeavesOutWhatGoLeavesOut(t *testing.T) {
 	})
 	leaveOut := func(name string) bool { return name == "without_name.go" }
 
-	builds, err := Builds(folder, leaveOut)
+	builds, err := new(Reader).Builds(folder, leaveOut)
 	want := []string{strings.Join(systems, " ") + ": package sample of sample.go"}
 	if got := describe(builds); err != nil || !slices.Equal(got, want) {
 		t.Errorf("found %q with the error %v, want %q", got, err, want)
 	}
 
-	builds, err = Builds(folder, func(name string) bool { return leaveOut(name) || name == "sample.go" })
+	builds, err = new(Reader).Builds(folder, func(name string) bool { return leaveOut(name) || name == "sample.go" })
 	want = []string{strings.Join(systems, " ") + ": package sample of "}
 	if got := describe(builds); err != nil || !slices.Equal(got, want) {
 		t.Errorf("without its only file, found %q with the error %v, want %q", got, err, want)
@@ -133,13 +248,13 @@ func TestBuilds_RefusesUnclearPackage(t *testing.T) {
 		"program beside": {map[string]string{"sample.go": "package sample\n", "tool.go": "package main\n"}, "tool.go"},
 		"on Windows":     {map[string]string{"a_windows.go": "package a\n", "b.go": "package b\n"}, "a_windows.go"},
 	} {
-		builds, err := Builds(writeFolder(t, c.files), nil)
+		builds, err := new(Reader).Builds(writeFolder(t, c.files), nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: found %q with the error %v, want an error about %s", name, describe(builds), err, c.want)
 		}
 	}
 
-	if builds, err := Builds(filepath.Join(t.TempDir(), "missing"), nil); err == nil {
+	if builds, err := new(Reader).Builds(filepath.Join(t.TempDir(), "missing"), nil); err == nil {
 		t.Errorf("in a folder that isn't there, found %q without an error", describe(builds))
 	}
 }
@@ -158,6 +273,17 @@ func TestCompilesEverywhere_KnowsEndings(t *testing.T) {
 		if got := CompilesEverywhere(name); got != want {
 			t.Errorf("for %s, the answer is %t, want %t", name, got, want)
 		}
+	}
+}
+
+// --- List ---
+
+// TestList_SaysWhyGoFailed proves that an error has the words of the go command.
+func TestList_SaysWhyGoFailed(t *testing.T) {
+
+	folder := writeFolder(t, map[string]string{"go.mod": "module\n"})
+	if found, err := List(folder, "linux/arm64", "."); err == nil || !strings.Contains(err.Error(), "go.mod:1") {
+		t.Errorf("found %q with the error %v, want an error with its place in go.mod", found, err)
 	}
 }
 

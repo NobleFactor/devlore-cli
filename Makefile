@@ -379,6 +379,18 @@ LOST := $(if $(LOOSE_FILES),$(patsubst %/gen,%,$(patsubst %/,%,$(dir $(shell $(b
 PROVIDERS := $(filter-out $(P)/elevator,$(sort $(DECLARED) $(LOST)))
 NO_PROVIDERS := $(filter-out $(PROVIDERS),$(FOLDERS))
 
+# star leaves an empty file when somebody stops it while it writes one. Go compiles no package that has such a file, and
+# star is built from these packages. So make deletes the file first, and then star writes it if the provider needs it.
+# On Windows, where star wouldn't, the inventory stops and names the file.
+STAR_FILES := $(foreach folder,$(FOLDERS),$(wildcard $(folder)/action_names.gen.go $(folder)/gen/*.gen.go \
+	$(folder)/gen/*.gen_test.go))
+EMPTY_FILES := $(if $(filter windows,$(HOST_GOOS)),,$(shell for file in $(STAR_FILES); do \
+	[[ -s "$$file" ]] || echo "$$file"; done))
+.PHONY: $(EMPTY_FILES)
+$(EMPTY_FILES):
+	rm $@
+	echo "Deleted $@, because it was empty."
+
 # What decides a provider's code: its Go files, those that star generates included, and its folders, whose time shows
 # that a file is gone. star's own part is its generator, with goast, which reads the Go code for it, and the engine's
 # rule for names. star as a whole isn't here, because it holds every provider: any edit would generate all the code
@@ -420,14 +432,14 @@ $(PROVIDERS): %: build/generated/% ## pkg/op/provider/<name>, cmd/star/provider/
 # with the slash that a shell completes means the same as one without.
 SLASHED := $(addsuffix /,$(PROVIDERS) $(NO_PROVIDERS))
 .PHONY: $(NO_PROVIDERS) $(SLASHED)
-$(NO_PROVIDERS):
+$(NO_PROVIDERS): $(EMPTY_FILES)
 	echo "ERROR: star can't generate the code of $@: $(if $(filter $(P)/elevator,$@),its \
 	compensation takes no activation record,it has no provider.go and no resource.go)." >&2
 	exit 1
 
 $(SLASHED): %/: %
 
-inventory: ## Generate inventory files from op.Announce* call sites
+inventory: $(EMPTY_FILES) ## Generate inventory files from op.Announce* call sites
 	$(HOST_GO) run ./cmd/devlore-inventory pkg/op/inventory/inventory.gen.go $(MODULE) pkg/op
 	$(HOST_GO) run ./cmd/devlore-inventory cmd/star/inventory/inventory.gen.go $(MODULE) cmd/star
 

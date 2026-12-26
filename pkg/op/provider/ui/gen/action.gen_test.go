@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/ui/gen"
 )
 
-// TestActionNames asserts every announced ui action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced ui action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Error,
@@ -33,8 +35,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the ui provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every ui action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Error,
@@ -48,6 +52,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Error ---
 
 // TestErrorAction_DryRun asserts Error plans and narrates without executing.
 func TestErrorAction_DryRun(t *testing.T) {
@@ -73,6 +79,8 @@ func TestErrorAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Fail ---
+
 // TestFailAction_DryRun asserts Fail plans and narrates without executing.
 func TestFailAction_DryRun(t *testing.T) {
 
@@ -96,6 +104,8 @@ func TestFailAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Note ---
 
 // TestNoteAction_DryRun asserts Note plans and narrates without executing.
 func TestNoteAction_DryRun(t *testing.T) {
@@ -121,6 +131,8 @@ func TestNoteAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Print ---
+
 // TestPrintAction_DryRun asserts Print plans and narrates without executing.
 func TestPrintAction_DryRun(t *testing.T) {
 
@@ -144,6 +156,8 @@ func TestPrintAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Succeed ---
 
 // TestSucceedAction_DryRun asserts Succeed plans and narrates without executing.
 func TestSucceedAction_DryRun(t *testing.T) {
@@ -169,6 +183,8 @@ func TestSucceedAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Warn ---
+
 // TestWarnAction_DryRun asserts Warn plans and narrates without executing.
 func TestWarnAction_DryRun(t *testing.T) {
 
@@ -192,6 +208,8 @@ func TestWarnAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable ui action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

@@ -13,6 +13,24 @@ import (
 	"testing"
 )
 
+// samplePackages has the packages of the module example.com that a test's package can import.
+//
+// Go tells them from the paths alone neither by their names nor by what they declare.
+var samplePackages = map[string]string{
+	"context/context.go": "package context\n\ntype Context interface{ Value() string }\n",
+	"formatwire/value.go": "package payload\n\nimport \"example.com/missing\"\n\ntype Value struct{}\n\n" +
+		"func Local() { missing.Call() }\n",
+	"go-graph/v2/node.go": "package graph\n\ntype Node struct{}\n",
+	"module/pkg/op/op.go": "package op\n\ntype ActivationRecord struct{}\n\ntype ProviderBase struct{}\n\n" +
+		"type Resource interface{ resourceBase() }\n\ntype ResourceBase struct{}\n\n" +
+		"func (r *ResourceBase) resourceBase() {}\n",
+	"names/names.go": "package names\n\nimport \"context\"\n\ntype Ctx = context.Context\n\n" +
+		"type Session struct{ Ctx }\n\ntype View[T any] = []*T\n",
+	"starlark/value.go": "package starlark\n\ntype Function struct{}\n\ntype Value interface{ String() string }\n\n" +
+		"type Callable interface {\n\tValue\n\tName() string\n}\n\ntype Number interface{ ~int | float64 }\n",
+	"yaml.v3/node.go": "package yaml\n\ntype Node struct{}\n",
+}
+
 // region HELPER FUNCTIONS
 
 // buildOf writes a package, and reads its only build.
@@ -112,21 +130,26 @@ func describeTypes(declared []DeclarationResult) []string {
 	return lines
 }
 
-// writePackage writes files into a folder of their own.
+// writePackage writes the package example.com/sample, and the samplePackages beside it.
 //
 // Parameters:
 //   - `t`: the test, which ends when a file can't be written.
-//   - `files`: the text of each file, by its path in the folder.
+//   - `files`: the text of each file, by its path in the package's folder.
 //
 // Returns:
-//   - `string`: the folder.
+//   - `string`: the package's folder.
 func writePackage(t *testing.T, files map[string]string) string {
 
 	t.Helper()
 
-	folder := t.TempDir()
+	module := t.TempDir()
+	texts := maps.Clone(samplePackages)
+	texts["go.mod"] = "module example.com\n\ngo 1.27\n"
 	for name, text := range files {
-		path := filepath.Join(folder, filepath.FromSlash(name))
+		texts["sample/"+name] = text
+	}
+	for name, text := range texts {
+		path := filepath.Join(module, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +157,7 @@ func writePackage(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	return folder
+	return filepath.Join(module, "sample")
 }
 
 // endregion
@@ -148,7 +171,7 @@ func TestBuilds_DescribesEachFunction(t *testing.T) {
 
 	build := buildOf(t, map[string]string{"sample.go": `package sample
 
-import "go.starlark.net/starlark"
+import "example.com/starlark"
 
 // Read has a comment.
 //
@@ -168,14 +191,17 @@ type Any = interface{ Text | *starlark.Function }
 type V = string
 
 func Generic[K comparable, V Any | int, W interface { Text; String() string }](key K, value map[K]V) W { panic("") }
+
+func Constrained[A any, B starlark.Callable, C starlark.Number, D interface{ starlark.Value; Text }]() {}
 `})
 
 	want := []string{
 		"Read(a string, b string, _ int, more ...[]bool) int, int, error",
 		"Nothing() ",
 		"unnamed( string,  ...[]int) *int, error",
-		"Generic[K comparable, V ~string|~[]byte|*go.starlark.net/starlark.Function|int, W ~string|~[]byte]" +
+		"Generic[K comparable, V ~string|~[]byte|*example.com/starlark.Function|int, W ~string|~[]byte]" +
 			"(key K, value map[K]V) W",
+		"Constrained[A any, B example.com/starlark.Callable, C ~int|float64, D ~string|~[]byte]() ",
 	}
 	if got := describeFunctions(build.Functions); !slices.Equal(got, want) {
 		t.Errorf("the functions are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -221,6 +247,8 @@ type (
 	K = string
 
 	_ struct{ framework.ProviderBase }
+
+	Another Provider
 )
 
 func local() { type hidden struct{} }
@@ -235,9 +263,13 @@ func local() { type hidden struct{} }
 		"Pair[K comparable, V int|string] embeds Map[K, V]",
 		"Map[K comparable, V any]",
 		"K = string",
+		"Another embeds example.com/module/pkg/op.ProviderBase embeds *example.com/module/pkg/op.ProviderBase",
 	}
 	if got := describeTypes(build.Types); !slices.Equal(got, want) {
 		t.Errorf("the types are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if want := "example.com/sample"; build.ImportPath != want {
+		t.Errorf("the import path is %q, want %q", build.ImportPath, want)
 	}
 
 	var docs []string
@@ -259,7 +291,7 @@ func TestBuilds_FindsMethodsOfEachType(t *testing.T) {
 
 	build := buildOf(t, map[string]string{
 		"aliases.go": "package sample\n\ntype (\n\tFirst = Second\n\tSecond = (Provider)\n\tThird = *Provider\n)\n",
-		"more.go":    "package sample\n\nfunc (p *Provider) FromAnotherFile() {}\n",
+		"more.go":    "package sample\n\n// FromAnotherFile has a comment.\nfunc (p *Provider) FromAnotherFile() {}\n",
 		"sample.go": `package sample
 
 type Provider struct{}
@@ -292,7 +324,10 @@ func (v View[K, V]) Map[W any](change func(V) W) *View[K, W] { return nil }
 		"View[K comparable, V any] .Get .Map", "Key = string",
 	}
 	if got := describeTypes(build.Types); !slices.Equal(got, want) {
-		t.Errorf("the types are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("the types are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := build.Types[3].Methods[0].Doc, "FromAnotherFile has a comment."; got != want {
+		t.Errorf("the first method has the comment %q, want %q", got, want)
 	}
 
 	want = []string{"Get(key Key) View[Key, string], error", "Map[W any](change func(V) W) *View[K, W]"}
@@ -304,31 +339,51 @@ func (v View[K, V]) Map[W any](change func(V) W) *View[K, W] { return nil }
 	}
 }
 
-// TestBuilds_NamesEachValue proves that Builds names the package's variables and constants, but none of a function's.
-func TestBuilds_NamesEachValue(t *testing.T) {
+// TestBuilds_NeedsOnlyDeclarations proves that what isn't there yet stops star only where a declaration needs it.
+//
+// Another provider's generated package can be missing, and so can the names of the actions in a file that star leaves
+// out, because star is about to write it.
+func TestBuilds_NeedsOnlyDeclarations(t *testing.T) {
 
-	build := buildOf(t, map[string]string{
-		"more.go": "package sample\n\nconst (\n\tFirst, second = iota, \"\"\n\tThird, _\n)\n",
-		"sample.go": `package sample
+	const source = `package sample
 
-var Table = map[string]int{}
+import (
+	"context"
+	"fmt"
 
-var (
-	left, Right int
-	err         error
+	_ "example.com/another/gen"
+	missing "example.com/missing"
+	"example.com/nameless"
 )
 
-func Local() int {
-	const inner = 1
-	var other = 2
-	return inner + other
-}
-`,
-	})
+var actions = []string{Greet}
 
-	want := []string{"First", "second", "Third", "_", "Table", "left", "Right", "err"}
-	if !slices.Equal(build.Values, want) {
-		t.Errorf("the values are %q, want %q", build.Values, want)
+const length = len(Greet)
+
+func Read(ctx context.Context) error { return fmt.Errorf("%v%v", missing.Call(), nameless.Call()) }
+`
+	provider := newTestProvider()
+	builds, err := provider.Builds(writePackage(t, map[string]string{"sample.go": source}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := describeFunctions(builds[0].Functions), "Read(ctx context.Context) error"; len(got) != 1 ||
+		got[0] != want {
+		t.Errorf("the functions are %q, want %q", got, want)
+	}
+
+	for spelling, want := range map[string]string{
+		"missing.Name": "could not import example.com/missing " +
+			"(no required module provides package example.com/missing",
+		"nameless.Name":                  "could not import example.com/nameless (",
+		"[len(actions)]int, other Other": "undefined: Other",
+	} {
+		folder := writePackage(t, map[string]string{
+			"sample.go": strings.Replace(source, "ctx context.Context", "name "+spelling, 1),
+		})
+		if builds, err := provider.Builds(folder, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("with %s, the builds are %+v with the error %v, want one with %q", spelling, builds, err, want)
+		}
 	}
 }
 
@@ -402,41 +457,49 @@ func TestBuilds_RefusesMistake(t *testing.T) {
 		},
 		"two types with one name": {
 			map[string]string{"a.go": sample + "type Size int\n", "b.go": sample + "type Size string\n"},
-			"b.go:3:6: Size is declared twice, the first time at ",
+			"b.go:3:6: Size redeclared in this block",
+		},
+		"type of itself": {
+			map[string]string{"sample.go": sample + "type Size struct{ inner Size }\n"},
+			"sample.go:3:6: invalid recursive type: Size refers to itself",
 		},
 		"method of no type": {
 			map[string]string{"sample.go": sample + "func (p *Provider) Read() {}\n"},
-			"sample.go:3:1: Read is a method of *Provider, which the package doesn't declare",
+			"sample.go:3:10: undefined: Provider",
 		},
 		"method of another package's type": {
 			map[string]string{
 				"sample.go": sample + "import \"os\"\n\ntype File = os.File\n\nfunc (f *File) Read() {}\n",
 			},
-			"sample.go:7:1: Read is a method of *os.File, which the package doesn't declare",
+			"sample.go:7:10: cannot define new methods on non-local type ",
 		},
 		"two programs": {
 			map[string]string{"sample.go": sample, "tool.go": "package main\n"},
 			"found packages sample (sample.go) and main",
 		},
+		"two mistakes": {
+			map[string]string{"sample.go": sample + "func Read(ctx context.Context) {}\n\nvar name Name\n"},
+			"sample.go:5:10: undefined: Name",
+		},
 		"unknown import": {
 			map[string]string{
 				"sample.go": sample + "import \"example.com/ctx\"\n\nfunc Read(ctx context.Context) {}\n",
 			},
-			"sample.go:5:15: no import is called context",
+			"sample.go:5:15: undefined: context",
 		},
 		"two imports with one name": {
 			map[string]string{
-				"sample.go": sample + "import (\n\t\"example.com/go-context\"\n\t\"context\"\n)\n\n" +
+				"sample.go": sample + "import (\n\t\"context\"\n\t\"example.com/context\"\n)\n\n" +
 					"func Read(ctx context.Context) {}\n",
 			},
-			"sample.go:8:15: context can be example.com/go-context or context",
+			"sample.go:5:2: context redeclared in this block",
 		},
 		"two imports with a dot": {
 			map[string]string{
 				"sample.go": sample + "import (\n\t. \"context\"\n\t. \"example.com/context\"\n)\n\n" +
 					"func Read(ctx Context) {}\n",
 			},
-			"sample.go:8:15: Context can be from context or example.com/context",
+			"Context redeclared in this block",
 		},
 	} {
 		builds, err := newTestProvider().Builds(writePackage(t, c.files), nil)
@@ -491,6 +554,11 @@ func TestBuilds_ResolvesWhatSpellingHides(t *testing.T) {
 			want: "example.com/yaml.v3.Node", parts: []string{"example.com/yaml.v3.Node"},
 		},
 		{
+			name: "package that isn't called like its folder", imports: `"example.com/formatwire"`,
+			spelling: "payload.Value",
+			want:     "example.com/formatwire.Value", parts: []string{"example.com/formatwire.Value"},
+		},
+		{
 			name: "pointer", imports: `framework "` + op + `"`, spelling: "*framework.ActivationRecord",
 			want: "*" + op + ".ActivationRecord", parts: []string{op + ".ActivationRecord"},
 		},
@@ -507,6 +575,18 @@ func TestBuilds_ResolvesWhatSpellingHides(t *testing.T) {
 			name: "alias over two lines", imports: `"context"`,
 			declared: "type (\n\tCtx =\n\t\t(context.Context) // in parentheses\n)",
 			spelling: "Ctx", want: "context.Context", parts: []string{"context.Context"},
+		},
+		{
+			name: "alias in another package", imports: `"example.com/names"`, spelling: "[]names.Ctx",
+			want: "[]context.Context", parts: []string{"context.Context"},
+		},
+		{
+			name: "generic alias in another package", imports: `"example.com/names"`, spelling: "names.View[names.Ctx]",
+			want: "[]*context.Context", parts: []string{"context.Context"},
+		},
+		{
+			name: "struct in another package", imports: `"example.com/names"`, spelling: "names.Session",
+			want: "example.com/names.Session", parts: []string{"example.com/names.Session", "context.Context"},
 		},
 		{
 			name: "declaration in a comment", imports: `"context"`,
@@ -579,6 +659,10 @@ func TestBuilds_ResolvesWhatSpellingHides(t *testing.T) {
 			want: "[]unknown", parts: []string{"unknown", "string"},
 		},
 		{
+			name: "type that hides Go's own", imports: `"context"`, declared: "type string = context.Context",
+			spelling: "[]string", want: "[]context.Context", parts: []string{"context.Context"},
+		},
+		{
 			name: "generic type", imports: `"context"`, declared: "type Pair[A, B any] struct{}",
 			spelling: "Pair[string, context.Context]",
 			want:     "Pair[string, context.Context]", parts: []string{"Pair", "string", "context.Context"},
@@ -598,6 +682,7 @@ func TestBuilds_ResolvesWhatSpellingHides(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 
+			t.Parallel()
 			files := map[string]string{"sample.go": "package sample\n\nimport (\n" + c.imports + "\n)\n\n" +
 				c.declared + "\n\nfunc Read(value " + c.spelling + ") {}\n"}
 			maps.Copy(files, c.others)
@@ -649,5 +734,119 @@ func Read2Files(string) {}
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the names are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// --- Mistakes ---
+
+// TestMistakes_FindsWhatGoRefuses proves that generated code is checked with everything that Go compiles with it.
+//
+// Only the mistakes in the generated files count. The files by hand have others, which are for Go's compiler to report.
+func TestMistakes_FindsWhatGoRefuses(t *testing.T) {
+
+	folder := writePackage(t, map[string]string{
+		"gen/by_hand.go": "package sample\n\nimport \"example.com/missing\"\n\nvar left = missing.Value\n",
+		"gen/old.gen.go": "package sample\n\nvar broken = undefined\n",
+		"sample.go": `package sample
+
+import "example.com/module/pkg/op"
+
+type Token interface {
+	op.Resource
+	sealed()
+}
+
+type token struct{ op.ResourceBase }
+
+func (t *token) sealed() {}
+
+func DiscoverAny() (op.Resource, error) { return nil, nil }
+
+func DiscoverText() (string, error) { return "", nil }
+
+func DiscoverToken() (Token, error) { return nil, nil }
+
+var wrong int = "hello"
+
+func local() { undefined() }
+`,
+		"sample_unix.go":    "//go:build unix\n\npackage sample\n\nfunc OnlyUnix() {}\n",
+		"sample_windows.go": "package sample\n\nconst Greet = 1\n",
+	})
+	const wrapper = `package sample
+
+import (
+	"example.com/module/pkg/op"
+	provider "example.com/sample"
+)
+
+func find() (op.Resource, error) { return provider.Call() }
+`
+	const test = `package sample_test
+
+import (
+	"testing"
+
+	provider "example.com/sample"
+	_ "example.com/sample/gen"
+)
+
+func TestCall(t *testing.T) {
+	found := provider.Call
+	t.Log(found)
+}
+`
+
+	for _, c := range []struct{ name, file, text, call, want string }{
+		{"the package's own interface", "gen/token.gen.go", wrapper, "DiscoverToken()", ""},
+		{"a broader interface", "gen/token.gen.go", wrapper, "DiscoverAny()", ""},
+		{"a type that is no resource", "gen/token.gen.go", wrapper, "DiscoverText()",
+			"string does not implement op.Resource (missing method resourceBase)"},
+		{"a function that isn't there", "gen/token.gen.go", wrapper, "DiscoverLink()",
+			"undefined: provider.DiscoverLink"},
+		{"a function that Windows lacks", "gen/token.gen.go", wrapper + "\nvar _ = provider.OnlyUnix\n",
+			"DiscoverAny()", "undefined: provider.OnlyUnix"},
+		{"a name of a file by hand", "gen/token.gen.go", "package sample\n\nvar left = 1\n", "",
+			"left redeclared in this block"},
+		{"another package's name", "gen/token.gen.go", "package gen\n", "", "package gen; expected package sample"},
+		{"a name that is taken on Windows", "names.gen.go", "package sample\n\nconst Greet = 2\n", "",
+			"Greet redeclared in this block"},
+		{"a test with another generated name", "gen/token.gen_test.go", test, "Hello", ""},
+		{"a test with a mistake", "gen/token.gen_test.go", test, "DiscoverText()", "returns 2 values"},
+	} {
+		files := map[string]string{"names.gen.go": "package sample\n\nconst Hello = 1\n"}
+		files[c.file] = strings.Replace(c.text, "Call()", c.call, 1)
+		if strings.HasSuffix(c.file, "_test.go") {
+			files[c.file] = strings.Replace(c.text, "provider.Call", "provider."+c.call, 1)
+		}
+		mistakes, err := newTestProvider().Mistakes(folder, files, []string{"gen/old.gen.go"})
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		place := filepath.Join(folder, c.file) + ":"
+		if found := strings.Join(mistakes, "\n"); c.want == "" && found != "" || c.want != "" &&
+			(len(mistakes) != 1 || !strings.HasPrefix(found, place) || !strings.Contains(found, c.want)) {
+			t.Errorf("%s: the mistakes are\n%s\nwant one in %s with %q, or none for none", c.name, found, place, c.want)
+		}
+	}
+}
+
+// TestMistakes_StopsAtUnreadableCode proves that a check without all files finds no code without mistakes.
+func TestMistakes_StopsAtUnreadableCode(t *testing.T) {
+
+	const sample = "package sample\n"
+	for name, c := range map[string]struct{ byHand, generated map[string]string }{
+		"file by hand":        {map[string]string{"sample.go": sample + "var ("}, nil},
+		"file by hand in gen": {map[string]string{"sample.go": sample, "gen/by_hand.go": sample + "var ("}, nil},
+		"generated file":      {map[string]string{"sample.go": sample}, map[string]string{"gen/a.gen.go": "package"}},
+		"header by hand":      {map[string]string{"sample.go": sample, "gen/by_hand.go": "var"}, nil},
+	} {
+		if mistakes, err := newTestProvider().Mistakes(writePackage(t, c.byHand), c.generated, nil); err == nil {
+			t.Errorf("%s: Mistakes returned %q, want an error", name, mistakes)
+		}
+	}
+	if mistakes, err := newTestProvider().Mistakes(filepath.Join(t.TempDir(), "missing"), nil, nil); err == nil {
+		t.Errorf("a missing folder has the mistakes %q, want an error", mistakes)
 	}
 }

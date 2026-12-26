@@ -14,8 +14,10 @@ import (
 	_ "github.com/NobleFactor/devlore-cli/pkg/op/provider/platform/gen"
 )
 
-// TestActionNames asserts every announced platform action name is a registered constant.
-func TestActionNames(t *testing.T) {
+// --- ActionNames ---
+
+// TestActionNames_AreRegistered asserts every announced platform action name is a registered constant.
+func TestActionNames_AreRegistered(t *testing.T) {
 
 	names := []op.ActionName{
 		provider.Arch,
@@ -32,8 +34,10 @@ func TestActionNames(t *testing.T) {
 	}
 }
 
-// TestRegister asserts registering the platform provider announces exactly its expected actions.
-func TestRegister(t *testing.T) {
+// --- Register ---
+
+// TestRegister_AnnouncesEveryAction asserts the registry has every platform action.
+func TestRegister_AnnouncesEveryAction(t *testing.T) {
 
 	expected := []op.ActionName{
 		provider.Arch,
@@ -46,6 +50,8 @@ func TestRegister(t *testing.T) {
 		_ = getAction(t, name)
 	}
 }
+
+// --- Arch ---
 
 // TestArchAction_DryRun asserts Arch plans and narrates without executing.
 func TestArchAction_DryRun(t *testing.T) {
@@ -71,6 +77,8 @@ func TestArchAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Distro ---
+
 // TestDistroAction_DryRun asserts Distro plans and narrates without executing.
 func TestDistroAction_DryRun(t *testing.T) {
 
@@ -94,6 +102,8 @@ func TestDistroAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- Hostname ---
 
 // TestHostnameAction_DryRun asserts Hostname plans and narrates without executing.
 func TestHostnameAction_DryRun(t *testing.T) {
@@ -119,6 +129,8 @@ func TestHostnameAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- OS ---
+
 // TestOSAction_DryRun asserts OS plans and narrates without executing.
 func TestOSAction_DryRun(t *testing.T) {
 
@@ -143,6 +155,8 @@ func TestOSAction_DryRun(t *testing.T) {
 	}
 }
 
+// --- Version ---
+
 // TestVersionAction_DryRun asserts Version plans and narrates without executing.
 func TestVersionAction_DryRun(t *testing.T) {
 
@@ -166,6 +180,8 @@ func TestVersionAction_DryRun(t *testing.T) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
+
+// --- CompensableActions ---
 
 // TestCompensableActions_UndoNil asserts every compensable platform action tolerates a nil undo.
 func TestCompensableActions_UndoNil(t *testing.T) {

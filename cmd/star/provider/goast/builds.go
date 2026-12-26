@@ -4,17 +4,26 @@
 package goast
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
+	"io/fs"
+	"maps"
+	"path"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/NobleFactor/devlore-cli/cmd/star/provider/goast/gosource"
 	"github.com/NobleFactor/devlore-cli/pkg/op"
 )
+
+// generatedFolder is the folder in a provider's one that holds the package with the generated code.
+const generatedFolder = "gen"
 
 // region EXPORTED METHODS
 
@@ -24,29 +33,30 @@ import (
 
 // Builds reads what a package declares, once for each set of files that Go compiles for a system of the products.
 //
-// Each type is the one that its spelling stands for. A file can import a package by another name, and a package can
-// give a type an alias, so two files can spell one type in two ways, and two types in the same way.
+// Go's own type checker tells which type each spelling stands for. A file can import a package by another name, and a
+// package can give a type an alias, so two files can spell one type in two ways, and two types in the same way.
 //
 // +devlore:defaults leaveOut=
 //
 // Parameters:
-//   - `path`: the package's folder. The folders in it hold other packages.
+//   - `folder`: the package's folder. The folders in it hold other packages.
 //   - `leaveOut`: the names of files to read the package without (default: none).
 //
 // Returns:
 //   - `[]BuildResult`: the builds. Most packages have the same files on every system, and one build.
-//   - `error`: what [gosource.Builds] fails with, a syntax error in a file that Go compiles, a type that is declared
-//     twice or that can't be resolved, or a method of a type that the package doesn't declare.
-func (p *Provider) Builds(path string, leaveOut []string) ([]BuildResult, error) {
+//   - `error`: what [gosource.Reader.Builds] fails with, or the mistakes that Go finds in the declarations. One in the
+//     value of a variable or a constant isn't among them, because it can be about a file that was left out.
+func (p *Provider) Builds(folder string, leaveOut []string) ([]BuildResult, error) {
 
-	builds, err := gosource.Builds(path, func(name string) bool { return slices.Contains(leaveOut, name) })
+	var reader gosource.Reader
+	builds, err := reader.Builds(folder, func(name string) bool { return slices.Contains(leaveOut, name) })
 	if err != nil {
 		return nil, fmt.Errorf("goast.builds: %w", err)
 	}
 
 	results := make([]BuildResult, 0, len(builds))
 	for _, build := range builds {
-		result, err := p.readBuild(build)
+		result, err := readBuild(folder, build)
 		if err != nil && len(builds) > 1 {
 			err = fmt.Errorf("for %s: %w", strings.Join(build.Systems, ", "), err)
 		}
@@ -56,6 +66,55 @@ func (p *Provider) Builds(path string, leaveOut []string) ([]BuildResult, error)
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+// Mistakes lets Go's type checker read generated files with the files by hand, and lists what Go wouldn't compile.
+//
+// +devlore:defaults leaveOut=
+//
+// Parameters:
+//   - `folder`: the folder of the package that the files are generated for.
+//   - `files`: the text of each generated file, by its path in the folder. A file can be in the package itself, in the
+//     package in the folder gen, or in the tests of that one.
+//   - `leaveOut`: the paths in the folder of files to act without (default: none).
+//
+// Returns:
+//   - `[]string`: the mistakes in the generated files, each with its place, or none.
+//   - `error`: a file that can't be read, or a syntax error in one.
+func (p *Provider) Mistakes(folder string, files map[string]string, leaveOut []string) ([]string, error) {
+
+	var reader gosource.Reader
+	byHand := map[string][]string{} // by system
+	for _, below := range []string{"", generatedFolder} {
+		builds, err := reader.Builds(filepath.Join(folder, below), func(name string) bool {
+			return slices.Contains(leaveOut, path.Join(below, name))
+		})
+		if err != nil && (below == "" || !errors.Is(err, fs.ErrNotExist)) {
+			return nil, fmt.Errorf("goast.mistakes: %w", err)
+		}
+		for _, build := range builds {
+			for _, system := range build.Systems {
+				byHand[system] = append(byHand[system], build.Files...)
+			}
+		}
+	}
+
+	checked := map[string]bool{}
+	for _, system := range slices.Sorted(maps.Keys(byHand)) {
+		same := strings.Join(byHand[system], "\n")
+		if checked[same] {
+			continue
+		}
+		checked[same] = true
+		mistakes, err := mistakesOn(system, folder, byHand[system], files)
+		if err != nil {
+			return nil, fmt.Errorf("goast.mistakes: %w", err)
+		}
+		if len(mistakes) > 0 {
+			return mistakes, nil
+		}
+	}
+	return nil, nil
 }
 
 // Actions
@@ -76,66 +135,15 @@ func (p *Provider) CompilesEverywhere(name string) bool {
 
 // endregion
 
-// region UNEXPORTED METHODS
-
-// region Behaviors
-
-// readBuild reads the files of one build.
-//
-// Parameters:
-//   - `build`: the build.
-//
-// Returns:
-//   - `BuildResult`: what its files declare, in their order.
-//   - `error`: what [Provider.Builds] fails with, without the build's systems.
-func (p *Provider) readBuild(build gosource.Build) (BuildResult, error) {
-
-	var declarations []declaredType
-	var values []string
-	sources := make([]*parsedFile, 0, len(build.Files))
-	for _, file := range build.Files {
-		source, err := p.parsedEntry(file)
-		if err != nil {
-			return BuildResult{}, err
-		}
-		sources = append(sources, source)
-		declarations = append(declarations, typesIn(source)...)
-		values = append(values, valuesIn(source)...)
-	}
-	declared, err := byName(declarations)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	functions, err := functionsIn(sources, declared)
-	if err != nil {
-		return BuildResult{}, err
-	}
-
-	result := BuildResult{Systems: build.Systems, Name: build.Name, Functions: functions[""], Values: values}
-	for _, declaration := range declarations {
-		described, err := typeReader{declared: declared}.at(declaration).declaration(declaration)
-		if err != nil {
-			return BuildResult{}, err
-		}
-		described.Methods = functions[described.Name]
-		result.Types = append(result.Types, described)
-	}
-	return result, nil
-}
-
-// endregion
-
-// endregion
-
 // region SUPPORTING TYPES
 
 // BuildResult describes a package as Go compiles it for one or more systems.
 type BuildResult struct {
-	Systems   []string            `starlark:"systems"`   // the systems, such as linux/arm64
-	Name      string              `starlark:"name"`      // the package's name, or "" when none of its files tells
-	Types     []DeclarationResult `starlark:"types"`     // the types that it declares
-	Functions []FunctionResult    `starlark:"functions"` // its functions, without the methods
-	Values    []string            `starlark:"values"`    // the names of its variables and constants
+	Systems    []string            `starlark:"systems"`     // the systems, such as linux/arm64
+	Name       string              `starlark:"name"`        // the package's name, or "" when no file tells it
+	ImportPath string              `starlark:"import_path"` // the package's import path, or "" without any files
+	Types      []DeclarationResult `starlark:"types"`       // the types that it declares
+	Functions  []FunctionResult    `starlark:"functions"`   // its functions, without the methods
 }
 
 // DeclarationResult describes a type that a package declares.
@@ -178,517 +186,245 @@ type TypeResult struct {
 	Parts []string `starlark:"parts"` // the named types that it is made of: itself, what it holds, what it embeds
 }
 
-// declaredType is the declaration of a type, and the file that has it.
-type declaredType struct {
-	group  *ast.GenDecl  // the declarations that it is one of
-	source *parsedFile   // the file, with the imports that the declaration uses
-	spec   *ast.TypeSpec // the declaration
-}
-
-// region UNEXPORTED METHODS
-
-// region State management
-
-// place tells where the declaration is.
-//
-// Returns:
-//   - `string`: its file, line and column.
-func (t declaredType) place() string {
-
-	return t.source.fset.Position(t.spec.Pos()).String()
-}
-
-// endregion
-
-// endregion
-
-// typeReader resolves the types that one Go file spells.
-//
-// It knows the types that the file's own package declares, and only the names of the others.
-type typeReader struct {
-	source   *parsedFile             // the file
-	declared map[string]declaredType // the types that the package declares, by name
-	generic  map[string]TypeResult   // what the type parameters of the declaration that it reads stand for
-	open     []*ast.TypeSpec         // the declarations that led here, so that a type in itself has an end
+// describer describes types as a package sees them, which needs no import path for its own.
+type describer struct {
+	own *types.Package // the package
 }
 
 // region UNEXPORTED METHODS
 
 // region Behaviors
 
-// Fallible actions
-
 // allowed names the types that a type parameter can stand for.
 //
-// The members of an interface count one by one, and so do those of an interface that the package declares.
-//
 // Parameters:
-//   - `constraints`: the constraint, or parts of one.
+//   - `constraint`: its constraint, or a part of one.
 //
 // Returns:
-//   - `[]string`: the types that it lists. One that it only describes, by its methods, isn't among them.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) allowed(constraints ...ast.Expr) ([]string, error) {
+//   - `[]string`: the types that the constraint lists, one by one, whatever interface has them. For a constraint that
+//     lists none, because it only asks for methods, its own name.
+func (d describer) allowed(constraint types.Type) []string {
 
 	names := []string{}
-	for _, expr := range constraints {
-		reader, members := r, []ast.Expr{}
-		switch t := ast.Unparen(expr).(type) {
-		case *ast.BinaryExpr:
-			members = append(members, t.X, t.Y)
-		case *ast.InterfaceType:
-			for _, member := range t.Methods.List {
-				if len(member.Names) == 0 {
-					members = append(members, member.Type)
+	switch t := types.Unalias(constraint).Underlying().(type) {
+	case *types.Union:
+		for term := range t.Terms() {
+			for _, name := range d.allowed(term.Type()) {
+				if term.Tilde() {
+					name = "~" + name
 				}
-			}
-		case *ast.Ident:
-			if declaration, found := r.constraint(t.Name); found {
-				reader, members = r.at(declaration), append(members, declaration.spec.Type)
+				names = append(names, name)
 			}
 		}
-
-		if len(members) == 0 {
-			resolved, err := r.read(expr)
-			if err != nil {
-				return nil, err
+		return names
+	case *types.Interface:
+		for member := range t.EmbeddedTypes() {
+			if methods, ok := member.Underlying().(*types.Interface); !ok || !methods.IsMethodSet() {
+				names = append(names, d.allowed(member)...)
 			}
-			names = append(names, resolved.Name)
-			continue
 		}
-		inner, err := reader.allowed(members...)
-		if err != nil {
-			return nil, err
-		}
-		names = append(names, inner...)
 	}
-	return names, nil
+	if len(names) == 0 {
+		names = append(names, d.nameOf(constraint))
+	}
+	return names
 }
 
-// compose resolves types, and puts their names into the name of the type that holds them.
+// declaration describes a type that the package declares.
 //
 // Parameters:
-//   - `format`: the holder's name, with a %s for each type.
-//   - `held`: the types.
+//   - `declared`: the type's name.
+//   - `comments`: the comments that document the type and its methods.
 //
 // Returns:
-//   - `TypeResult`: the holder, with the parts of all that it holds.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) compose(format string, held ...ast.Expr) (TypeResult, error) {
-
-	names, parts := []any{}, []string{}
-	for _, expr := range held {
-		inner, err := r.read(expr)
-		if err != nil {
-			return TypeResult{}, err
-		}
-		names = append(names, inner.Name)
-		parts = append(parts, inner.Parts...)
-	}
-	return TypeResult{Name: fmt.Sprintf(format, names...), Parts: parts}, nil
-}
-
-// declaration describes the type that the reader is at.
-//
-// Parameters:
-//   - `t`: its declaration.
-//
-// Returns:
-//   - `DeclarationResult`: the type, without its methods.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) declaration(t declaredType) (DeclarationResult, error) {
+//   - `DeclarationResult`: the type.
+func (d describer) declaration(declared types.Object, comments map[types.Object]*ast.CommentGroup) DeclarationResult {
 
 	result := DeclarationResult{
-		Name:       t.spec.Name.Name,
-		Exported:   t.spec.Name.IsExported(),
-		ScriptName: op.CamelToSnake(t.spec.Name.Name),
-		Doc:        commentGroupRaw(typeSpecDoc(t.spec, t.group)),
+		Name:       declared.Name(),
+		Exported:   declared.Exported(),
+		ScriptName: op.CamelToSnake(declared.Name()),
+		Doc:        commentGroupRaw(comments[declared]),
 	}
-	var err error
-	if result.TypeParams, err = r.typeParams(t.spec.TypeParams); err != nil {
-		return DeclarationResult{}, err
-	}
-
-	if t.spec.Assign.IsValid() {
-		meaning, err := r.read(t.spec.Type)
-		if err != nil {
-			return DeclarationResult{}, err
+	switch t := declared.Type().(type) {
+	case *types.Alias:
+		result.TypeParams = d.typeParams(t.TypeParams())
+		result.Alias = d.nameOf(t)
+	case *types.Named:
+		result.TypeParams = d.typeParams(t.TypeParams())
+		if structure, ok := t.Underlying().(*types.Struct); ok {
+			for field := range structure.Fields() {
+				if field.Embedded() {
+					result.Embedded = append(result.Embedded, d.describe(field.Type()))
+				}
+			}
 		}
-		result.Alias = meaning.Name
-		return result, nil
-	}
-
-	if structType, ok := ast.Unparen(t.spec.Type).(*ast.StructType); ok {
-		if result.Embedded, err = r.embedded(structType.Fields); err != nil {
-			return DeclarationResult{}, err
+		for method := range t.Methods() {
+			result.Methods = append(result.Methods, d.function(method, comments))
 		}
 	}
-	return result, nil
+	return result
 }
 
-// embedded resolves the types that a struct or an interface embeds.
+// describe describes a type.
 //
 // Parameters:
-//   - `members`: the fields of the struct, or the methods of the interface.
+//   - `t`: the type.
 //
 // Returns:
-//   - `[]TypeResult`: the types of the members without a name.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) embedded(members *ast.FieldList) ([]TypeResult, error) {
+//   - `TypeResult`: its name and its parts.
+func (d describer) describe(t types.Type) TypeResult {
 
-	result := []TypeResult{}
-	for _, member := range members.List {
-		if len(member.Names) > 0 {
-			continue
-		}
-		resolved, err := r.read(member.Type)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, resolved)
-	}
-	return result, nil
+	return TypeResult{Name: d.nameOf(t), Parts: d.partsOf(t, map[*types.TypeName]bool{})}
 }
 
-// function describes a function, and finds the type that it is a method of.
+// function describes a function or a method.
 //
 // Parameters:
-//   - `function`: its declaration.
+//   - `function`: the function.
+//   - `comments`: the comments that document the package's declarations.
 //
 // Returns:
-//   - `string`: the name of the type, or "" for a function that is no method.
 //   - `FunctionResult`: the function.
-//   - `error`: a type that can't be resolved, or a method of a type that the package doesn't declare.
-func (r typeReader) function(function *ast.FuncDecl) (string, FunctionResult, error) {
+func (d describer) function(function *types.Func, comments map[types.Object]*ast.CommentGroup) FunctionResult {
 
-	r.generic = themselves(slices.Concat(typeParamNames(function.Type.TypeParams), typeArguments(function.Recv)))
-	owner, err := r.owner(function)
-	if err != nil {
-		return "", FunctionResult{}, err
-	}
-
+	signature := function.Signature()
 	result := FunctionResult{
-		Name:       function.Name.Name,
-		Exported:   function.Name.IsExported(),
-		ScriptName: op.CamelToSnake(function.Name.Name),
-		Doc:        commentGroupRaw(function.Doc),
+		Name:       function.Name(),
+		Exported:   function.Exported(),
+		ScriptName: op.CamelToSnake(function.Name()),
+		Doc:        commentGroupRaw(comments[function]),
+		TypeParams: d.typeParams(signature.TypeParams()),
 	}
-	if result.TypeParams, err = r.typeParams(function.Type.TypeParams); err != nil {
-		return "", FunctionResult{}, err
+	for i := range signature.Params().Len() {
+		param := signature.Params().At(i)
+		result.Params = append(result.Params, ParamResult{
+			Name:       param.Name(),
+			ScriptName: op.CamelToSnake(param.Name()),
+			Type:       d.describe(param.Type()),
+			Variadic:   signature.Variadic() && i == signature.Params().Len()-1,
+		})
 	}
-	if result.Params, err = r.params(function.Type.Params); err != nil {
-		return "", FunctionResult{}, err
+	for value := range signature.Results().Variables() {
+		result.Results = append(result.Results, d.describe(value.Type()))
 	}
-	results, err := r.params(function.Type.Results)
-	for _, named := range results {
-		result.Results = append(result.Results, named.Type)
-	}
-	return owner, result, err
+	return result
 }
 
-// imported resolves a name with a package before it, such as op.Graph.
+// nameOf names a type.
 //
 // Parameters:
-//   - `selector`: the name.
+//   - `t`: the type.
 //
 // Returns:
-//   - `TypeResult`: the type, with the package's import path.
-//   - `error`: a package that none of the file's imports explains, or that several can be.
-func (r typeReader) imported(selector *ast.SelectorExpr) (TypeResult, error) {
+//   - `string`: what [TypeResult] has for a name.
+func (d describer) nameOf(t types.Type) string {
 
-	place, qualifier := r.source.fset.Position(selector.Pos()), types.ExprString(selector.X)
-	paths := importsByName(r.source.node)[qualifier]
-	switch len(paths) {
-	case 0:
-		return TypeResult{}, fmt.Errorf("%s: no import is called %s: write the name before its path", place, qualifier)
-	case 1:
-		name := paths[0] + "." + selector.Sel.Name
-		return TypeResult{Name: name, Parts: []string{name}}, nil
-	default:
-		return TypeResult{}, fmt.Errorf("%s: %s can be %s: write the name before each path",
-			place, qualifier, strings.Join(paths, " or "))
+	t = types.Unalias(t)
+	switch t := t.(type) {
+	case *types.Array:
+		return "[]" + d.nameOf(t.Elem())
+	case *types.Chan:
+		return "chan " + d.nameOf(t.Elem())
+	case *types.Interface:
+		if t.Empty() {
+			return "any"
+		}
+	case *types.Map:
+		return "map[" + d.nameOf(t.Key()) + "]" + d.nameOf(t.Elem())
+	case *types.Named:
+		name, arguments := d.objectName(t.Obj()), []string{}
+		for argument := range t.TypeArgs().Types() {
+			arguments = append(arguments, d.nameOf(argument))
+		}
+		if len(arguments) > 0 {
+			name += "[" + strings.Join(arguments, ", ") + "]"
+		}
+		return name
+	case *types.Pointer:
+		return "*" + d.nameOf(t.Elem())
+	case *types.Slice:
+		return "[]" + d.nameOf(t.Elem())
 	}
+	return types.TypeString(t, types.RelativeTo(d.own))
 }
 
-// instance resolves a generic type with the types that it gets for its type parameters.
+// objectName names a declared type, without the types that it gets for its type parameters.
 //
 // Parameters:
-//   - `generic`: the generic type.
-//   - `arguments`: the types that it gets.
+//   - `declared`: the type's name.
 //
 // Returns:
-//   - `TypeResult`: the type with its arguments, as in View[string]. For an alias, the type that it stands for.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) instance(generic ast.Expr, arguments ...ast.Expr) (TypeResult, error) {
+//   - `string`: the name, after the import path of its package unless that is the describer's own.
+func (d describer) objectName(declared *types.TypeName) string {
 
-	alias, parameters := declaredType{}, []string{}
-	if ident, ok := ast.Unparen(generic).(*ast.Ident); ok {
-		if declaration, found := r.declared[ident.Name]; found && declaration.spec.Assign.IsValid() {
-			alias, parameters = declaration, typeParamNames(declaration.spec.TypeParams)
-		}
+	if declared.Pkg() == nil || declared.Pkg() == d.own {
+		return declared.Name()
 	}
-	if len(parameters) != len(arguments) || slices.Contains(r.open, alias.spec) {
-		format := "%s[" + strings.Repeat("%s, ", len(arguments)-1) + "%s]"
-		return r.compose(format, slices.Concat([]ast.Expr{generic}, arguments)...)
-	}
-
-	reader := r.at(alias)
-	for i, argument := range arguments {
-		resolved, err := r.read(argument)
-		if err != nil {
-			return TypeResult{}, err
-		}
-		reader.generic[parameters[i]] = resolved
-	}
-	return reader.read(alias.spec.Type)
+	return declared.Pkg().Path() + "." + declared.Name()
 }
 
-// named resolves a name without a package before it.
-//
-// Parameters:
-//   - `ident`: the name.
-//
-// Returns:
-//   - `TypeResult`: a type parameter, a type of the package with what it consists of, one of Go's, or an imported one.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) named(ident *ast.Ident) (TypeResult, error) {
-
-	if meaning, found := r.generic[ident.Name]; found {
-		return meaning, nil
-	}
-	result := TypeResult{Name: ident.Name, Parts: []string{ident.Name}}
-	declaration, found := r.declared[ident.Name]
-	if !found && types.Universe.Lookup(ident.Name) == nil {
-		return r.undeclared(ident)
-	}
-	if !found || slices.Contains(r.open, declaration.spec) {
-		return result, nil
-	}
-
-	meaning, err := r.at(declaration).read(declaration.spec.Type)
-	if err != nil || declaration.spec.Assign.IsValid() { // An alias is the type that it stands for.
-		return meaning, err
-	}
-	result.Parts = append(result.Parts, meaning.Parts...)
-	return result, nil
-}
-
-// owner finds the type that a function is a method of.
-//
-// Parameters:
-//   - `function`: its declaration.
-//
-// Returns:
-//   - `string`: the type's name, or "" for a function that is no method.
-//   - `error`: a type that can't be resolved, or one that the package doesn't declare.
-func (r typeReader) owner(function *ast.FuncDecl) (string, error) {
-
-	if function.Recv == nil || len(function.Recv.List) == 0 {
-		return "", nil
-	}
-	receiver, err := r.read(function.Recv.List[0].Type)
-	if err != nil {
-		return "", err
-	}
-
-	name, _, _ := strings.Cut(strings.TrimPrefix(receiver.Name, "*"), "[")
-	if _, found := r.declared[name]; !found {
-		return "", fmt.Errorf("%s: %s is a method of %s, which the package doesn't declare",
-			r.source.fset.Position(function.Pos()), function.Name.Name, receiver.Name)
-	}
-	return name, nil
-}
-
-// params resolves a list of parameters or results.
-//
-// Parameters:
-//   - `list`: the list, or nil for none.
-//
-// Returns:
-//   - `[]ParamResult`: one entry for each name, or for a type without a name.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) params(list *ast.FieldList) ([]ParamResult, error) {
-
-	if list == nil {
-		return nil, nil
-	}
-
-	var result []ParamResult
-	for _, field := range list.List {
-		resolved, err := r.read(field.Type)
-		if err != nil {
-			return nil, err
-		}
-		_, variadic := field.Type.(*ast.Ellipsis)
-		param := ParamResult{Type: resolved, Variadic: variadic}
-		if len(field.Names) == 0 {
-			result = append(result, param)
-		}
-		for _, name := range field.Names {
-			param.Name, param.ScriptName = name.Name, op.CamelToSnake(name.Name)
-			result = append(result, param)
-		}
-	}
-	return result, nil
-}
-
-// read resolves a type.
+// partsOf lists the named types that a type is made of.
 //
 // A pointer, a list, a map or a channel is made of what it holds, and a struct or an interface of what it embeds. A
 // struct's other fields don't count, because a caller can leave them out. A function's parameters and results don't
 // either.
 //
 // Parameters:
-//   - `expr`: the type, as the file spells it.
+//   - `t`: the type.
+//   - `seen`: the declared types that led here, so that a type in itself has an end.
 //
 // Returns:
-//   - `TypeResult`: the type that it stands for.
-//   - `error`: a package that no import explains, or an expression that is no type.
-func (r typeReader) read(expr ast.Expr) (TypeResult, error) {
+//   - `[]string`: the names, those of declared types without what they get for their type parameters.
+func (d describer) partsOf(t types.Type, seen map[*types.TypeName]bool) []string {
 
-	switch t := ast.Unparen(expr).(type) {
-	case *ast.ArrayType:
-		return r.compose("[]%s", t.Elt)
-	case *ast.BinaryExpr: // Only an interface that is a constraint has these two.
-		return r.compose("%s | %s", t.X, t.Y)
-	case *ast.UnaryExpr:
-		return r.compose("~%s", t.X)
-	case *ast.ChanType:
-		return r.compose("chan %s", t.Value)
-	case *ast.Ellipsis:
-		return r.compose("[]%s", t.Elt)
-	case *ast.FuncType:
-		return TypeResult{Name: types.ExprString(t), Parts: []string{}}, nil
-	case *ast.Ident:
-		return r.named(t)
-	case *ast.IndexExpr:
-		return r.instance(t.X, t.Index)
-	case *ast.IndexListExpr:
-		return r.instance(t.X, t.Indices...)
-	case *ast.InterfaceType:
-		return r.unnamed(t, t.Methods)
-	case *ast.MapType:
-		return r.compose("map[%s]%s", t.Key, t.Value)
-	case *ast.SelectorExpr:
-		return r.imported(t)
-	case *ast.StarExpr:
-		return r.compose("*%s", t.X)
-	case *ast.StructType:
-		return r.unnamed(t, t.Fields)
-	default:
-		return TypeResult{}, fmt.Errorf("%s: %s is no type",
-			r.source.fset.Position(expr.Pos()), types.ExprString(expr))
+	parts := []string{}
+	add := func(inner types.Type) { parts = append(parts, d.partsOf(inner, seen)...) }
+	switch t := types.Unalias(t).(type) {
+	case *types.Named:
+		parts = append(parts, d.objectName(t.Obj()))
+		for argument := range t.TypeArgs().Types() {
+			add(argument)
+		}
+		if !seen[t.Obj()] {
+			seen[t.Obj()] = true
+			add(t.Underlying())
+		}
+	case *types.Map:
+		add(t.Key())
+		add(t.Elem())
+	case interface{ Elem() types.Type }:
+		add(t.Elem())
+	case *types.Struct:
+		for field := range t.Fields() {
+			if field.Embedded() {
+				add(field.Type())
+			}
+		}
+	case *types.Interface:
+		for member := range t.EmbeddedTypes() {
+			add(member)
+		}
+	case *types.Basic, *types.TypeParam:
+		parts = append(parts, d.nameOf(t))
 	}
+	return parts
 }
 
-// typeParams resolves the constraints of type parameters.
+// typeParams describes type parameters.
 //
 // Parameters:
 //   - `list`: the type parameters, or nil for none.
 //
 // Returns:
 //   - `[]TypeParamDetail`: each type parameter, with the types that it can stand for.
-//   - `error`: a type that can't be resolved.
-func (r typeReader) typeParams(list *ast.FieldList) ([]TypeParamDetail, error) {
-
-	if list == nil {
-		return nil, nil
-	}
+func (d describer) typeParams(list *types.TypeParamList) []TypeParamDetail {
 
 	var result []TypeParamDetail
-	for _, field := range list.List {
-		allowed, err := r.allowed(field.Type)
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range field.Names {
-			result = append(result, TypeParamDetail{Name: name.Name, Constraint: allowed})
-		}
+	for param := range list.TypeParams() {
+		result = append(result, TypeParamDetail{Name: param.Obj().Name(), Constraint: d.allowed(param.Constraint())})
 	}
-	return result, nil
-}
-
-// undeclared resolves a name that neither the package nor Go declares.
-//
-// Parameters:
-//   - `ident`: the name.
-//
-// Returns:
-//   - `TypeResult`: a type of the package that the file imports with a dot, or the name alone when there is none.
-//   - `error`: more than one import with a dot, because any of them can have the type.
-func (r typeReader) undeclared(ident *ast.Ident) (TypeResult, error) {
-
-	paths := importsByName(r.source.node)["."]
-	name := ident.Name
-	switch len(paths) {
-	case 0: // Go's compiler reports it.
-	case 1:
-		name = paths[0] + "." + name
-	default:
-		return TypeResult{}, fmt.Errorf("%s: %s can be from %s: import at most one of them with a dot",
-			r.source.fset.Position(ident.Pos()), name, strings.Join(paths, " or "))
-	}
-	return TypeResult{Name: name, Parts: []string{name}}, nil
-}
-
-// unnamed resolves a struct or an interface that stands where a name could.
-//
-// Parameters:
-//   - `expr`: the struct or the interface.
-//   - `members`: its fields, or its methods.
-//
-// Returns:
-//   - `TypeResult`: the type as the file spells it, with the parts of what it embeds.
-//   - `error`: an embedded type that can't be resolved.
-func (r typeReader) unnamed(expr ast.Expr, members *ast.FieldList) (TypeResult, error) {
-
-	embedded, err := r.embedded(members)
-	if err != nil {
-		return TypeResult{}, err
-	}
-
-	parts := []string{}
-	for _, inner := range embedded {
-		parts = append(parts, inner.Parts...)
-	}
-	return TypeResult{Name: types.ExprString(expr), Parts: parts}, nil
-}
-
-// Actions
-
-// at returns the reader for what a declaration says, which another file can spell in its own way.
-//
-// Parameters:
-//   - `declaration`: the declaration of a type of the package.
-//
-// Returns:
-//   - `typeReader`: the reader.
-func (r typeReader) at(declaration declaredType) typeReader {
-
-	return typeReader{
-		source:   declaration.source,
-		declared: r.declared,
-		generic:  themselves(typeParamNames(declaration.spec.TypeParams)),
-		open:     slices.Concat(r.open, []*ast.TypeSpec{declaration.spec}),
-	}
-}
-
-// constraint finds the declaration that tells which types a name in a constraint allows.
-//
-// Parameters:
-//   - `name`: the name.
-//
-// Returns:
-//   - `declaredType`: an interface of the package, or an alias, which can stand for one.
-//   - `bool`: false for any other type, which allows itself alone.
-func (r typeReader) constraint(name string) (declaredType, bool) {
-
-	declaration, found := r.declared[name]
-	if !found || slices.Contains(r.open, declaration.spec) {
-		return declaredType{}, false
-	}
-	_, isInterface := ast.Unparen(declaration.spec.Type).(*ast.InterfaceType)
-	return declaration, isInterface || declaration.spec.Assign.IsValid()
+	return result
 }
 
 // endregion
@@ -699,219 +435,190 @@ func (r typeReader) constraint(name string) (declaredType, bool) {
 
 // region HELPER FUNCTIONS
 
-// assumedName tells what a file calls a package that it imports without giving it a name.
-//
-// goimports writes the name before the path of every other package, so the path is enough.
+// documented finds the comments that document the functions, the methods and the types in files.
 //
 // Parameters:
-//   - `importPath`: the package's import path.
+//   - `files`: the files.
+//   - `meanings`: what Go's type checker makes of the names that the files declare.
 //
 // Returns:
-//   - `string`: the path's last element that is no version, without go- before it and what no name can have after it.
-func assumedName(importPath string) string {
+//   - `map[types.Object]*ast.CommentGroup`: the comment of each one that the files declare, or nil without a comment.
+func documented(files []*ast.File, meanings map[*ast.Ident]types.Object) map[types.Object]*ast.CommentGroup {
 
-	elements := strings.Split(importPath, "/")
-	name := elements[len(elements)-1]
-	if version, found := strings.CutPrefix(name, "v"); found && len(elements) > 1 {
-		if _, err := strconv.Atoi(version); err == nil {
-			name = elements[len(elements)-2]
-		}
-	}
-
-	name = strings.TrimPrefix(name, "go-")
-	end := strings.IndexFunc(name, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	if end >= 0 {
-		name = name[:end]
-	}
-	return name
-}
-
-// byName finds the declaration of each type.
-//
-// Parameters:
-//   - `declarations`: the declarations of a package's types.
-//
-// Returns:
-//   - `map[string]declaredType`: the declarations, by the names of the types.
-//   - `error`: a type that is declared twice, with both places.
-func byName(declarations []declaredType) (map[string]declaredType, error) {
-
-	declared := make(map[string]declaredType, len(declarations))
-	for _, declaration := range declarations {
-		name := declaration.spec.Name.Name
-		if other, found := declared[name]; found {
-			return nil, fmt.Errorf("%s: %s is declared twice, the first time at %s",
-				declaration.place(), name, other.place())
-		}
-		declared[name] = declaration
-	}
-	return declared, nil
-}
-
-// functionsIn describes the functions of a package.
-//
-// Parameters:
-//   - `sources`: the package's files.
-//   - `declared`: the types that it declares, by name.
-//
-// Returns:
-//   - `map[string][]FunctionResult`: the methods, by the names of their types. "" has the other functions.
-//   - `error`: a type that can't be resolved, or a method of a type that the package doesn't declare.
-func functionsIn(sources []*parsedFile, declared map[string]declaredType) (map[string][]FunctionResult, error) {
-
-	functions := map[string][]FunctionResult{}
-	for _, source := range sources {
-		for _, declaration := range source.node.Decls {
-			function, ok := declaration.(*ast.FuncDecl)
-			if !ok {
-				continue
-			}
-			owner, described, err := typeReader{source: source, declared: declared}.function(function)
-			if err != nil {
-				return nil, err
-			}
-			functions[owner] = append(functions[owner], described)
-		}
-	}
-	return functions, nil
-}
-
-// importsByName lists the packages that a file imports.
-//
-// Parameters:
-//   - `file`: the file.
-//
-// Returns:
-//   - `map[string][]string`: the import paths, by what the file calls the package. Several can have a dot for a name.
-func importsByName(file *ast.File) map[string][]string {
-
-	result := map[string][]string{}
-	for _, spec := range file.Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			continue // Go's parser takes no such path.
-		}
-		name := assumedName(importPath)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		result[name] = append(result[name], importPath)
-	}
-	return result
-}
-
-// themselves lets each type parameter stand for itself, as it does in the declaration that it belongs to.
-//
-// Parameters:
-//   - `names`: the names of the type parameters.
-//
-// Returns:
-//   - `map[string]TypeResult`: what each name stands for.
-func themselves(names []string) map[string]TypeResult {
-
-	result := map[string]TypeResult{}
-	for _, name := range names {
-		result[name] = TypeResult{Name: name, Parts: []string{name}}
-	}
-	return result
-}
-
-// typeArguments names what a receiver calls the type parameters of its type, as T in *View[T].
-//
-// Parameters:
-//   - `receiver`: the receiver, or nil for a function that is no method.
-//
-// Returns:
-//   - `[]string`: the names, or none when the type has no type parameters.
-func typeArguments(receiver *ast.FieldList) []string {
-
-	var names []string
-	if receiver == nil {
-		return names
-	}
-	ast.Inspect(receiver, func(node ast.Node) bool {
-		switch t := node.(type) {
-		case *ast.IndexExpr:
-			names = append(names, types.ExprString(t.Index))
-		case *ast.IndexListExpr:
-			for _, index := range t.Indices {
-				names = append(names, types.ExprString(index))
-			}
-		}
-		return true
-	})
-	return names
-}
-
-// typeParamNames lists the names of type parameters.
-//
-// Parameters:
-//   - `list`: the type parameters, or nil for none.
-//
-// Returns:
-//   - `[]string`: their names.
-func typeParamNames(list *ast.FieldList) []string {
-
-	var names []string
-	if list == nil {
-		return names
-	}
-	for _, field := range list.List {
-		for _, name := range field.Names {
-			names = append(names, name.Name)
-		}
-	}
-	return names
-}
-
-// typesIn lists the types that a file declares, those inside its functions left out.
-//
-// Parameters:
-//   - `source`: the file.
-//
-// Returns:
-//   - `[]declaredType`: the declarations, in order, without those that Go lets nobody use, because their name is _.
-func typesIn(source *parsedFile) []declaredType {
-
-	var declared []declaredType
-	for _, declaration := range source.node.Decls {
-		group, ok := declaration.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range group.Specs {
-			if typeSpec, ok := spec.(*ast.TypeSpec); ok && typeSpec.Name.Name != "_" {
-				declared = append(declared, declaredType{group: group, source: source, spec: typeSpec})
-			}
-		}
-	}
-	return declared
-}
-
-// valuesIn names the variables and constants that a file declares, those inside its functions left out.
-//
-// Parameters:
-//   - `source`: the file.
-//
-// Returns:
-//   - `[]string`: the names, in order.
-func valuesIn(source *parsedFile) []string {
-
-	var names []string
-	for _, declaration := range source.node.Decls {
-		group, ok := declaration.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range group.Specs {
-			if valueSpec, ok := spec.(*ast.ValueSpec); ok {
-				for _, name := range valueSpec.Names {
-					names = append(names, name.Name)
+	comments := map[types.Object]*ast.CommentGroup{}
+	for _, file := range files {
+		for _, declaration := range file.Decls {
+			switch t := declaration.(type) {
+			case *ast.FuncDecl:
+				comments[meanings[t.Name]] = t.Doc
+			case *ast.GenDecl:
+				for _, spec := range t.Specs {
+					if named, ok := spec.(*ast.TypeSpec); ok {
+						comments[meanings[named.Name]] = typeSpecDoc(named, t)
+					}
 				}
 			}
 		}
 	}
-	return names
+	return comments
+}
+
+// inValue reports whether a place is in the value of a variable or a constant that a file declares.
+//
+// Parameters:
+//   - `files`: the files.
+//   - `place`: the place.
+//
+// Returns:
+//   - `bool`: whether it is.
+func inValue(files []*ast.File, place token.Pos) bool {
+
+	for _, file := range files {
+		for _, declaration := range file.Decls {
+			group, ok := declaration.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range group.Specs {
+				if declared, ok := spec.(*ast.ValueSpec); ok && slices.ContainsFunc(declared.Values,
+					func(value ast.Expr) bool { return value.Pos() <= place && place < value.End() }) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// mistakesOn checks generated files as Go compiles them for one system.
+//
+// Parameters:
+//   - `system`: the system.
+//   - `folder`: the folder of the package that the files are generated for.
+//   - `byHand`: the paths of the files that Go compiles beside them.
+//   - `generated`: the text of each generated file, by its path in the folder.
+//
+// Returns:
+//   - `[]string`: the mistakes in the generated files, each with its place.
+//   - `error`: a file that can't be read, a syntax error, or why the go command failed.
+func mistakesOn(system, folder string, byHand []string, generated map[string]string) ([]string, error) {
+
+	texts := map[string]string{}
+	for name, text := range generated {
+		texts[filepath.Join(folder, name)] = text
+	}
+	names := slices.Concat(byHand, slices.Sorted(maps.Keys(texts))) // Go names the later one of two that collide.
+	files, err := readFiles(names, texts)
+	if err != nil {
+		return nil, err
+	}
+
+	l := loader{system: system}
+	own, err := l.list(folder, files)
+	if err != nil {
+		return nil, err
+	}
+	var packageFiles, generatedFiles, testFiles []*ast.File
+	for i, name := range names {
+		switch {
+		case filepath.Dir(name) == filepath.Clean(folder):
+			packageFiles = append(packageFiles, files[i])
+		case strings.HasSuffix(name, "_test.go"):
+			testFiles = append(testFiles, files[i])
+		default:
+			generatedFiles = append(generatedFiles, files[i])
+		}
+	}
+	_, found := l.check(own, packageFiles, false, nil)
+	_, more := l.check(own+"/"+generatedFolder, generatedFiles, true, nil)
+	_, inTests := l.check(own+"/"+generatedFolder+"_test", testFiles, true, nil)
+
+	var mistakes []string
+	for _, mistake := range slices.Concat(found, more, inTests) {
+		if _, ok := texts[places.Position(mistake.Pos).Filename]; ok {
+			mistakes = append(mistakes, mistake.Error())
+		}
+	}
+	return mistakes, nil
+}
+
+// readBuild reads what the files of one build declare.
+//
+// Parameters:
+//   - `folder`: the package's folder.
+//   - `build`: the build.
+//
+// Returns:
+//   - `BuildResult`: what the files declare, in their order.
+//   - `error`: what [Provider.Builds] fails with, without the build's systems.
+func readBuild(folder string, build gosource.Build) (BuildResult, error) {
+
+	result := BuildResult{Systems: build.Systems, Name: build.Name}
+	if len(build.Files) == 0 {
+		return result, nil
+	}
+	files, err := readFiles(build.Files, nil)
+	if err != nil {
+		return BuildResult{}, err
+	}
+
+	l := loader{system: build.Systems[0]}
+	if result.ImportPath, err = l.list(folder, files); err != nil {
+		return BuildResult{}, err
+	}
+	info := types.Info{Defs: map[*ast.Ident]types.Object{}}
+	own, mistakes := l.check(result.ImportPath, files, false, &info)
+	for _, mistake := range mistakes {
+		if !inValue(files, mistake.Pos) {
+			err = errors.Join(err, mistake)
+		}
+	}
+	if err != nil {
+		return BuildResult{}, err
+	}
+
+	d, comments := describer{own: own}, documented(files, info.Defs)
+	inOrder := func(a, b types.Object) int { return cmp.Compare(a.Pos(), b.Pos()) }
+	for _, declared := range slices.SortedFunc(maps.Keys(comments), inOrder) {
+		if declared.Name() == "_" {
+			continue // Go lets nobody use it.
+		}
+		switch t := declared.(type) {
+		case *types.Func:
+			if t.Signature().Recv() == nil {
+				result.Functions = append(result.Functions, d.function(t, comments))
+			}
+		case *types.TypeName:
+			result.Types = append(result.Types, d.declaration(t, comments))
+		}
+	}
+	return result, nil
+}
+
+// readFiles reads Go files with their comments.
+//
+// Parameters:
+//   - `names`: the paths of the files.
+//   - `texts`: the text of each file that isn't to be read from the disk, by its path.
+//
+// Returns:
+//   - `[]*ast.File`: the files, in their order.
+//   - `error`: a file that can't be read, or its first syntax errors.
+func readFiles(names []string, texts map[string]string) ([]*ast.File, error) {
+
+	files := make([]*ast.File, 0, len(names))
+	for _, name := range names {
+		var source any // nil stands for the file on the disk.
+		if text, ok := texts[name]; ok {
+			source = text
+		}
+		file, err := parser.ParseFile(places, name, source, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, nil
 }
 
 // endregion
