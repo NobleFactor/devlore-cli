@@ -113,9 +113,22 @@ Any other value is refused before anything is built.
 .It Va STAR
 The program that generates code and runs the lint checks.
 The default is
+.Pa build/star.lkg ,
+once
+.Cm star-lkg
+has saved it, and otherwise
 .Pa build/star ,
 built from this checkout.
-Name another one when that doesn't build.
+Whenever another star than
+.Pa build/star
+is used, the output says so.
+.Cm check ,
+.Cm check-all
+and
+.Cm quality-gate
+use
+.Pa build/star
+even when there is a saved one.
 .It Va GOLANGCI_LINT_VERSION , GOCYCLO_VERSION
 The versions of golangci-lint and gocyclo that CI installs and this Makefile expects.
 .It Va BASE_LAYER
@@ -128,10 +141,6 @@ The version of PSScriptAnalyzer that
 .Cm powershell-lint
 loads.
 The default is the one that the base layer names.
-.It Va HELP_COLWIDTH
-The width of the first column of
-.Cm help-short .
-The default is 24.
 .El
 .Sh TARGETS
 .Ss Help
@@ -143,7 +152,8 @@ Show this manual.
 .It Cm print- Ns Ar VARIABLE
 Print the value of a variable, for a script.
 Use it with
-.Fl s .
+.Fl s ,
+which keeps make's own messages out of the result.
 .El
 .Ss Build
 .Bl -tag -width Ds
@@ -155,11 +165,16 @@ the tools, and the command line reference in
 Then ask this machine's own
 .Xr writ 1
 for its version, to prove that the stamps are in it.
-Without this machine in
-.Va PLATFORM ,
-it says that it skips that check.
 .It Cm star
 Build the program that generates code.
+.It Cm star-lkg
+Build it, and save it as the last known good star.
+That one generates code from then on, also when a change leaves a star that doesn't build or start.
+Run this only after
+.Cm check
+passes.
+To go back to this checkout's own star, delete
+.Pa build/star.lkg .
 .It Cm install
 Build, then have each product install itself below
 .Va PREFIX .
@@ -220,6 +235,15 @@ Check that a second run of a release makes the same bytes.
 .It Cm test-installers
 Run the tests of both installers against this checkout's programs.
 .El
+.Ss Development
+.Bl -tag -width Ds
+.It Cm dev
+Turn on the repository's git hooks.
+.It Cm docs
+Write the command line reference to
+.Pa docs/cli ,
+which every build does.
+.El
 .Ss Distribution
 .Bl -tag -width Ds
 .It Cm dist
@@ -234,20 +258,20 @@ Write the SHA-256 checksums of the archives.
 Remove
 .Pa dist .
 .El
-.Ss Development
+.Ss Code generation
 .Bl -tag -width Ds
-.It Cm dev
-Turn on the repository's git hooks.
-.It Cm docs
-Write the command line reference to
-.Pa docs/cli ,
-which every build does.
-.It Cm generate
-Generate the code of each provider whose sources are newer than it, then the inventory.
-.It Cm regenerate
-Generate all of it, whatever its age.
+.It Pa pkg/op/provider/<name>
+Generate the code of that provider alone.
+The providers of
+.Xr star 1
+itself are at
+.Pa cmd/star/provider/<name> .
 .It Cm inventory
 Scan the code for its providers, and write the two inventory files.
+.It Cm generate
+Generate all code: every provider's, then the inventory.
+Every build and every test does this first.
+On Windows it writes only the inventory, because star isn't reliable there yet, and a build uses the committed code.
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -259,12 +283,29 @@ The tools, and this machine's copies of
 .Xr star 1
 and
 .Xr writ 1 .
+.It Pa build/star.lkg
+The star that
+.Cm star-lkg
+saved.
 .It Pa dist/
 The archives and their checksums.
 .It Pa coverage.out
 What
 .Cm cover
 measured.
+.El
+.Sh EXIT STATUS
+These are GNU make's, by the names in its source code:
+.Bl -tag -width Ds
+.It 0 MAKE_SUCCESS
+Everything that the targets ask for was done.
+.It 1 MAKE_TROUBLE
+With
+.Fl q ,
+there is something left to do.
+Without it, make itself failed, for example because it couldn't write its output.
+.It 2 MAKE_FAILURE
+A command failed, or make can't use this Makefile, a target or a variable's value.
 .El
 .Sh EXAMPLES
 Build for this machine, then run the checks and the tests:

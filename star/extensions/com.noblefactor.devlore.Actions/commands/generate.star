@@ -306,17 +306,12 @@ def is_custom_return(returns):
     return ""
 
 def filter_ctx_param(params):
-    """Strip a leading framework-injected parameter from the params list.
+    """Strip a leading *op.ActivationRecord from the params list.
 
-    When a provider method's first Go parameter is one of the framework-injected types,
-    [op.Method.Invoke] auto-fills it and the remaining parameters align with the caller-supplied parameter
-    names. The announce map and starlark-facing surface must not list the injected parameter — it is implicit.
-
-    Recognized framework-injected first parameters (mirror [op.NewMethod]'s detection):
-      - *op.ActivationRecord — the per-dispatch record carrying Runtime, NodeID, Context (firstParamIsActivation).
-      - context.Context      — the per-session cancellation context (legacy; predates ActivationRecord).
+    [op.Method.Invoke] fills it in, and the remaining parameters align with the names that a caller gives. So neither
+    the announce map nor the starlark-facing surface lists it.
     """
-    if len(params) > 0 and params[0].type in ("*op.ActivationRecord", "context.Context"):
+    if len(params) > 0 and params[0].type == "*op.ActivationRecord":
         return params[1:]
     return params
 
@@ -331,10 +326,14 @@ def validate_activation_floor(methods, type_name):
     fires for fallible or pure actions. Runs over the UNFILTERED method list so Compensate* companions —
     excluded from the starlark surface — are validated too. pkg/op mirrors this rule at registration
     (op.NewMethod and the compensating-action index) as the backstop for hand-announced types.
+
+    No method takes a context.Context first: pkg/op doesn't fill it in, and a caller can't give one.
     """
     for m in methods:
         if not m.name[0].isupper():
             continue  # unexported helpers are not announced surface
+        if len(m.params) > 0 and m.params[0].type == "context.Context":
+            fail("%s.%s takes a context.Context first: declare *op.ActivationRecord, which has the context" % (type_name, m.name))
         first_is_activation = len(m.params) > 0 and m.params[0].type == "*op.ActivationRecord"
         if m.name.startswith("Compensate"):
             if not first_is_activation:
@@ -358,7 +357,7 @@ def validate_action_name_consts(path, provider, const_names):
         package_level[s.name] = "type"
     for name in const_names:
         if name in package_level:
-            fail("action-name const %q collides with package-level %s %q in %s -- rename one to avoid a Go redeclaration" %
+            fail("action-name const %r collides with package-level %s %r in %s -- rename one to avoid a Go redeclaration" %
                  (name, package_level[name], name, provider))
 
 def _returns_compensator(returns):
@@ -1516,7 +1515,7 @@ def run(command, ctx):
         # Resource-only package: emit one gen file per detected Resource type, named after the
         # type (e.g., Resource → gen/resource.gen.go, Function → gen/function.gen.go). The
         # template is parameterized by struct_name + constructor_name; same template, multiple
-        # outputs. The Makefile rule for the package must list every output as a grouped target.
+        # outputs.
         output_dir = path
         write_files = not ctx.dry_run
         provider = path.split("/")[-1]

@@ -76,9 +76,10 @@ ALL_PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 expand = $(if $(filter all,$(1)),$(ALL_PLATFORMS),$(if $(filter host,$(1)),$(HOST_GOOS)/$(HOST_GOARCH),$(1)))
 select = $(call expand,$(if $(PLATFORM),$(PLATFORM),$(1)))
 
-# The program that generates code and runs the lint checks. Name another when this tree's own doesn't build:
-#   make generate STAR=/path/to/star
-STAR ?= build/star
+# The star that generates code and runs the lint checks: the last known good one, once `make star-lkg` has saved it, and
+# this tree's own until then. star is built from the code that it generates, so a change can leave one that doesn't
+# build or start, and can't generate the code that would repair it. The saved one can.
+STAR ?= $(or $(wildcard build/star.lkg),build/star)
 
 # The tools whose version decides what a check finds. CI and every machine use the same ones, and each month's update
 # moves them to the newest release (#1019). CI reads them here: make -s print-GOCYCLO_VERSION
@@ -113,45 +114,59 @@ HOST_COPIES := lore writ
 ## TARGETS
 
 .PHONY: all help help-short help-full \
-	build star install clean \
+	build star star-lkg install clean \
 	test test-race test-scenario cover \
 	vet vet-all lint lint-all golangci-lint-pinned shell-lint complexity powershell-lint \
 	quality-gate test-release test-installers check check-all \
 	dev docs dist dist-all checksums dist-clean \
-	inventory generate regenerate
+	inventory generate committed-code
 
 ##@ Help
 
-HELP_COLWIDTH ?= 24
+# A target that someone runs has a `## ` comment on its rule, and an entry in the manual. A test compares the two. The
+# rule for the providers doesn't show what to type, so its comment says that first.
+help: help-short ## Show one line for each target (alias: help-short)
 
-help: help-short ## Show brief help (alias: help-short)
-
-help-short: ## Show brief help for annotated targets
-	awk 'BEGIN {FS = ":.*##"; pad = $(HELP_COLWIDTH); print "Usage: make <target> [VAR=VALUE]"; print ""; print "Targets:"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  %-*s %s\n", pad, $$1, $$2} /^##@/ {printf "\n%s\n", substr($$0,5)}' $(MAKEFILE_LIST)
+help-short: ## Show one line for each target
+	printf 'Usage: make <target> [VAR=VALUE]\n\nTargets:\n'
+	awk -F ':.*## ' '
+		/^##@ / { printf "\n%s\n", substr($$0, 5) }
+		/^[a-zA-Z0-9_.%-]+:.*## / { printf "  %-24s%s\n", $$1, $$2 }
+		/^[$$].*:.*## / { split($$2, comment, ": "); printf "  %-24s%s\n", comment[1], comment[2] }
+	' $(MAKEFILE_LIST)
 	printf '\nRun `make help-full` for the manual, including every VAR=VALUE.\n'
 
 help-full: ## Show the manual: every target and every variable (man page)
 	man ./docs/devlore-cli.1
 
-# The value of any variable above, for a script: make -s print-GOLANGCI_LINT_VERSION
-print-%:
+print-%: ## Print a variable's value, for a script (make -s print-GOLANGCI_LINT_VERSION)
 	echo '$($*)'
 
 ##@ Build
 
-all: build
+all: build ## Build everything (alias: build)
 
 star: inventory ## Build the star code generator
 	$(HOST_GO) build $(LDFLAGS) -o build/star ./cmd/star
+
+# Run this only after `make check` passes. To go back to this tree's own star, delete build/star.lkg.
+star-lkg: star ## Save build/star as the last known good star, which generates code from then on
+	cp build/star build/star.lkg
 
 # star comes from a make of its own. It is built from the inventory, which is scanned again once star has generated the
 # code, and one make runs a target once. Go's build cache makes this cheap when nothing changed.
 build/star: FORCE
 	$(MAKE) star
 
+# Another star takes the place of this tree's own, but never without a word.
+ifneq ($(STAR),build/star)
+$(STAR): FORCE
+	echo "This make uses $(STAR), and not this tree's own star."
+endif
+
 FORCE:
 
-build: generate ## Build every product for PLATFORM (default: this machine; `all` for every platform), and the CLI reference
+build: generate ## Build every product for PLATFORM (default: this machine), the tools and the CLI reference
 	for platform in $(call select,host); do
 		os=$${platform%/*}
 		arch=$${platform#*/}
@@ -166,30 +181,26 @@ build: generate ## Build every product for PLATFORM (default: this machine; `all
 		$(HOST_GO) build $(LDFLAGS) -o build/$$tool$(HOST_GOEXE) ./cmd/$$tool
 	done
 	build/devlore-docs$(HOST_GOEXE) --output-dir=docs/cli --version=$(VERSION)
-	# The linker says nothing about an -X flag for a symbol that doesn't exist, so this asks the program what it carries.
-	# Only this machine's own program can answer.
-	if [ ! -x "$(HOST_DIR)/writ$(HOST_GOEXE)" ]; then
-		echo "$(HOST_GOOS)/$(HOST_GOARCH) is not in PLATFORM: skipping the version-stamp check (nothing built here can run here)"
-	else
-		stamped="$$($(HOST_DIR)/writ$(HOST_GOEXE) version --short --output value)"
-		if [ "$$stamped" != "$(VERSION)" ]; then
-			echo "ERROR: version stamp did not bind."
-			echo "  build computed: $(VERSION)"
-			echo "  binary reports: $$stamped"
+	# The linker says nothing about an -X flag for a symbol that doesn't exist, so this asks a program what it carries.
+	# build/writ runs on this machine, whatever PLATFORM says, and has the same flags as the products.
+	stamped="$$(build/writ$(HOST_GOEXE) version --short --output value)"
+	if [ "$$stamped" != "$(VERSION)" ]; then
+		echo "ERROR: version stamp did not bind."
+		echo "  build computed: $(VERSION)"
+		echo "  binary reports: $$stamped"
+		echo "  The -X paths in LDFLAGS name symbols that do not exist — check $(VERSION_PACKAGE)."
+		exit 1
+	fi
+	# A release without its channel would refuse every plain `self upgrade`.
+	if [ -n "$(CHANNEL)" ]; then
+		computed="$(CHANNEL) $(if $(filter true,$(PRERELEASE)),true,false)"
+		reported="$$(build/writ$(HOST_GOEXE) version --output 'template={{.channel}} {{.prerelease}}')"
+		if [ "$$reported" != "$$computed" ]; then
+			echo "ERROR: channel stamp did not bind."
+			echo "  build computed: $$computed"
+			echo "  binary reports: $$reported"
 			echo "  The -X paths in LDFLAGS name symbols that do not exist — check $(VERSION_PACKAGE)."
 			exit 1
-		fi
-		# A release without its channel would refuse every plain `self upgrade`.
-		if [ -n "$(CHANNEL)" ]; then
-			computed="$(CHANNEL) $(if $(filter true,$(PRERELEASE)),true,false)"
-			reported="$$($(HOST_DIR)/writ$(HOST_GOEXE) version --output 'template={{.channel}} {{.prerelease}}')"
-			if [ "$$reported" != "$$computed" ]; then
-				echo "ERROR: channel stamp did not bind."
-				echo "  build computed: $$computed"
-				echo "  binary reports: $$reported"
-				echo "  The -X paths in LDFLAGS name symbols that do not exist — check $(VERSION_PACKAGE)."
-				exit 1
-			fi
 		fi
 	fi
 
@@ -238,7 +249,7 @@ test-scenario: build ## Run every scenario: the real binaries driven end to end 
 	export WRIT_SCENARIO_RUN=1 DEVLORE_SCENARIO_RUN=1
 	go test -p 1 -v -count=1 -timeout 40m ./cmd/writ ./cmd/scenario
 
-cover: generate ## Report coverage (per-package inline + total); writes coverage.out. Not a gate — use test/check for that.
+cover: generate ## Report the coverage of each package and the total, and write coverage.out (it isn't a check)
 	$(GO_TEST) -count=1 -coverprofile=coverage.out -timeout 120s || true
 	go tool cover -func=coverage.out | tail -1
 
@@ -285,15 +296,16 @@ powershell-lint: ## Lint every PowerShell script with the base layer's gate and 
 	pwsh -NoProfile -Command "Import-Module -Name PSScriptAnalyzer -RequiredVersion $(PSSCRIPTANALYZER_VERSION) \
 		-ErrorAction Stop; & '$(BASE_LAYER)/.github/scripts/Test-PowerShell.ps1'"
 
+# The checks prove this tree's own star, even when there is a saved one.
+quality-gate check check-all: export STAR := build/star
+
 # Every check of CI's quality-gate job, which runs this target, as `check` does (#670). It is one job because the
 # ruleset requires that one: a check in another couldn't stop a merge (#964).
 quality-gate: ## Run every check of CI's quality gate
 	# One machine links every platform, because the code is pure Go.
 	$(MAKE) build PLATFORM=all
 	go mod tidy -diff
-	# The committed code is what star generates now. Regenerating only what looks old would leave that to chance: a fresh
-	# clone gives every file the time of its checkout (#702).
-	$(MAKE) regenerate
+	# The build has just generated all the code, so this compares what star generates now with the committed code.
 	git --no-pager diff --exit-code -- '*.gen.go' '*.gen_test.go'
 	./scripts/Test-GuideFrontmatter.sh
 	$(MAKE) vet-all
@@ -337,7 +349,7 @@ dev: ## Activate git hooks
 	git config core.hooksPath .githooks
 	echo "Hooks activated: .githooks/pre-commit"
 
-docs: build ## Generate the CLI reference for writ, lore, star and devlore-test into docs/cli, which every build does
+docs: build ## Write the CLI reference into docs/cli, which every build does
 
 ##@ Distribution
 
@@ -396,7 +408,8 @@ dist-all: ## Build distribution archives for PLATFORM (default: every supported 
 		actual=$$(printf '%s\n' "$$listed" | grep -v '/$$' | LC_ALL=C sort)
 		if [[ "$$expected" != "$$actual" ]]; then
 			echo "ERROR: dist/$$archive does not hold exactly the products and star's extensions" >&2
-			diff <(printf '%s\n' "$$expected") <(printf '%s\n' "$$actual") | sed -n 's/^< /  missing: /p; s/^> /  extra:   /p' >&2
+			diff <(printf '%s\n' "$$expected") <(printf '%s\n' "$$actual") |
+				sed -n 's/^< /  missing: /p; s/^> /  extra:   /p' >&2
 			exit 1
 		fi
 		rm -rf "$$stage"
@@ -409,29 +422,28 @@ checksums: ## Generate SHA-256 checksums for distribution archives
 dist-clean: ## Remove distribution archives
 	rm -rf dist/
 
-##@ Code Generation
+##@ Code generation
 
-# star can't generate code for the elevator provider, whose compensation takes no activation record.
-PROVIDERS := $(filter-out $(P)/elevator,$(patsubst %/provider.go,%,$(wildcard $(P)/*/provider.go $(SP)/*/provider.go))) \
-	$(P)/mem
+# Every folder with a provider.go, and mem, which has only a resource. star can't generate code for elevator, whose
+# compensation takes no activation record.
+PROVIDERS := $(P)/mem $(filter-out $(P)/elevator, \
+	$(patsubst %/provider.go,%,$(wildcard $(P)/*/provider.go $(SP)/*/provider.go)))
 
-# star writes all of a provider's generated files in one run, so one of them stands for the rest: gen/provider.gen.go,
-# or gen/resource.gen.go for mem, which has a resource and no provider. It is old when any source beside it is newer.
-GENERATED := $(patsubst $(P)/mem/gen/provider.gen.go,$(P)/mem/gen/resource.gen.go,$(PROVIDERS:%=%/gen/provider.gen.go))
-
-.SECONDEXPANSION:
-$(GENERATED): $$(filter-out %_test.go %.gen.go,$$(wildcard $$(dir $$(@D))*.go)) | $(STAR)
-	$(STAR) devlore actions generate $(patsubst %/,%,$(dir $(@D)))
+# star generates every provider's code, every time, because a file's age doesn't say whether its code is right: a run
+# can stop halfway, and a change to star or to its templates touches no provider. XDG_DATA_HOME names a folder that
+# doesn't exist, which hides the commands installed for you: loading them makes each run take five times as long.
+.PHONY: $(PROVIDERS)
+$(PROVIDERS): | $(STAR) ## pkg/op/provider/<name>: Generate the code of one provider
+	XDG_DATA_HOME="$(CURDIR)/build/none" $(STAR) devlore actions generate $@ --silent
 
 inventory: ## Generate inventory files from op.Announce* call sites
 	$(HOST_GO) run ./cmd/devlore-inventory pkg/op/inventory/inventory.gen.go github.com/NobleFactor/devlore-cli pkg/op
 	$(HOST_GO) run ./cmd/devlore-inventory cmd/star/inventory/inventory.gen.go github.com/NobleFactor/devlore-cli cmd/star
 
-generate: $(GENERATED) ## Run all code generation
+# A build on Windows uses the committed code, because star isn't reliable there yet. The quality gate, on Linux, proves
+# that the committed code is what star generates.
+generate: $(if $(filter windows,$(HOST_GOOS)),committed-code,$(PROVIDERS)) ## Generate all code, the inventory included
 	$(MAKE) inventory
 
-regenerate: build/star ## Regenerate every generated file, whatever its age
-	for provider in $(PROVIDERS); do
-		build/star devlore actions generate "$$provider"
-	done
-	$(MAKE) inventory
+committed-code:
+	echo "On Windows, make generates no code yet: this uses the committed code."
