@@ -171,7 +171,7 @@ These programs were in recipes, and are in `scripts/`:
 9. The archives of all six platforms have the same bytes with the Makefile of #1282 and with this one.
 10. Every target that neither CI nor `make check` runs works in a copy of develop.
 11. The tests of the help and the manual fail, as they should, for ten ways of breaking the step between them and the Makefile. Tests of star's generator cover the files that it deletes and the contexts that it refuses.
-12. These checks prove nothing about star on Windows. No build, test or scenario there generates code.
+12. Windows has less proof. The tests of star's generator pass there, on small samples. No build or scenario there generates code.
 
 <a id="milestones"></a>
 
