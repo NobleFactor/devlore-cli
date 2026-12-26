@@ -1,6 +1,6 @@
 .\" SPDX-License-Identifier: Apache-2.0
 .\" Copyright (c) 2025-2026 Noble Factor. All rights reserved.
-.Dd December 25, 2026
+.Dd December 26, 2026
 .Dt DEVLORE-CLI 1
 .Os Noble Factor
 .Sh NAME
@@ -271,16 +271,18 @@ Generate the code of that provider alone, unless it is up to date.
 The second form names a provider of
 .Xr star 1
 itself.
-For
-.Pa pkg/op/provider/elevator
-this fails, because its compensation takes no activation record, and star needs one.
+This fails for a folder that has neither a provider nor a resource, and for
+.Pa pkg/op/provider/elevator ,
+because its compensation takes no activation record, and star needs one.
 .It Cm inventory
 Scan the code for its providers, and write the two inventory files.
 .It Cm generate
 Generate the code of each provider that changed, then the inventory.
-A provider has changed when one of its Go files has, or star's generator, or the star that generated its code last.
-star deletes a file of its own that a provider no longer needs, and all of them when the provider is gone.
-It deletes no file of another generator.
+A provider has changed when one of its Go files, star's generator or
+.Pa go.mod
+has, or when another star generated its code last.
+star deletes a file that a provider no longer needs, and all of its files when the provider and its resources are gone.
+It changes no file that it didn't generate, unless that file is empty.
 Every build and every test does this first.
 To generate all code again, delete
 .Pa build/generated .

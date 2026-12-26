@@ -17,24 +17,24 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
+
+	"github.com/NobleFactor/devlore-cli/cmd/star/provider/goast/gosource"
 )
 
-// announceSelectors are the functions of pkg/op that a package calls in its init to announce itself.
-var announceSelectors = map[string]bool{
-	"AnnounceProvider": true,
-	"AnnounceResource": true,
-}
+// announcers are the functions of pkg/op that a package calls in its init to announce itself.
+var announcers = []string{"AnnounceProvider", "AnnounceResource"}
 
 // main writes the inventory that its arguments ask for.
 func main() {
@@ -82,45 +82,77 @@ func main() {
 	fmt.Fprintf(os.Stderr, "wrote %s (%d packages)\n", output, len(imports))
 }
 
-// region HELPER FUNCTIONS
+// region SUPPORTING TYPES
 
-// announces reports whether a file uses one of the functions that announce a package.
-//
-// A file can import pkg/op by another name, or with a dot, which puts the functions into the file's own scope.
+// frameworkAlone gives Go's type checker pkg/op for the imports of a file, and no other package.
+type frameworkAlone struct {
+	framework *types.Package // pkg/op, with the functions that announce and nothing else
+}
+
+// region EXPORTED METHODS
+
+// region Behaviors
+
+// Import returns pkg/op.
 //
 // Parameters:
-//   - `file`: the parsed file.
+//   - `importPath`: the import path that a file names.
+//
+// Returns:
+//   - `*types.Package`: the package.
+//   - `error`: for every other import path. The type checker goes on without knowing what that package declares.
+func (f frameworkAlone) Import(importPath string) (*types.Package, error) {
+
+	if importPath != f.framework.Path() {
+		return nil, fmt.Errorf("the inventory doesn't read %s", importPath)
+	}
+	return f.framework, nil
+}
+
+// endregion
+
+// endregion
+
+// endregion
+
+// region HELPER FUNCTIONS
+
+// announces reports whether the package in a folder announces itself.
+//
+// Parameters:
+//   - `folder`: the package's folder.
+//   - `output`: the inventory's file, which it doesn't read.
 //   - `framework`: the import path of pkg/op.
 //
 // Returns:
-//   - `bool`: true when it does.
-func announces(file *ast.File, framework string) bool {
+//   - `bool`: true when a file that Go compiles for it does. A program doesn't count, because nothing can import it.
+//   - `error`: a file that can't be read, a syntax error, or files of two packages.
+func announces(folder, output, framework string) (bool, error) {
 
-	names := map[string]bool{}
-	for _, spec := range file.Imports {
-		imported, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || imported != framework {
-			continue
-		}
-		name := path.Base(framework)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		names[name] = true
+	builds, err := gosource.Builds(folder, func(name string) bool { return filepath.Join(folder, name) == output })
+	if err != nil {
+		return false, err
 	}
 
-	found := false
-	ast.Inspect(file, func(node ast.Node) bool {
-		switch node := node.(type) {
-		case *ast.Ident:
-			found = found || names["."] && announceSelectors[node.Name]
-		case *ast.SelectorExpr:
-			qualifier, ok := node.X.(*ast.Ident)
-			found = found || ok && names[qualifier.Name] && announceSelectors[node.Sel.Name]
+	for _, build := range builds {
+		if build.Name == "main" {
+			continue
 		}
-		return !found
-	})
-	return found
+		for _, name := range build.Files {
+			found, err := usesAnnouncer(name, framework)
+			if err != nil {
+				return false, err
+			}
+			if !found {
+				continue
+			}
+			leftOver, err := isLeftOver(name)
+			if err != nil || !leftOver {
+				return err == nil, err
+			}
+		}
+	}
+	return false, nil
 }
 
 // findAnnouncingPackages lists the folders whose Go code announces a package.
@@ -137,58 +169,25 @@ func announces(file *ast.File, framework string) bool {
 //   - `error`: a folder or a file that can't be read, or a syntax error, with its place.
 func findAnnouncingPackages(roots []string, output, framework string) ([]string, error) {
 
-	var folders []string
+	var announcing []string
 	for _, root := range roots {
-		names, err := goFiles(root)
+		folders, err := packageFolders(root)
 		if err != nil {
 			return nil, err
 		}
-		for _, name := range names {
-			if name == filepath.Clean(output) {
-				continue
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		for _, folder := range folders {
+			found, err := announces(folder, filepath.Clean(output), framework)
 			if err != nil {
 				return nil, err
 			}
-			if announces(file, framework) && !isLeftOver(name) {
-				folders = append(folders, filepath.Dir(name))
+			if found {
+				announcing = append(announcing, folder)
 			}
 		}
 	}
 
-	slices.Sort(folders)
-	return slices.Compact(folders), nil
-}
-
-// goFiles lists the files from which Go builds the packages in a folder and in all folders below it.
-//
-// As Go does, it leaves out tests, testdata, and each name that begins with a dot or an underscore.
-//
-// Parameters:
-//   - `root`: the folder.
-//
-// Returns:
-//   - `[]string`: the files' paths, which begin with the folder's.
-//   - `error`: a folder that can't be read.
-func goFiles(root string) ([]string, error) {
-
-	var names []string
-	//nolint:gosec // G703: repo path from the local tool's argv.
-	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		ignored := name != root && (entry.Name() == "testdata" || strings.ContainsRune("._", rune(entry.Name()[0])))
-		if ignored && entry.IsDir() {
-			return filepath.SkipDir
-		}
-		if !ignored && !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
-			names = append(names, name)
-		}
-		return nil
-	})
-	return names, err
+	slices.Sort(announcing)
+	return slices.Compact(announcing), nil
 }
 
 // isLeftOver reports whether a file is what star generated for a provider that is gone.
@@ -199,17 +198,94 @@ func goFiles(root string) ([]string, error) {
 //   - `name`: a file that announces a package.
 //
 // Returns:
-//   - `bool`: true for generated code in a folder called gen, when nobody wrote Go code in the folder above it.
-func isLeftOver(name string) bool {
+//   - `bool`: true for star's code in a folder called gen, when only star's code is left of the package above it.
+//   - `error`: a file that can't be read, or a package that is broken.
+func isLeftOver(name string) (bool, error) {
 
-	folder := filepath.Dir(name)
-	if filepath.Base(folder) != "gen" || !strings.HasSuffix(name, ".gen.go") {
-		return false
+	mark, err := gosource.Mark(name)
+	if err != nil || mark != gosource.StarMark || filepath.Base(filepath.Dir(name)) != "gen" {
+		return false, err
 	}
-	sources, err := filepath.Glob(filepath.Join(filepath.Dir(folder), "*.go"))
-	return err == nil && !slices.ContainsFunc(sources, func(source string) bool {
-		return !strings.HasSuffix(source, ".gen.go") && !strings.HasSuffix(source, "_test.go")
+
+	var markErr error
+	provider := filepath.Dir(filepath.Dir(name))
+	builds, err := gosource.Builds(provider, func(name string) bool {
+		mark, err := gosource.Mark(filepath.Join(provider, name))
+		if err != nil {
+			markErr = err
+		}
+		return mark == gosource.StarMark
 	})
+	if err != nil || markErr != nil {
+		return false, errors.Join(markErr, err)
+	}
+	return !slices.ContainsFunc(builds, func(build gosource.Build) bool { return len(build.Files) > 0 }), nil
+}
+
+// packageFolders lists a folder and all that is below it.
+//
+// As Go does, it leaves out testdata, and each name that begins with a dot or an underscore.
+//
+// Parameters:
+//   - `root`: the folder.
+//
+// Returns:
+//   - `[]string`: the folders' paths, which begin with the root's.
+//   - `error`: a folder that can't be read.
+func packageFolders(root string) ([]string, error) {
+
+	var folders []string
+	//nolint:gosec // G703: repo path from the local tool's argv.
+	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		if name != root && (entry.Name() == "testdata" || strings.ContainsRune("._", rune(entry.Name()[0]))) {
+			return filepath.SkipDir
+		}
+		folders = append(folders, name)
+		return nil
+	})
+	return folders, err
+}
+
+// usesAnnouncer reports whether a file uses one of the functions that announce a package.
+//
+// Go's type checker says what each name in the file means. A file can call pkg/op what it likes, and it can call
+// something else AnnounceProvider.
+//
+// Parameters:
+//   - `name`: the file.
+//   - `framework`: the import path of pkg/op.
+//
+// Returns:
+//   - `bool`: true when it does.
+//   - `error`: a file that can't be read, or a syntax error, with its place.
+func usesAnnouncer(name, framework string) (bool, error) {
+
+	fileSet := token.NewFileSet()
+	file, err := parser.ParseFile(fileSet, name, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return false, err
+	}
+
+	op := types.NewPackage(framework, path.Base(framework))
+	for _, announcer := range announcers {
+		signature := types.NewSignatureType(nil, nil, nil, nil, nil, false)
+		op.Scope().Insert(types.NewFunc(token.NoPos, op, announcer, signature))
+	}
+	op.MarkComplete()
+
+	meanings := types.Info{Uses: map[*ast.Ident]types.Object{}}
+	config := types.Config{Error: func(error) {}, Importer: frameworkAlone{op}}
+	//nolint:errcheck // diagnose-ignored-error: lacks other code; see docs/architecture/2.8-eventing-infrastructure.md
+	_, _ = config.Check(file.Name.Name, fileSet, []*ast.File{file}, &meanings)
+	for _, meaning := range meanings.Uses {
+		if meaning.Pkg() == op {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // writeInventory writes the file of blank imports, with the header that `star lint copyright` asks for.

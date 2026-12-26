@@ -1,6 +1,6 @@
 ---
 title: "Action namespaces"
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Action namespaces
@@ -63,7 +63,10 @@ These rules hold for every provider:
 1. The struct embeds `op.ProviderBase`. Its constructor, `NewProvider`, takes the `*op.RuntimeEnvironment`, which a method finds with `p.RuntimeEnvironment()`.
 2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, or a pointer, a list, a map or a channel of them, or a type that embeds one, because neither the engine nor a caller has one to give. `star` refuses each one that it finds through the package's own types, and a test finds the others by their Go types.
 3. An action that a run can undo returns a receipt. The engine undoes it through the compensating action that the receipt names, as the methods of `file` do when they share `CompensateFileMutation`. Otherwise it calls `Compensate<Method>`.
-4. A resource type embeds `op.ResourceBase` and has a constructor that takes the runtime environment, as [resource registration](4.3-resource-registration.md) explains. A package that has only resources, such as `mem`, needs no provider.
+4. An announced method has no type parameters, because no caller can choose the types.
+5. A resource type is an exported interface over a struct that Go doesn't export. The struct has the same name with a small first letter. The type has a constructor, `Discover<Type>`, that takes the runtime environment. [Resource registration](4.3-resource-registration.md) explains all of this. A package that has only resources, such as `mem`, needs no provider.
+
+The [guide to providers](../guides/provider-development.md#types-that-star-announces) says which other types `star` announces, and which it refuses.
 
 <a id="step-2--make-generate"></a>
 
@@ -75,13 +78,15 @@ These rules hold for every provider:
 | --- | --- |
 | `gen/provider.gen.go` | The announcement, `op.AnnounceProvider(...)`. It has the provider's surfaces and placement, its constructor, and for each method the names of its parameters with their defaults, its claims and its planner |
 | `gen/<resource>.gen.go` | The announcement of one resource type |
-| `gen/<type>.gen.go` | The announcement of a type with methods that a method of the provider returns |
+| `gen/<type>.gen.go` | The announcement of a type of the package that has methods, when an announced method returns a pointer to it, or when one of its own methods is a property |
 | `action_names.gen.go` | A constant for each action's name, such as `docker.Pull` for `docker.pull`, so that the compiler checks the names. Only a provider that reaches workflows has it |
 | `gen/*.gen_test.go` | Tests that the announcement has every method, on each surface that the provider reaches |
 
-These names are `star`'s, so it overwrites whatever has one. It deletes a file of its own that the package no longer needs, and all of them when the package has neither a provider nor a resource any more. It knows its files by the comment before the `package` line, which names their generator, so files of other generators and handwritten ones stay. At a syntax error in a handwritten file of the package, `star` names the place, and changes nothing.
+`star` replaces and deletes only its own files. It knows them by the comment before the `package` line, which names their generator, and an empty file counts as well, because an interrupted run can leave one. When another generator or a person wrote a file whose name `star` needs, it says so, and changes nothing. It deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
 
-Then make runs `cmd/devlore-inventory`. It scans the Go code for the two functions that announce, `op.AnnounceProvider` and `op.AnnounceResource`, by any name that a file gives to `pkg/op`. It stops at a syntax error, so that no package gets lost without a word. It leaves out a package with nothing but generated code, because that code doesn't build without a provider. It writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
+`star` reads the package as Go compiles it for each system that the programs run on. So Go's own rules decide which files belong to the package, and what a name in them means. The generated code is the same for every system, and `star` refuses a package that would need another one somewhere. At a syntax error outside its own output, it names the place, and changes nothing.
+
+Then make runs `cmd/devlore-inventory`. It scans the Go code for the two functions that announce, `op.AnnounceProvider` and `op.AnnounceResource`, by any name that a file gives to `pkg/op`. It stops at a syntax error, so that no package gets lost without a word. It leaves out what `star` generated for a provider that's gone, because that code doesn't build any more. It writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
 
 `star` contains the code that it generates, so a change can leave a tree whose `star` doesn't build. `make star-lkg` saves one that works as the last known good `star`. It generates the code from then on, and a broken tree can't strand that code. `make help-full` says when make generates the code of a provider again.
 
@@ -153,4 +158,4 @@ A method can have a planner, which builds what a call adds to the graph. It's a 
 | Call in a script | `<namespace>.<method>(...)` | `file.write_text(...)` |
 | Call in a workflow | `plan.<namespace>.<method>(...)` | `plan.file.write_text(...)` |
 
-Go has the form `WriteText`. Scripts, workflows and saved graphs have the form `write_text`.
+Go has the form `WriteText`. Scripts, workflows and saved graphs have the form `write_text`. One function makes the second from the first, for the engine and for `star`: `op.CamelToSnake`. It knows the letters of every alphabet. A capital after a digit begins a word, so `Read2Files` becomes `read2_files`.
