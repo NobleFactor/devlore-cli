@@ -150,14 +150,17 @@ func TestReceiverType_Methods(t *testing.T) {
 
 	rt := providerReceiverType(t)
 	expected := []string{
+		"Builds",
 		"Callable",
 		"Calls",
 		"CheckLineWidth",
+		"CompilesEverywhere",
 		"Composites",
 		"ConstGroups",
 		"Deps",
 		"Format",
 		"Funcs",
+		"GeneratedMark",
 		"LoadSourceFile",
 		"Methods",
 		"Metrics",

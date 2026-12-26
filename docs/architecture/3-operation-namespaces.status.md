@@ -1,33 +1,37 @@
-# Status: Operation Namespaces
+---
+title: "Status of action namespaces"
+updated: 2026-12-26
+---
 
-**Architecture document:** [3-operation-namespaces.md](3-operation-namespaces.md)
+<a id="status-operation-namespaces"></a>
 
-**State:** rewritten 2026-07-22 (phase-8 step 51, slice 5). The pre-`op` how-to — `internal/execution` paths,
-hand-written `actions_gen.go` `Do`/`Undo` wrappers, `op.Announce` descriptors with `Register`/`NewPlanned`
-callbacks, `SetSlotImmediate`, the `plan.package.*` examples, and the stale namespace tables (which listed
-`flow.elevate`/`flow.fatal`, `ui.success`, `shell.power_shell`, and pre-taxonomy file actions) — is replaced by the
-landed authoring workflow: hand-written provider (ProviderBase, access directive, activation-first, receipt-paired
-compensation) → `make generate` (star generates `AnnounceProvider` metadata + typed `ActionName` constants +
-`New-OpInventory` blank-import rosters) → tests (unit + fixture + the announce-in-test pattern) → catalog row +
-3.5.x design doc. The provider inventory is no longer duplicated here — [3.5](3.5-provider-catalog.md) owns it.
-The "object of the action" contract section is kept, restated on current signatures.
+# Status of action namespaces
 
-## Completion
+This page records which parts of [action namespaces](3-operation-namespaces.md) exist. All of them do, and the document agrees with the code.
 
-| Component | Status |
-|-----------|--------|
-| Announce-with-metadata registration (`AnnounceProvider`) + inventory generation | Landed |
-| Typed action-name constants (step 32) | Landed |
-| Activation-first floor (step 27) + receipt-paired compensation (steps 40/42) | Landed |
-| The three-tier Starlark surface + root promotion ([3.5.3](3.5.3-plan-provider.md)) | Landed |
-| Document rewrite onto the landed workflow | Complete 2026-07-22 (step 51 slice 5) |
+<a id="completion"></a>
 
-## Document Discrepancies
+## 1. Parts and their state
 
-None known — the 2026-07-22 rewrite grounds every claim in the current tree (Makefile `generate`/`inventory`
-targets, the gen-file shapes, the `pkg/op/server` announce-in-test pattern).
+| Part | State |
+| --- | --- |
+| A provider announces its surfaces, its placement and what each method takes and claims | Built |
+| Two files of blank imports, the inventory, link every announced provider into the programs | Built. Since [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006), a file can import `pkg/op` by any name |
+| Each action's name is a constant that the compiler checks | Built |
+| An action that a run can undo takes the activation record first, and so does its companion | Built. `star` checks it, and `op.NewMethod` checks it again |
+| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the types that the package declares, and a test the Go types of every announced method |
+| Go's own rules decide which files belong to a package, and what a name in them means | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
+| Scripts and workflows call an announced method by the names in the document | Built. Since [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006), `star` makes these names with the engine's own function |
+| make generates the code of what changed. `star` deletes its files that a provider no longer needs, and all of them when a package has lost both its provider and its resources. It changes no file of anyone else, unless that file is empty | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
 
-## Outstanding Work
+<a id="document-discrepancies"></a>
 
-None for this document. Remaining step-51 slices are tracked in
-[step 51](../plans/extract-starlark-from-op/phase-8/steps/51-documentation-debt.md).
+## 2. Differences from the code
+
+None, as of 2026-12-26.
+
+<a id="outstanding-work"></a>
+
+## 3. Open work
+
+One package, `elevator`, has a provider that nothing announces. [#679](https://github.com/NobleFactor/devlore-cli/issues/679) removes it, and [#1116](https://github.com/NobleFactor/devlore-cli/issues/1116) builds its successor.

@@ -1,149 +1,161 @@
-# Action Namespaces
+---
+title: "Action namespaces"
+updated: 2026-12-26
+---
 
-> **Status:** rewritten 2026-07-22 (phase-8 step 51, slice 5). The pre-`op` how-to — `internal/execution` paths,
-> hand-written `actions_gen.go` wrappers with `Do`/`Undo`, `op.Announce` descriptors with `Register`/`NewPlanned`
-> callbacks, `SetSlotImmediate` — is replaced by the landed authoring workflow: a hand-written provider +
-> `make generate` (announcement, action-name constants, inventory). The provider inventory itself is owned by
-> [3.5-provider-catalog.md](3.5-provider-catalog.md) and is no longer duplicated here. Companion:
-> [`3-operation-namespaces.status.md`](3-operation-namespaces.status.md).
+# Action namespaces
 
-This document describes how to add a new action namespace to the execution engine.
+An action namespace is one Go package with a provider: a struct whose methods do the work. `star` reads the package and writes the code that announces it to the engine. This document says how to add a namespace, which rules its methods follow, and how scripts and workflows call them. The [guide to providers](../guides/provider-development.md) has the directives and the development loop, and the [status record](3-operation-namespaces.status.md) says which parts exist.
 
-See also: [2-execution-graph.md](2-execution-graph.md) · [2.1-typed-slots.md](2.1-typed-slots.md) ·
-[2.2-phase-execution.md](2.2-phase-execution.md) · [3.5-provider-catalog.md](3.5-provider-catalog.md) (the
-namespace inventory) · [4.3-resource-registration.md](4.3-resource-registration.md) (the resource half)
+<a id="architecture-overview"></a>
 
-## Architecture Overview
+## 1. Overview
 
-The engine is `pkg/op`: planners assemble a sealed `op.Graph`; `op.GraphExecutor` runs it; receipts and the trace
-record it. A **namespace** is one provider package under `pkg/op/provider/<namespace>/` — the hand-written Go
-struct whose methods are the business logic — plus the generated announcement that projects it onto the engine and
-the Starlark surface. One provider per namespace; the namespace is the provider's identity, appearing in action
-names (`file.link`), method paths (`plan.file.link(...)`), and error messages.
+The engine is the package `pkg/op`. A planner assembles a sealed `op.Graph`, an `op.GraphExecutor` runs it, and receipts and a trace record what happened. The [execution graph](2-execution-graph.md), [typed slots](2.1-typed-slots.md) and [phase execution](2.2-phase-execution.md) explain each part.
 
-The current inventory — 18 action providers with roles, access zones, and per-provider design-doc links — lives in
-the [provider catalog](3.5-provider-catalog.md). Star's own tool providers (`staranalysis`, `starcode`, …) live
-under `cmd/star/provider/` with their own inventory, announced the same way.
+The engine's namespaces are in `pkg/op/provider/<namespace>/`, and the ones that only `star` has are in `cmd/star/provider/<namespace>/`. The name of the package is the namespace. It comes first in the name of each action, such as `file.link`, and in each call, such as `plan.file.link(...)`. The [provider catalog](3.5-provider-catalog.md) lists them all.
 
-## Adding a New Namespace
+<a id="adding-a-new-namespace"></a>
 
-### Step 1 — write the provider
+<a id="checklist"></a>
 
-Create `pkg/op/provider/<namespace>/provider.go` (the style guide's provider layout, Appendix A, governs regions
-and ordering):
+## 2. Adding a namespace
+
+<a id="step-1--write-the-provider"></a>
+
+### 2.1 Write the provider
+
+Create `pkg/op/provider/<namespace>/provider.go`. This example has one action, and the method that undoes it:
 
 ```go
-// Package docker provides container actions for the operation graph.
+// Package docker provides container actions.
 package docker
 
 // Provider provides container actions.
 type Provider struct {
-	op.ProviderBase
+    op.ProviderBase
 }
 
-// NewProvider creates a docker provider bound to the given runtime environment.
-func NewProvider(runtimeEnvironment *op.RuntimeEnvironment) *Provider { ... }
+// NewProvider creates a provider for a runtime environment.
+func NewProvider(runtimeEnvironment *op.RuntimeEnvironment) *Provider {
+    return &Provider{ProviderBase: op.NewProviderBase(runtimeEnvironment)}
+}
 
 // Pull pulls a container image.
-func (p *Provider) Pull(activationRecord *op.ActivationRecord, image string) (*Resource, *Receipt, error) { ... }
+func (p *Provider) Pull(
+    activationRecord *op.ActivationRecord,
+    image string,
+) (*Resource, *Receipt, error) {
+    // Pull the image, and return it with a receipt that names it.
+}
 
-// CompensatePull removes the pulled image recorded by the receipt.
-func (p *Provider) CompensatePull(activationRecord *op.ActivationRecord, receipt *Receipt) error { ... }
+// CompensatePull removes the image that the receipt names.
+func (p *Provider) CompensatePull(
+    activationRecord *op.ActivationRecord,
+    receipt *Receipt,
+) error {
+    // Remove the image.
+}
 ```
 
-The rules the framework enforces:
+These rules hold for every provider:
 
-1. **`op.ProviderBase` embedded**; construction takes the `*op.RuntimeEnvironment` (environment access is
-   `p.RuntimeEnvironment()` — root, catalog, platform, recovery site, narrator).
-2. **Activation-first**: every provider method's first parameter is the `*op.ActivationRecord` (the step-27 floor;
-   compensating actions included).
-3. **Surface eligibility** is declared per provider and filtered per method ([3.6](3.6-method-classification.md)) —
-   planned methods contribute graph nodes; immediate methods execute at script evaluation.
-4. **Compensable methods return their receipt** and pair with `Compensate<Name>` — signatures validated at
-   registration; the receipt names its own compensating action ([2.2](2.2-phase-execution.md)). Predicates,
-   queries, and pure transforms are fallible or pure — no pair.
-5. Resource types, if the namespace has them, follow [4.3](4.3-resource-registration.md) (embed
-   `op.ResourceBase`, write the environment-aware constructor).
+1. The struct embeds `op.ProviderBase`. Its constructor, `NewProvider`, takes the `*op.RuntimeEnvironment`, which a method finds with `p.RuntimeEnvironment()`.
+2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, or a pointer, a list, a map or a channel of them, or a type that embeds one, because neither the engine nor a caller has one to give. `star` refuses each one that it finds through the package's own types, and a test finds the others by their Go types.
+3. An action that a run can undo returns a receipt. The engine undoes it through the compensating action that the receipt names, as the methods of `file` do when they share `CompensateFileMutation`. Otherwise it calls `Compensate<Method>`.
+4. An announced method has no type parameters, because no caller can choose the types.
+5. A resource type is an exported interface over a struct that Go doesn't export. The struct has the same name with a small first letter. The type has a constructor, `Discover<Type>`, that takes the runtime environment. [Resource registration](4.3-resource-registration.md) explains all of this. A package that has only resources, such as `mem`, needs no provider.
 
-### Step 2 — `make generate`
+The [guide to providers](../guides/provider-development.md#types-that-star-announces) says which other types `star` announces, and which it refuses.
 
-Codegen (the `star` binary, pinned to a Last-Known-Good snapshot so a broken tree cannot strand the gen files)
-reads the provider and emits, per package:
+<a id="step-2--make-generate"></a>
 
-| Artifact | Content |
-|---|---|
-| `gen/provider.gen.go` | the `init()` announcement: `op.AnnounceProvider(reflect.TypeFor[Provider](), role, constructor, methodMetadata)` — roles (`RoleAction` / `RoleModule` / both), the constructor, and per-method Starlark parameter names with optionality and defaults (`chmod?={{ umask 0o666 }}`) |
-| `action_names.gen.go` | the typed `op.ActionName` constants (`docker.Pull op.ActionName = "docker.pull"`) — compiler-checked action names (phase-8 step 32) |
-| `gen/<resource>.gen.go` | one announcement per resource type ([4.3](4.3-resource-registration.md)) |
+### 2.2 Generate its code
 
-`make generate` also runs `New-OpInventory`, which regenerates `pkg/op/inventory/inventory.gen.go` — the
-blank-import roster that links every announced provider into the binaries (and `cmd/star/inventory/` for star's
-own). Adding the package is automatic; there is no hand-maintained registration list.
+`make generate` runs `star` for each provider whose code isn't up to date, and `star` writes these files:
 
-### Step 3 — test
+| File | What it holds |
+| --- | --- |
+| `gen/provider.gen.go` | The announcement, `op.AnnounceProvider(...)`. It has the provider's surfaces and placement, its constructor, and for each method the names of its parameters with their defaults, its claims and its planner |
+| `gen/<resource>.gen.go` | The announcement of one resource type |
+| `gen/<type>.gen.go` | The announcement of a type of the package that has methods, when an announced method returns a pointer to it, or when one of its own methods is a property |
+| `action_names.gen.go` | A constant for each action's name, such as `docker.Pull` for `docker.pull`, so that the compiler checks the names. Only a provider that reaches workflows has it |
+| `gen/*.gen_test.go` | Tests that the announcement has every method, on each surface that the provider reaches |
 
-1. **Provider unit tests** in the package — direct method calls with a test environment; compensation round-trips
-   (`TestX_...`, `TestCompensateX_...`).
-2. **A devlore-test fixture** (`cmd/devlore-test/devloretest/data/test_<namespace>*.star`) driving the announced
-   surface end to end through `plan.assemble_definition` / `plan.run`.
-3. For engine-level tests that need a bespoke action, announce a test provider directly —
-   `op.AnnounceProvider(...)` in the test file, then `op.ReceiverRegistry().BuildAction("gate.wait")` +
-   `WithAction` (the pattern `pkg/op/server`'s integration test uses).
+`star` replaces and deletes only its own files. It knows them by the comment before the `package` line, which names their generator, and an empty file counts as well, because an interrupted run can leave one. When another generator or a person wrote a file whose name `star` needs, it says so, and changes nothing. It deletes a file that the package no longer needs, and all of its files when the package has neither a provider nor a resource any more.
 
-### Step 4 — document
+`star` reads the package as Go compiles it for each system that the programs run on. So Go's own rules decide which files belong to the package, and what a name in them means. The generated code is the same for every system, and `star` refuses a package that would need another one somewhere. At a syntax error outside its own output, it names the place, and changes nothing.
 
-A catalog row in [3.5](3.5-provider-catalog.md) and a `3.5.x` design doc + status companion on the established
-pattern (thesis, API surface, both-doors usage, the greped per-method test matrix — the step-39 bar).
+Then make runs `cmd/devlore-inventory`. It scans the Go code for the two functions that announce, `op.AnnounceProvider` and `op.AnnounceResource`, by any name that a file gives to `pkg/op`. It stops at a syntax error, so that no package gets lost without a word. It leaves out what `star` generated for a provider that's gone, because that code doesn't build any more. It writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
 
-## Provider Method Contracts
+`star` contains the code that it generates, so a change can leave a tree whose `star` doesn't build. `make star-lkg` saves one that works as the last known good `star`. It generates the code from then on, and a broken tree can't strand that code. `make help-full` says when make generates the code of a provider again.
 
-| Contract | Signature (after the activation) | Expectation |
-|----------|----------------------------------|-------------|
-| **Compensable** | `(...) (T, *Receipt, error)` | a `Compensate<Name>` companion taking the receipt |
-| **Fallible** | `(...) (T, error)` | predicates, queries, reads |
-| **Pure** | `(...) T` | path algebra and the like |
+<a id="step-3--test"></a>
 
-### Return value: the object of the action
+### 2.3 Test it
 
-The first return (T) is the **object** of the action — the thing acted upon, answering "to whom or what?":
+1. Unit tests in the package call the methods directly, with a runtime environment of their own. For an action that a run can undo, a test also undoes it.
+2. A fixture, `cmd/devlore-test/devloretest/data/test_<namespace>*.star`, plans a graph with the announced methods, runs it, and checks what it did.
+3. A test of the engine that needs an action of its own announces a provider in the test's file, and gets the action from `op.ReceiverRegistry().BuildAction(...)`. The integration test of `pkg/op/server` does that.
 
-| Method | Returns | Object |
-|--------|---------|--------|
-| `file.Link` | the `*SymbolicLink` | the symlink created |
-| `file.WriteText` | the `*Regular` | the file written |
-| `pkg.Install` | the package resource | the packages installed |
-| `service.Start` | the service resource | the service started |
-| `git.Clone` | the repository resource | the directory cloned into |
-| `file.Exists` | `bool` | whether the path exists |
+<a id="step-4--document"></a>
 
-Return the resource acted upon, not derived or summary values (checksums live on resources and receipts, not in
-return positions).
+### 2.4 Document it
 
-## The Starlark Surface
+Give the provider a row in the [provider catalog](3.5-provider-catalog.md), and a design of its own beside this one, `3.5.x`, with a status record. The design names the test of each method.
 
-Resource operations project as sub-namespaces of the plan provider's three-tier surface
-([3.5.3](3.5.3-plan-provider.md)): `plan.<namespace>.<method>(...)` for planned access, `<namespace>.<method>(...)`
-for immediate. A **root-placed** provider (`+devlore:root=true` — flow is the one today) has its methods promoted
-flat: `plan.subgraph(...)`, `plan.gather(...)`. Combinator-shaped actions supply an `op.Planner` so plan-time
-construction (bodies, cases, branch topology) is theirs ([3.5.2](3.5.2-flow-provider.md)).
+<a id="provider-method-contracts"></a>
 
-## Naming Conventions
+## 3. What a method returns
 
-| Layer | Convention | Example |
-|-------|------------|---------|
-| Action name | `<namespace>.<snake_method>` | `docker.pull`, `file.write_text` |
-| Typed constant | `<namespace>.<GoName>` in `action_names.gen.go` | `docker.Pull`, `file.WriteText` |
-| Provider method | `<GoName>` | `Provider.Pull` |
-| Compensating action | `Compensate<GoName>` → `<namespace>.compensate_<snake>` | `file.compensate_file_mutation` |
-| Starlark call | `plan.<namespace>.<snake_method>(...)` | `plan.docker.pull(...)` |
+What a method returns decides its kind. `op.NewMethod` refuses every other combination.
 
-snake_case on every serialized/Starlark surface; camelCase in Go.
+| Kind | Returns | Example |
+| --- | --- | --- |
+| Action | Nothing | `ui.Note` |
+| Fallible action | `error` | `pkg.Update` |
+| Function | `T` | `file.Join` |
+| Fallible function | `(T, error)` | `file.Exists` |
+| Compensable function | `(T, *Receipt, error)`, or `(T, *op.RecoveryStack, error)` with a receipt for each item | `file.Link`, `pkg.Install` |
 
-## Checklist
+<a id="return-value-the-object-of-the-action"></a>
 
-- [ ] `pkg/op/provider/<namespace>/provider.go` — ProviderBase, access directive, activation-first methods,
-      `Compensate<Name>` pairs with receipts
-- [ ] resource types per [4.3](4.3-resource-registration.md), if any
-- [ ] `make generate` — announcement + action-name constants + inventory (verify `gen/provider.gen.go` metadata)
-- [ ] unit tests + a devlore-test fixture
-- [ ] catalog row + `3.5.x` design doc with the greped test matrix
+### 3.1 The object of the action
+
+The first value that a method returns is the object of the action: the thing that it acted on.
+
+| Method | What it returns |
+| --- | --- |
+| `file.Link` | The symbolic link that it made |
+| `file.WriteText` | The file that it wrote |
+| `pkg.Install` | The packages that it installed |
+| `service.Start` | The service that it started |
+| `git.Clone` | The repository that it cloned |
+| `file.Exists` | Whether the path exists |
+
+Return the resource itself, and not a value that comes from it. A checksum, for example, belongs to the resource and the receipt.
+
+<a id="the-starlark-surface"></a>
+
+## 4. Calls from scripts and workflows
+
+A script calls `<namespace>.<method>(...)`, and the method runs at once. A workflow calls `plan.<namespace>.<method>(...)`, which adds a step that runs later. The [plan provider](3.5.3-plan-provider.md) has the details.
+
+A provider reaches both, unless its directive `+devlore:surface=` names one of them, `script` or `workflow`. The directive `+devlore:placement=promoted` leaves the namespace out of the calls. So `flow` has `plan.subgraph(...)` and `plan.gather(...)`, and `ui` has `note(...)` in a script and `plan.note(...)` in a workflow. A script's runtime can also refuse single methods, by [what each one claims](3.6-method-classification.md).
+
+A method can have a planner, which builds what a call adds to the graph. It's a type of the same package that implements `op.Planner`, with the name `<Method>Planner`. Each method of the [flow provider](3.5.2-flow-provider.md) that runs other steps, such as `gather`, has one.
+
+<a id="naming-conventions"></a>
+
+## 5. Names
+
+| What | Its name | Example |
+| --- | --- | --- |
+| Go method | `<Method>` | `Provider.WriteText` |
+| Action | `<namespace>.<method>` | `file.write_text` |
+| Constant for an action's name | `<namespace>.<Method>` | `file.WriteText` |
+| Compensating action | `<namespace>.compensate_<method>` | `file.compensate_file_mutation` |
+| Call in a script | `<namespace>.<method>(...)` | `file.write_text(...)` |
+| Call in a workflow | `plan.<namespace>.<method>(...)` | `plan.file.write_text(...)` |
+
+Go has the form `WriteText`. Scripts, workflows and saved graphs have the form `write_text`. One function makes the second from the first, for the engine and for `star`: `op.CamelToSnake`. It knows the letters of every alphabet. A capital after a digit begins a word, so `Read2Files` becomes `read2_files`.

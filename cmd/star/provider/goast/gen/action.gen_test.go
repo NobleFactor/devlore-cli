@@ -18,14 +18,17 @@ import (
 func TestActionNames(t *testing.T) {
 
 	names := []op.ActionName{
+		provider.Builds,
 		provider.Callable,
 		provider.Calls,
 		provider.CheckLineWidth,
+		provider.CompilesEverywhere,
 		provider.Composites,
 		provider.ConstGroups,
 		provider.Deps,
 		provider.Format,
 		provider.Funcs,
+		provider.GeneratedMark,
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
@@ -49,14 +52,17 @@ func TestActionNames(t *testing.T) {
 func TestRegister(t *testing.T) {
 
 	expected := []op.ActionName{
+		provider.Builds,
 		provider.Callable,
 		provider.Calls,
 		provider.CheckLineWidth,
+		provider.CompilesEverywhere,
 		provider.Composites,
 		provider.ConstGroups,
 		provider.Deps,
 		provider.Format,
 		provider.Funcs,
+		provider.GeneratedMark,
 		provider.LoadSourceFile,
 		provider.Methods,
 		provider.Metrics,
@@ -70,6 +76,30 @@ func TestRegister(t *testing.T) {
 	}
 	for _, name := range expected {
 		_ = getAction(t, name)
+	}
+}
+
+// TestBuildsAction_DryRun asserts Builds plans and narrates without executing.
+func TestBuildsAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.Builds)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.Builds)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
 }
 
@@ -140,6 +170,30 @@ func TestCheckLineWidthAction_DryRun(t *testing.T) {
 	}
 
 	wantSubstring := "[dry-run] " + string(provider.CheckLineWidth)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
+// TestCompilesEverywhereAction_DryRun asserts CompilesEverywhere plans and narrates without executing.
+func TestCompilesEverywhereAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.CompilesEverywhere)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.CompilesEverywhere)
 	if !strings.Contains(buf.String(), wantSubstring) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
@@ -260,6 +314,30 @@ func TestFuncsAction_DryRun(t *testing.T) {
 	}
 
 	wantSubstring := "[dry-run] " + string(provider.Funcs)
+	if !strings.Contains(buf.String(), wantSubstring) {
+		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
+	}
+}
+
+// TestGeneratedMarkAction_DryRun asserts GeneratedMark plans and narrates without executing.
+func TestGeneratedMarkAction_DryRun(t *testing.T) {
+
+	action := getAction(t, provider.GeneratedMark)
+	ctx, buf := dryRunCtx(t)
+	activationRecord := op.NewActivationRecord(nil, "", ctx)
+
+	result, undo, err := action.Do(activationRecord)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if result != nil {
+		t.Errorf("dry-run result = %v, want nil", result)
+	}
+	if undo != nil {
+		t.Errorf("dry-run undo = %v, want nil", undo)
+	}
+
+	wantSubstring := "[dry-run] " + string(provider.GeneratedMark)
 	if !strings.Contains(buf.String(), wantSubstring) {
 		t.Errorf("dry-run output = %q, want substring %q", buf.String(), wantSubstring)
 	}
