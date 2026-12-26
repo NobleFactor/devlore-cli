@@ -6,6 +6,7 @@
 package extension
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -16,6 +17,18 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/NobleFactor/devlore-cli/cmd/star/provider/goast/gosource"
+)
+
+// Each run of the generator starts the go command once or twice, and that takes long on Windows. So these tests put as
+// many samples into one run as they can.
+const (
+	// framework is the import of pkg/op.
+	framework = `"github.com/NobleFactor/devlore-cli/pkg/op"`
+
+	// obsolete is the text of a file that star generated for a declaration that is gone.
+	obsolete = gosource.StarMark + "\n\npackage sample\n"
 )
 
 // region HELPER FUNCTIONS
@@ -68,6 +81,46 @@ func generateSample(t *testing.T, module string, files map[string]string) error 
 	}
 	_, err := command.Run(nil, "sample")
 	return err
+}
+
+// refuseSample checks that star refuses a module's package `sample`, and that it changes no file.
+//
+// One of star's own files is there without a declaration behind it. star would delete it if it went on.
+//
+// Parameters:
+//   - `t`: the test, which fails when star accepts the package, or changes a file.
+//   - `files`: the text of each file, by its path in the module.
+//   - `wants`: what the error has to say.
+func refuseSample(t *testing.T, files map[string]string, wants ...string) {
+
+	t.Helper()
+
+	files = maps.Clone(files)
+	files["sample/gen/obsolete.gen.go"] = obsolete
+	module := sampleModule(t)
+	err := generateSample(t, module, files)
+	for _, want := range wants {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("generate ended with %v, want an error with %q", err, want)
+		}
+	}
+	if got := sampleTexts(t, module); !maps.Equal(got, files) {
+		t.Errorf("the module holds\n%v, want the files as they were:\n%v",
+			slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(files)))
+	}
+}
+
+// sampleFile writes a file of the package `sample`.
+//
+// Parameters:
+//   - `imports`: the lines of its import block, or "" for none.
+//   - `declared`: its declarations.
+//
+// Returns:
+//   - `string`: the file's text.
+func sampleFile(imports, declared string) string {
+
+	return "package sample\n\nimport (\n" + imports + "\n)\n\n" + declared + "\n"
 }
 
 // sampleFiles lists a module's files, except for Go's own, the generator, and star's copies of what it replaced.
@@ -151,27 +204,18 @@ func sampleModule(t *testing.T) string {
 	return module
 }
 
-// sampleProvider writes the source of a provider with one action.
+// sampleProvider writes a provider with one action.
 //
 // Parameters:
-//   - `directive`: a line for the end of the provider's doc comment.
-//   - `imports`: lines for the import block, besides the one of pkg/op.
-//   - `more`: declarations to add at the end.
+//   - `directive`: a line for the end of the provider's doc comment, or "" for none.
 //
 // Returns:
-//   - `string`: the text of the package's provider.go.
-func sampleProvider(directive, imports, more string) string {
+//   - `string`: the text of a file of the package `sample`.
+func sampleProvider(directive string) string {
 
-	return `package sample
-
-import (
-	` + imports + `
-	"github.com/NobleFactor/devlore-cli/pkg/op"
-)
-
-// Provider is a fixture.
+	return sampleFile(framework, `// Provider is a fixture.
 //
-// ` + directive + `
+// `+directive+`
 type Provider struct {
 	op.ProviderBase
 }
@@ -180,42 +224,31 @@ type Provider struct {
 func NewProvider(environment *op.RuntimeEnvironment) *Provider { return nil }
 
 // Greet returns a greeting.
-func (p *Provider) Greet(name string) string { return "hello " + name }
-` + more
+func (p *Provider) Greet(name string) string { return "hello " + name }`)
 }
 
-// sampleResource writes the source of one resource: an interface, the struct behind it, and the constructor.
+// sampleResource writes a resource: an interface, the struct behind it, and the constructor.
 //
 // Parameters:
 //   - `name`: the interface's name. The struct has the same name with a small first letter.
-//   - `imports`: lines for the import block, besides the one of pkg/op.
-//   - `more`: declarations to add at the end.
 //
 // Returns:
-//   - `string`: the text of a file of the package.
-func sampleResource(name, imports, more string) string {
+//   - `string`: the text of a file of the package `sample`.
+func sampleResource(name string) string {
 
 	structName := strings.ToLower(name[:1]) + name[1:]
-	return `package sample
-
-import (
-	` + imports + `
-	"github.com/NobleFactor/devlore-cli/pkg/op"
-)
-
-// ` + name + ` is a fixture.
-type ` + name + ` interface {
+	return sampleFile(framework, `// `+name+` is a fixture.
+type `+name+` interface {
 	op.Resource
 	sealedResource()
 }
 
-type ` + structName + ` struct{ op.ResourceBase }
+type `+structName+` struct{ op.ResourceBase }
 
-func (r *` + structName + `) sealedResource() {}
+func (r *`+structName+`) sealedResource() {}
 
-// Discover` + name + ` finds one.
-func Discover` + name + `(environment *op.RuntimeEnvironment, value any) (` + name + `, error) { return nil, nil }
-` + more
+// Discover`+name+` finds one.
+func Discover`+name+`(environment *op.RuntimeEnvironment, value any) (`+name+`, error) { return nil, nil }`)
 }
 
 // sampleTexts reads a module's files, except for those that sampleFiles leaves out.
@@ -245,64 +278,31 @@ func sampleTexts(t *testing.T, module string) map[string]string {
 
 // --- Generate ---
 
-// TestGenerate_AcceptsOtherParameter asserts that star refuses nothing that only looks like a context.
-func TestGenerate_AcceptsOtherParameter(t *testing.T) {
-
-	for name, more := range map[string]string{
-		"alias in a comment": `
-type Code string
-
-/*
-type Code = context.Context
-*/
-
-func (p *Provider) Read(code Code) string { return "" }`,
-		"field of a struct": `
-type Options struct{ Parent context.Context }
-
-func (p *Provider) Read(options Options) string { return "" }`,
-		"field of a struct from another package": `
-func (p *Provider) Read(request *http.Request) string { return "" }`,
-		"parameter of a function": `
-func (p *Provider) Read(run func(ctx context.Context) error) string { return "" }`,
-		"type called unknown": `
-type unknown string
-
-func (p *Provider) Read(names []unknown) string { return "" }`,
-	} {
-		t.Run(name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			err := generateSample(t, module, map[string]string{
-				"sample/provider.go": sampleProvider("", `"context"
-	"net/http"`, more),
-			})
-			if err != nil {
-				t.Fatalf("generate: %v", err)
-			}
-			got, want := announcement(t, module, "provider"), `"Read": {ParameterNames: []string{`
-			if !strings.Contains(got, want) {
-				t.Errorf("the announcement lacks %s:\n%s", want, got)
-			}
-		})
-	}
-}
-
-// TestGenerate_AnnouncesTypesBehindResource asserts that star finds the types that a script gets from a resource.
+// TestGenerate_AnnouncesResource asserts that star finds all that a script can do with a resource.
 //
-// It finds them in a package with a provider and in one without: a type that a method of the resource returns, a type
-// that a method of that one returns, and a type with a property. A resource's method has no companion, whatever its
-// name begins with.
-func TestGenerate_AnnouncesTypesBehindResource(t *testing.T) {
+// These are the values of Starlark that its typed constructor takes, and four kinds of methods: its own, those of a
+// type that one of them returns, those of a type that a method of that one returns, and those of a type with a
+// property. A resource's method has no companion, whatever its name begins with.
+//
+// A package can have a resource without a provider. Only such a package can import pkg/op with a dot, because pkg/op
+// has the name Provider, too.
+func TestGenerate_AnnouncesResource(t *testing.T) {
 
-	resource := sampleResource("Resource", "", `
+	resource := sampleResource("Link")
+	more := sampleFile(`lark "go.starlark.net/starlark"
+	`+framework, `type Function = *lark.Function
+
+type Source interface{ Function | lark.String | string }
+
+func NewLink[T Source](environment *op.RuntimeEnvironment, value T) (Link, error) { return nil, nil }
+
 type Line struct{}
 
 func (l *Line) Print(words []string) string { return "" }
 
 type Repair struct{}
 
-func (p *Repair) Finish(reason string) string { return "" }
+func (r *Repair) Finish(reason string) string { return "" }
 
 type Session struct{}
 
@@ -315,15 +315,18 @@ type Setting struct{}
 // +devlore:property
 func (s *Setting) Value() string { return "" }
 
-func (r *resource) Open(name string) (*Session, error) { return nil, nil }
+func (l *link) Open(name string) (*Session, error) { return nil, nil }
 
-func (r *resource) CompensateOpen(name string) (*Repair, error) { return nil, nil }
-`)
+func (l *link) CompensateOpen(name string) (*Repair, error) { return nil, nil }`)
+
+	withDot := strings.NewReplacer(framework, ". "+framework, "op.", "")
 	for name, files := range map[string]map[string]string{
 		"with a provider": {
-			"sample/provider.go": sampleProvider("", "", ""), "sample/resource.go": resource,
+			"sample/link.go": resource, "sample/more.go": more, "sample/provider.go": sampleProvider(""),
 		},
-		"without a provider": {"sample/resource.go": resource},
+		"without a provider": {
+			"sample/link.go": withDot.Replace(resource), "sample/more.go": withDot.Replace(more),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 
@@ -332,11 +335,12 @@ func (r *resource) CompensateOpen(name string) (*Repair, error) { return nil, ni
 				t.Fatalf("generate: %v", err)
 			}
 			for name, want := range map[string]string{
-				"line":     `"Print": {ParameterNames: []string{"words"}}`,
-				"repair":   `"Finish": {ParameterNames: []string{"reason"}}`,
-				"resource": `map[string][]string{ "Open": {"name"}, "CompensateOpen": {"name"}, }`,
-				"session":  `"Next": {ParameterNames: []string{"count"}}`,
-				"setting":  `"Value": {ParameterNames: []string{}, Modifiers: op.ModifierProperty}`,
+				"line": `"Print": {ParameterNames: []string{"words"}}`,
+				"link": `map[string][]string{ "Open": {"name"}, "CompensateOpen": {"name"}, }, ` +
+					"reflect.TypeFor[starlark.String](), reflect.TypeFor[*starlark.Function](), ) }",
+				"repair":  `"Finish": {ParameterNames: []string{"reason"}}`,
+				"session": `"Next": {ParameterNames: []string{"count"}}`,
+				"setting": `"Value": {ParameterNames: []string{}, Modifiers: op.ModifierProperty}`,
 			} {
 				if got := announcement(t, module, name); !strings.Contains(got, want) {
 					t.Errorf("the announcement of %s lacks %s:\n%s", name, want, got)
@@ -346,35 +350,38 @@ func (r *resource) CompensateOpen(name string) (*Repair, error) { return nil, ni
 	}
 }
 
-// TestGenerate_DeletesFilesOfLostPackage asserts that a package without a provider or a resource loses star's files.
+// TestGenerate_DeletesFilesOfLostPackage asserts that star cleans up behind a provider, and behind each resource.
 //
-// The files show that there was one. So star takes a folder without a declaration and without such files for a mistake.
+// Its files show that there was one. So star takes a folder without a declaration and without such files for a mistake.
 // Another generator's file shows nothing.
 func TestGenerate_DeletesFilesOfLostPackage(t *testing.T) {
 
 	module := sampleModule(t)
-	remove := func(name string) {
-		if err := os.Remove(filepath.Join(module, "sample", name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := generateSample(t, module, map[string]string{
+	others := map[string]string{
 		"sample/helpers.go":    "package sample\n",
-		"sample/provider.go":   sampleProvider("", "", ""),
-		"sample/resource.go":   sampleResource("Resource", "", ""),
 		"sample/schema.gen.go": "// Code generated by schema-gen; DO NOT EDIT.\n\npackage sample\n",
-	}); err != nil {
-		t.Fatalf("generate: %v", err)
+	}
+	files := maps.Clone(others)
+	files["sample/action_names.gen.go"] = obsolete
+	files["sample/gen/link.gen.go"] = obsolete
+	files["sample/gen/provider.gen.go"] = obsolete
+	files["sample/resource.go"] = sampleResource("Resource")
+	if err := generateSample(t, module, files); err != nil {
+		t.Fatalf("without a provider: %v", err)
+	}
+	want := []string{"sample/gen/resource.gen.go", "sample/helpers.go", "sample/resource.go", "sample/schema.gen.go"}
+	if got := sampleFiles(t, module); !slices.Equal(got, want) {
+		t.Errorf("without a provider, the module holds\n%v, want\n%v", got, want)
 	}
 
-	remove("provider.go")
-	remove("resource.go")
+	if err := os.Remove(filepath.Join(module, "sample", "resource.go")); err != nil {
+		t.Fatal(err)
+	}
 	if err := generateSample(t, module, nil); err != nil {
 		t.Fatalf("without a declaration: %v", err)
 	}
-	want := []string{"sample/helpers.go", "sample/schema.gen.go"}
-	if got := sampleFiles(t, module); !slices.Equal(got, want) {
-		t.Errorf("without a declaration, the module holds\n%v, want\n%v", got, want)
+	if got := sampleTexts(t, module); !maps.Equal(got, others) {
+		t.Errorf("without a declaration, the module holds\n%v, want the files of others alone", got)
 	}
 
 	mistake := "no provider and no resource in sample"
@@ -383,41 +390,50 @@ func TestGenerate_DeletesFilesOfLostPackage(t *testing.T) {
 	}
 }
 
-// TestGenerate_DeletesFilesOfLostSurface asserts that a provider's files follow its surfaces, and no others go.
+// TestGenerate_DeletesLostFiles asserts that a surface, a returned type and a resource take star's files along.
 //
-// The others are written by hand, or by another generator. It may give its files the same endings as star's, and it may
-// quote the line with which star marks a file.
-func TestGenerate_DeletesFilesOfLostSurface(t *testing.T) {
+// No other file goes. The others are written by hand, or by another generator. It may give its files the same endings
+// as star's, it may quote the line with which star marks a file, and it may write a part of the provider.
+func TestGenerate_DeletesLostFiles(t *testing.T) {
 
+	const mark = gosource.StarMark + "\n"
+	const schema = "// Code generated by schema-gen; DO NOT EDIT.\n\npackage sample\n"
 	module := sampleModule(t)
-	const mark = "// Code generated by go.render; DO NOT EDIT.\n"
-	schema := "// Code generated by schema-gen; DO NOT EDIT.\n\npackage "
 	writeTree(t, module, map[string]string{
 		"sample/gen/by_hand.go":         "package sample\n",
 		"sample/gen/by_hand_test.go":    "package sample\n",
 		"sample/gen/comment.gen.go":     "/*\n" + mark + "*/\npackage sample\n\n" + mark + "const comment = 1\n",
-		"sample/gen/literal.gen.go":     schema + "sample\n\nconst literal = `\n" + mark + "`\n",
-		"sample/gen/schema.gen.go":      schema + "sample\n",
-		"sample/gen/schema.gen_test.go": schema + "sample\n",
-		"sample/schema.gen.go":          schema + "sample\n",
-		"sample/schema.gen_test.go":     schema + "sample\n",
+		"sample/gen/literal.gen.go":     schema + "\nconst literal = `\n" + mark + "`\n",
+		"sample/gen/schema.gen.go":      schema,
+		"sample/gen/schema.gen_test.go": schema,
+		"sample/schema.gen.go":          schema + "\nfunc (p *Provider) Check() string { return \"\" }\n",
+		"sample/schema.gen_test.go":     schema,
 	})
-	always := append(sampleFiles(t, module),
-		"sample/gen/provider.gen.go", "sample/gen/receiver_type.gen_test.go", "sample/provider.go")
-	steps := []struct {
-		directive string
-		files     []string
-	}{
-		{"both surfaces", []string{
-			"sample/action_names.gen.go", "sample/gen/action.gen_test.go", "sample/gen/module.gen_test.go",
-		}},
-		{"+devlore:surface=script", []string{"sample/gen/module.gen_test.go"}},
-		{"+devlore:surface=workflow", []string{"sample/action_names.gen.go", "sample/gen/action.gen_test.go"}},
-	}
+	always := append(sampleFiles(t, module), "sample/gen/provider.gen.go", "sample/gen/receiver_type.gen_test.go",
+		"sample/link.go", "sample/provider.go", "sample/session.go")
 
-	for _, step := range steps {
+	nothing, link := sampleFile("", ""), sampleResource("Link")
+	session := sampleFile("", `type Session struct{}
+
+func (s *Session) Read(name string) string { return name }
+
+func (p *Provider) Open() (*Session, error) { return nil, nil }`)
+	for _, step := range []struct {
+		directive, link, session string
+		files                    []string
+	}{
+		{"both surfaces", link, session, []string{
+			"sample/action_names.gen.go", "sample/gen/action.gen_test.go", "sample/gen/link.gen.go",
+			"sample/gen/module.gen_test.go", "sample/gen/session.gen.go",
+		}},
+		{"+devlore:surface=script", link, nothing, []string{"sample/gen/link.gen.go", "sample/gen/module.gen_test.go"}},
+		{"+devlore:surface=workflow", nothing, session, []string{
+			"sample/action_names.gen.go", "sample/gen/action.gen_test.go", "sample/gen/session.gen.go",
+		}},
+	} {
 		if err := generateSample(t, module, map[string]string{
-			"sample/provider.go": sampleProvider(step.directive, "", ""),
+			"sample/link.go": step.link, "sample/provider.go": sampleProvider(step.directive),
+			"sample/session.go": step.session,
 		}); err != nil {
 			t.Fatalf("%s: %v", step.directive, err)
 		}
@@ -427,241 +443,24 @@ func TestGenerate_DeletesFilesOfLostSurface(t *testing.T) {
 		if got := sampleFiles(t, module); !slices.Equal(got, want) {
 			t.Errorf("%s: the module holds\n%v, want\n%v", step.directive, got, want)
 		}
+		if got, want := announcement(t, module, "provider"), `"Check": {`; !strings.Contains(got, want) {
+			t.Errorf("%s: the announcement lacks %s:\n%s", step.directive, want, got)
+		}
 	}
 }
 
-// TestGenerate_DeletesFileOfLostType asserts that a returned type and a resource take their files along.
-func TestGenerate_DeletesFileOfLostType(t *testing.T) {
+// TestGenerate_DryRunChangesNothing asserts that a dry run neither writes a file nor deletes an obsolete one.
+func TestGenerate_DryRunChangesNothing(t *testing.T) {
 
-	session := `
-// Session is a returned type.
-type Session struct{}
-
-// Read returns a line.
-func (s *Session) Read(name string) string { return name }
-
-// Open returns a session.
-func (p *Provider) Open() (*Session, error) { return nil, nil }
-`
-	cases := []struct {
-		name          string
-		before, after map[string]string
-		lost          string
-	}{
-		{
-			"returned type",
-			map[string]string{"sample/provider.go": sampleProvider("", "", session)},
-			map[string]string{"sample/provider.go": sampleProvider("", "", "")},
-			"sample/gen/session.gen.go",
-		},
-		{
-			"resource of a provider",
-			map[string]string{
-				"sample/provider.go": sampleProvider("", "", ""),
-				"sample/resource.go": sampleResource("Resource", "", ""),
-			},
-			map[string]string{"sample/resource.go": "package sample\n"},
-			"sample/gen/resource.gen.go",
-		},
-		{
-			"resource without a provider",
-			map[string]string{
-				"sample/link.go":     sampleResource("Link", "", ""),
-				"sample/resource.go": sampleResource("Resource", "", ""),
-			},
-			map[string]string{"sample/link.go": "package sample\n"},
-			"sample/gen/link.gen.go",
-		},
+	DryRun = true
+	t.Cleanup(func() { DryRun = false })
+	module := sampleModule(t)
+	files := map[string]string{"sample/gen/obsolete.gen.go": obsolete, "sample/provider.go": sampleProvider("")}
+	if err := generateSample(t, module, files); err != nil {
+		t.Fatalf("dry run: %v", err)
 	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			if err := generateSample(t, module, c.before); err != nil {
-				t.Fatalf("with the type: %v", err)
-			}
-			before := sampleFiles(t, module)
-			if !slices.Contains(before, c.lost) {
-				t.Fatalf("with the type, the module holds %v, without %s", before, c.lost)
-			}
-
-			if err := generateSample(t, module, c.after); err != nil {
-				t.Fatalf("without the type: %v", err)
-			}
-			want := slices.DeleteFunc(before, func(name string) bool { return name == c.lost })
-			if got := sampleFiles(t, module); !slices.Equal(got, want) {
-				t.Errorf("without the type, the module holds\n%v, want\n%v", got, want)
-			}
-		})
-	}
-}
-
-// TestGenerate_FollowsAliases asserts that a returned type gets its file by whatever name a method returns it.
-//
-// A script reaches the same methods through each name. So star has to know their parameters, and to refuse a context.
-func TestGenerate_FollowsAliases(t *testing.T) {
-
-	const session = `
-type Session struct{}
-
-func (s *Session) Read(name string) string { return name }
-`
-	cases := []struct{ name, result, declared string }{
-		{"its own name", "*Session", session},
-		{"alias", "*View", session + "\ntype View = Session\n"},
-		{"alias in parentheses", "(*(View))", session + "\ntype View = (Session)\n"},
-		{"alias of an alias of a pointer", "Handle", session + "\ntype Handle = Pointer\n\ntype Pointer = *Session\n"},
-		{"alias with a type parameter", "*View[string]", session + "\ntype View[T any] = Session\n"},
-		{"alias as the receiver", "*Session", strings.Replace(session, "s *Session", "s *View", 1) +
-			"\ntype View = Session\n"},
-		{"alias that Go exports", "*session", strings.ReplaceAll(session, "Session", "session") +
-			"\ntype Session = session\n"},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			more := c.declared + "\nfunc (p *Provider) Open() (" + c.result + ", error) { return nil, nil }\n"
-			if err := generateSample(t, module, map[string]string{
-				"sample/provider.go": sampleProvider("", "", more),
-			}); err != nil {
-				t.Fatalf("generate: %v", err)
-			}
-			got := announcement(t, module, "session")
-			for _, want := range []string{
-				"reflect.TypeFor[provider.Session]()", `"Read": {ParameterNames: []string{"name"}}`,
-			} {
-				if !strings.Contains(got, want) {
-					t.Errorf("the announcement lacks %s:\n%s", want, got)
-				}
-			}
-
-			more = strings.Replace(more, "name string", "ctx context.Context", 1)
-			err := generateSample(t, module, map[string]string{
-				"sample/provider.go": sampleProvider("", `"context"
-	"net/http"`, more),
-			})
-			if want := "ession.Read takes a context.Context"; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("with a context, generate ended with %v, want an error with %q", err, want)
-			}
-		})
-	}
-}
-
-// TestGenerate_RefusesContextParameter asserts that star refuses a context in every parameter, and writes nothing.
-//
-// Neither a script nor pkg/op has a context to give, whatever the file calls it.
-func TestGenerate_RefusesContextParameter(t *testing.T) {
-
-	const context = " takes a context.Context"
-	session := `
-// Session is a returned type.
-type Session struct{}
-
-// Open returns a session.
-func (p *Provider) Open() (*Session, error) { return nil, nil }
-
-// Read takes a context.
-func (s *Session) Read(ctx context.Context) string { return "" }
-`
-	resourceRead := `
-// Read takes a context.
-func (r *resource) Read(ctx context.Context) (string, error) { return "", nil }
-`
-	cases := []struct {
-		name  string
-		files map[string]string
-		want  string
-	}{
-		{"by its own name", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(ctx context.Context) string { return "" }`)}, "Provider.Read" + context},
-		{"renamed import", map[string]string{"sample/provider.go": sampleProvider("", `stdctx "context"`, `
-func (p *Provider) Read(ctx stdctx.Context) string { return "" }`)}, "Provider.Read" + context},
-		{"dot import", map[string]string{"sample/provider.go": sampleProvider("", `. "context"`, `
-func (p *Provider) Read(ctx Context) string { return "" }`)}, "Provider.Read" + context},
-		{"second parameter", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(name string, ctx context.Context) string { return "" }`)}, "Provider.Read" + context},
-		{"variadic parameter", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(contexts ...context.Context) string { return "" }`)}, "Provider.Read" + context},
-		{"in parentheses", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(ctx (context.Context)) string { return "" }`)}, "Provider.Read" + context},
-		{"map key", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(names map[context.Context]string) string { return "" }`)}, "Provider.Read" + context},
-		{"in containers", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-func (p *Provider) Read(all map[string][]chan *context.Context) string { return "" }`)}, "Provider.Read" + context},
-		{"type of its own", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-type Contexts []context.Context
-
-func (p *Provider) Read(all Contexts) string { return "" }`)}, "Provider.Read" + context},
-		{"embedded", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-type Session interface{ context.Context }
-
-type Options struct{ Session }
-
-func (p *Provider) Read(options Options) string { return "" }`)}, "Provider.Read" + context},
-		{"alias with a comment in it", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-type Ctx = /* the standard one */
-	context.Context
-
-func (p *Provider) Read(ctx Ctx) string { return "" }`)}, "Provider.Read" + context},
-		{"alias", map[string]string{"sample/provider.go": sampleProvider("", `"context"`, `
-type Ctx = (context.Context) // in parentheses
-
-func (p *Provider) Read(ctx Ctx) string { return "" }`)}, "Provider.Read" + context},
-		{"alias of an alias, in other files", map[string]string{
-			"sample/names.go": "package sample\n\ntype (\n\tFirst  = *Second\n\tNumber int\n)\n",
-			"sample/other.go": "package sample\n\nimport stdctx \"context\"\n\ntype Second = stdctx.Context\n",
-			"sample/provider.go": sampleProvider("", "", `
-func (p *Provider) Read(ctx []First) string { return "" }`),
-		}, "Provider.Read" + context},
-		{"alias from another package", map[string]string{
-			"requests/requests.go": "package requests\n\nimport \"context\"\n\ntype Request = context.Context\n",
-			"sample/provider.go": sampleProvider("", `"example.com/fixture/requests"`, `
-func (p *Provider) Read(request requests.Request) string { return "" }`),
-		}, "Provider.Read" + context},
-		{"embedded in another package", map[string]string{
-			"requests/requests.go": "package requests\n\nimport \"context\"\n\n" +
-				"type Session struct{ context.Context }\n",
-			"sample/provider.go": sampleProvider("", `"example.com/fixture/requests"`, `
-func (p *Provider) Read(sessions map[string]*requests.Session) string { return "" }`),
-		}, "Provider.Read" + context},
-		{"returned type", map[string]string{
-			"sample/provider.go": sampleProvider("", `"context"`, session),
-		}, "Session.Read" + context},
-		{"resource of a provider", map[string]string{
-			"sample/provider.go": sampleProvider("", "", ""),
-			"sample/resource.go": sampleResource("Resource", `"context"`, resourceRead),
-		}, "Resource.Read" + context},
-		{"resource without a provider", map[string]string{
-			"sample/resource.go": sampleResource("Resource", `"context"`, resourceRead),
-		}, "Resource.Read" + context},
-		{"resource's method that star doesn't announce", map[string]string{
-			"sample/resource.go": sampleResource("Resource", `"context"`, `
-func (r *resource) Touch(ctx context.Context) error { return nil }
-`),
-		}, "Resource.Touch" + context},
-		{"resource's parameter without a name", map[string]string{
-			"sample/resource.go": sampleResource("Resource", `"context"`, `
-func (r *resource) Read(_ context.Context) (string, error) { return "", nil }
-`),
-		}, "Resource.Read" + context},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			err := generateSample(t, module, c.files)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("generate ended with %v, want an error that %s", err, c.want)
-			}
-			want := slices.Sorted(maps.Keys(c.files))
-			if got := sampleFiles(t, module); !slices.Equal(got, want) {
-				t.Errorf("the module holds\n%v, want the sources alone:\n%v", got, want)
-			}
-		})
+	if got := sampleTexts(t, module); !maps.Equal(got, files) {
+		t.Errorf("after a dry run, the module holds\n%v, want the files as they were", slices.Sorted(maps.Keys(got)))
 	}
 }
 
@@ -675,8 +474,8 @@ func TestGenerate_KeepsLinesShort(t *testing.T) {
 		return strings.Repeat("a", letters/2) + ", " + strings.Repeat("b", letters-letters/2) + " string"
 	}
 	module := sampleModule(t)
-	err := generateSample(t, module, map[string]string{"sample/provider.go": sampleProvider("", "", `
-func (p *Provider) Fits(`+params(64)+`) string { return "" }
+	if err := generateSample(t, module, map[string]string{
+		"sample/more.go": sampleFile("", `func (p *Provider) Fits(`+params(64)+`) string { return "" }
 
 func (p *Provider) Long(`+params(65)+`) string { return "" }
 
@@ -688,8 +487,9 @@ func (p *Provider) Exact(`+params(71)+`) string { return "" }
 // Wider makes a claim.
 //
 // +devlore:claim=deterministic
-func (p *Provider) Wider(`+params(72)+`) string { return "" }`)})
-	if err != nil {
+func (p *Provider) Wider(`+params(72)+`) string { return "" }`),
+		"sample/provider.go": sampleProvider(""),
+	}); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
@@ -711,148 +511,15 @@ func (p *Provider) Wider(`+params(72)+`) string { return "" }`)})
 	}
 }
 
-// TestGenerate_KnowsPackageByItsName asserts that star finds an import by the name in its package clause, as Go does.
-//
-// The package's folder can have another name.
-func TestGenerate_KnowsPackageByItsName(t *testing.T) {
-
-	module := sampleModule(t)
-	if err := generateSample(t, module, map[string]string{
-		"formatwire/payload.go": "package payload\n\ntype Value struct{}\n",
-		"sample/provider.go": sampleProvider("", `"example.com/fixture/formatwire"`, `
-func (p *Provider) Send(value payload.Value) string { return "" }
-`),
-	}); err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	got, want := announcement(t, module, "provider"), `"Send": {ParameterNames: []string{"value"}}`
-	if !strings.Contains(got, want) {
-		t.Errorf("the announcement lacks %s:\n%s", want, got)
-	}
-}
-
-// TestGenerate_KnowsRenamedFramework asserts that star knows the types of pkg/op by any name that a file gives them.
-//
-// It has to know them for a provider's base, for a resource's constructor, for the activation record, which no script
-// is asked for, and for the recovery stack, which shows that an action needs that record and isn't deterministic.
-func TestGenerate_KnowsRenamedFramework(t *testing.T) {
-
-	const framework = `"github.com/NobleFactor/devlore-cli/pkg/op"`
-	provider := sampleProvider("", "", `
-// Read returns a line.
-func (p *Provider) Read(activation *op.ActivationRecord, name string) string { return name }
-`)
-	refusals := map[string]string{
-		"compensable action Provider.Remove": sampleProvider("", "", `
-// Remove lacks the activation record.
-func (p *Provider) Remove(name string) (string, *op.RecoveryStack, error) { return name, nil, nil }
-`),
-		"method Remove: claims deterministic": sampleProvider("", "", `
-// Remove changes something, whatever it claims.
-//
-// +devlore:claim=deterministic
-func (p *Provider) Remove(activation *op.ActivationRecord) (string, *op.RecoveryStack, error) { return "", nil, nil }
-`),
-	}
-	resource := sampleResource("Link", "", "")
-	cases := []struct {
-		name   string
-		rename *strings.Replacer
-	}{
-		{"its own name", strings.NewReplacer()},
-		{"renamed import", strings.NewReplacer(framework, "framework "+framework, "op.", "framework.")},
-		{"aliases", strings.NewReplacer(
-			"*op.ActivationRecord", "Activation", "op.ProviderBase", "Base", "op.RecoveryStack", "Stack",
-			"op.RuntimeEnvironment", "Environment",
-		)},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			if err := generateSample(t, module, map[string]string{
-				"sample/names.go": "package sample\n\nimport " + framework + "\n\ntype (\n" +
-					"\tActivation  = *op.ActivationRecord\n\tBase        = op.ProviderBase\n" +
-					"\tEnvironment = op.RuntimeEnvironment\n\tStack       = op.RecoveryStack\n)\n",
-				"sample/link.go":     c.rename.Replace(resource),
-				"sample/provider.go": c.rename.Replace(provider),
-			}); err != nil {
-				t.Fatalf("generate: %v", err)
-			}
-
-			got, want := announcement(t, module, "provider"), `"Read": {ParameterNames: []string{"name"}}`
-			if !strings.Contains(got, want) {
-				t.Errorf("the announcement lacks %s:\n%s", want, got)
-			}
-			if got, want := sampleFiles(t, module), "sample/gen/link.gen.go"; !slices.Contains(got, want) {
-				t.Errorf("the module holds\n%v, without the resource's file %s", got, want)
-			}
-
-			for want, source := range refusals {
-				err := generateSample(t, module, map[string]string{"sample/provider.go": c.rename.Replace(source)})
-				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("generate ended with %v, want an error with %q", err, want)
-				}
-			}
-		})
-	}
-
-	// Go lets a package import pkg/op with a dot unless the package declares a name of pkg/op itself, such as Provider.
-	t.Run("dot import", func(t *testing.T) {
-
-		module := sampleModule(t)
-		if err := generateSample(t, module, map[string]string{
-			"sample/link.go": strings.NewReplacer(framework, ". "+framework, "op.", "").Replace(resource),
-		}); err != nil {
-			t.Fatalf("generate: %v", err)
-		}
-		if got, want := sampleFiles(t, module), "sample/gen/link.gen.go"; !slices.Contains(got, want) {
-			t.Errorf("the module holds\n%v, without the resource's file %s", got, want)
-		}
-	})
-}
-
-// TestGenerate_DryRunChangesNothing asserts that a dry run neither writes a file nor deletes an obsolete one.
-func TestGenerate_DryRunChangesNothing(t *testing.T) {
-
-	module := sampleModule(t)
-	if err := generateSample(t, module, map[string]string{
-		"sample/provider.go": sampleProvider("", "", ""),
-	}); err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	before := sampleFiles(t, module)
-
-	DryRun = true
-	t.Cleanup(func() { DryRun = false })
-	if err := generateSample(t, module, map[string]string{
-		"sample/link.go":     sampleResource("Link", "", ""),
-		"sample/provider.go": sampleProvider("+devlore:surface=script", "", ""),
-	}); err != nil {
-		t.Fatalf("dry run: %v", err)
-	}
-
-	want := append(before, "sample/link.go")
-	slices.Sort(want)
-	if got := sampleFiles(t, module); !slices.Equal(got, want) {
-		t.Errorf("after a dry run, the module holds\n%v, want\n%v", got, want)
-	}
-}
-
 // TestGenerate_LeavesOutOtherPackages asserts that what isn't in a provider's package changes nothing in its code.
 //
 // The folders below it hold packages of their own, and Go leaves out some files beside it. All of them can use the same
 // names for something else.
 func TestGenerate_LeavesOutOtherPackages(t *testing.T) {
 
-	provider := sampleProvider("", "", `
-type Code string
-
-func (p *Provider) Read(code Code) string { return "" }
-`)
-	other := strings.Replace(sampleProvider("+devlore:surface=script", `"context"`, `
-type Code = context.Context
+	other := strings.Replace(sampleProvider("+devlore:surface=script"), "package sample", "package other", 1)
+	more := strings.Replace(sampleFile(`"context"
+	`+framework, `type Code = context.Context
 
 type GreetPlanner struct{}
 
@@ -862,34 +529,33 @@ func DiscoverThing(environment *op.RuntimeEnvironment, value any) (*Thing, error
 
 func Greet() {}
 
-func (p *Provider) Write(code Code) string { return "" }
-`), "package sample", "package other", 1)
+func (p *Provider) Write(code Code) string { return "" }`), "package sample", "package other", 1)
+	files := map[string]string{
+		"sample/_draft.go":    "package sample\n\nfunc broken( {\n",
+		"sample/aaa/more.go":  more,
+		"sample/aaa/other.go": other,
+		"sample/code.go": sampleFile("", `type Code string
 
-	alone, among := sampleModule(t), sampleModule(t)
-	if err := generateSample(t, alone, map[string]string{"sample/provider.go": provider}); err != nil {
-		t.Fatalf("generate the provider alone: %v", err)
+func (p *Provider) Read(code Code) string { return "" }`),
+		"sample/provider.go":  sampleProvider(""),
+		"sample/zzz/more.go":  more,
+		"sample/zzz/other.go": other,
 	}
-	if err := generateSample(t, among, map[string]string{
-		"sample/_draft.go": "package sample\n\nfunc broken( {\n", "sample/aaa/other.go": other,
-		"sample/provider.go": provider, "sample/zzz/other.go": other,
-		"sample/tool.go": "//go:build ignore\n\n" + strings.Replace(other, "package other", "package main", 1),
-	}); err != nil {
-		t.Fatalf("generate the provider among others: %v", err)
+	module := sampleModule(t)
+	if err := generateSample(t, module, files); err != nil {
+		t.Fatalf("generate: %v", err)
 	}
 
-	names := sampleFiles(t, alone)
-	want := append(slices.Clone(names),
-		"sample/_draft.go", "sample/aaa/other.go", "sample/tool.go", "sample/zzz/other.go")
+	want := append(slices.Collect(maps.Keys(files)), "sample/action_names.gen.go", "sample/gen/action.gen_test.go",
+		"sample/gen/module.gen_test.go", "sample/gen/provider.gen.go", "sample/gen/receiver_type.gen_test.go")
 	slices.Sort(want)
-	if got := sampleFiles(t, among); !slices.Equal(got, want) {
-		t.Fatalf("among others, the module holds\n%v, want\n%v", got, want)
+	if got := sampleFiles(t, module); !slices.Equal(got, want) {
+		t.Errorf("the module holds\n%v, want\n%v", got, want)
 	}
-	for _, name := range names {
-		got, gotErr := os.ReadFile(filepath.Join(among, name))
-		want, wantErr := os.ReadFile(filepath.Join(alone, name))
-		if gotErr != nil || wantErr != nil || string(got) != string(want) {
-			t.Errorf("among others, %s holds\n%s (%v), want\n%s (%v)", name, got, gotErr, want, wantErr)
-		}
+	methods := `map[string]op.MethodMetadata{ "Greet": {ParameterNames: []string{"name"}}, ` +
+		`"Read": {ParameterNames: []string{"code"}}, }`
+	if got := announcement(t, module, "provider"); !strings.Contains(got, methods) {
+		t.Errorf("the announcement lacks %s:\n%s", methods, got)
 	}
 }
 
@@ -901,22 +567,8 @@ func TestGenerate_NamesMethodsAsEngineDoes(t *testing.T) {
 
 	module := sampleModule(t)
 	if err := generateSample(t, module, map[string]string{
-		"sample/provider.go": sampleProvider("", "", `
-type ÜberSicht struct{}
-
-func (u *ÜberSicht) Read2Files(größe2Tief int) string { return "" }
-
-func (p *Provider) Öffne2Dateien(größe2Tief int) *ÜberSicht { return nil }
-
-func (p *Provider) GreetPlanned(name string) (string, error) { return name, nil }
-
-func (p *Provider) ListPlanned() string { return "" }
-`),
-		"sample/übung.go": `package sample
-
-import "github.com/NobleFactor/devlore-cli/pkg/op"
-
-type Übung interface {
+		"sample/provider.go": sampleProvider(""),
+		"sample/übung.go": sampleFile(framework, `type Übung interface {
 	op.Resource
 	Read2Files(größe2Tief int) string
 }
@@ -926,7 +578,16 @@ type übung struct{ op.ResourceBase }
 func (ü *übung) Read2Files(größe2Tief int) string { return "" }
 
 func DiscoverÜbung(environment *op.RuntimeEnvironment, value any) (Übung, error) { return nil, nil }
-`,
+
+type ÜberSicht struct{}
+
+func (u *ÜberSicht) Read2Files(größe2Tief int) string { return "" }
+
+func (p *Provider) Öffne2Dateien(größe2Tief int) *ÜberSicht { return nil }
+
+func (p *Provider) GreetPlanned(name string) (string, error) { return name, nil }
+
+func (p *Provider) ListPlanned() string { return "" }`),
 	}); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -950,85 +611,285 @@ func DiscoverÜbung(environment *op.RuntimeEnvironment, value any) (Übung, erro
 	}
 }
 
-// TestGenerate_NamesSourceTypes asserts that a resource's typed constructor tells which types of Starlark it takes.
+// TestGenerate_ReadsFilesAsGoDoes asserts that star announces what Go makes of a file, and not what it looks like.
 //
-// It tells so in its constraint, whatever that is called, and whatever the file calls Starlark's package.
-func TestGenerate_NamesSourceTypes(t *testing.T) {
+// Each case is a file of the same provider, with imports of its own. A script reaches the methods of a returned type by
+// every name that a method returns it by, so star has to find their parameters behind each of them.
+func TestGenerate_ReadsFilesAsGoDoes(t *testing.T) {
 
-	module := sampleModule(t)
-	if err := generateSample(t, module, map[string]string{
-		"sample/resource.go": sampleResource("Resource", `lark "go.starlark.net/starlark"`, `
-type Function = *lark.Function
+	returned := func(name string) string {
+		return "reflect.TypeFor[provider." + name + `](), map[string]op.MethodMetadata{ "Read": ` +
+			`{ParameterNames: []string{"name"}}, }`
+	}
+	cases := []struct {
+		name     string
+		imports  string // the lines of the file's import block
+		declared string // its declarations
+		file     string // the announcement that star makes of them
+		want     string // what that has to say
+	}{
+		// Parameters that only look as if they had a context in them.
+		{
+			name: "alias in a comment", declared: `type Code string
 
-type Source interface{ Function | lark.String | string }
+/*
+type Code = context.Context
+*/
 
-func NewResource[T Source](environment *op.RuntimeEnvironment, value T) (Resource, error) { return nil, nil }
-`),
-	}); err != nil {
-		t.Fatalf("generate: %v", err)
+func (p *Provider) TakeCode(code Code) string { return "" }`,
+			file: "provider", want: `"TakeCode": {ParameterNames: []string{"code"}}`,
+		},
+		{
+			name: "field of a struct", imports: `"context"`, declared: `type Options struct{ Parent context.Context }
+
+func (p *Provider) TakeOptions(choice Options) string { return "" }`,
+			file: "provider", want: `"TakeOptions": {ParameterNames: []string{"choice"}}`,
+		},
+		{
+			name: "field of a struct from another package", imports: `"net/http"`,
+			declared: `func (p *Provider) TakeRequest(request *http.Request) string { return "" }`,
+			file:     "provider", want: `"TakeRequest": {ParameterNames: []string{"request"}}`,
+		},
+		{
+			name: "parameter of a function", imports: `"context"`,
+			declared: `func (p *Provider) TakeFunction(run func(ctx context.Context) error) string { return "" }`,
+			file:     "provider", want: `"TakeFunction": {ParameterNames: []string{"run"}}`,
+		},
+		{
+			name: "type called unknown", declared: `type unknown string
+
+func (p *Provider) TakeUnknown(names []unknown) string { return "" }`,
+			file: "provider", want: `"TakeUnknown": {ParameterNames: []string{"names"}}`,
+		},
+
+		// Packages by the name in their package clause, and by the one that a file gives them.
+		{
+			name: "package that isn't called like its folder", imports: `"example.com/fixture/formatwire"`,
+			declared: `func (p *Provider) TakePayload(value payload.Value) string { return "" }`,
+			file:     "provider", want: `"TakePayload": {ParameterNames: []string{"value"}}`,
+		},
+		{
+			name: "activation record by a renamed import", imports: "engine " + framework,
+			declared: `func (p *Provider) TakeRecord(activation *engine.ActivationRecord, name string) string {
+	return ""
+}`,
+			file: "provider", want: `"TakeRecord": {ParameterNames: []string{"name"}}`,
+		},
+		{
+			name: "activation record by an alias", imports: "engine " + framework, declared: `type (
+	Activation  = *engine.ActivationRecord
+	Base        = engine.ProviderBase
+	Environment = engine.RuntimeEnvironment
+)
+
+func (p *Provider) TakeAlias(activation Activation, name string) string { return "" }`,
+			file: "provider", want: `"TakeAlias": {ParameterNames: []string{"name"}}`,
+		},
+		{
+			name: "resource whose constructor promises less", imports: "engine " + framework,
+			declared: `type Link interface {
+	engine.Resource
+	sealedLink()
+}
+
+type link struct{ engine.ResourceBase }
+
+func (l *link) sealedLink() {}
+
+func DiscoverLink(environment *Environment, value any) (engine.Resource, error) { return nil, nil }`,
+			file: "link", want: "return provider.DiscoverLink(runtimeEnvironment, identity)",
+		},
+
+		// Parameters that star knows by their types.
+		{
+			name: "args", declared: `func (p *Provider) List(args []string) string { return "" }`,
+			file: "provider", want: `"List": {ParameterNames: []string{"*args"}}`,
+		},
+		{
+			name: "args in parentheses", declared: `func (p *Provider) ListInner(args ([]string)) string { return "" }`,
+			file: "provider", want: `"ListInner": {ParameterNames: []string{"*args"}}`,
+		},
+		{
+			name: "args by an alias", declared: `type Names = []string
+
+func (p *Provider) ListNames(args Names) string { return "" }`,
+			file: "provider", want: `"ListNames": {ParameterNames: []string{"*args"}}`,
+		},
+		{
+			name: "kwargs", declared: `func (p *Provider) Set(kwargs map[string]any) string { return "" }`,
+			file: "provider", want: `"Set": {ParameterNames: []string{"**kwargs"}}`,
+		},
+		{
+			name:     "kwargs in parentheses",
+			declared: `func (p *Provider) SetInner(kwargs (map[string]any)) string { return "" }`,
+			file:     "provider", want: `"SetInner": {ParameterNames: []string{"**kwargs"}}`,
+		},
+		{
+			name: "kwargs by an alias", declared: `type Values = map[string]any
+
+func (p *Provider) SetValues(kwargs Values) string { return "" }`,
+			file: "provider", want: `"SetValues": {ParameterNames: []string{"**kwargs"}}`,
+		},
+		{
+			name: "defaults", declared: `// Wait has defaults.
+//
+// +devlore:defaults count=3,names=nobody
+func (p *Provider) Wait(count int, names []string) string { return "" }`,
+			file: "provider", want: `"Wait": {ParameterNames: []string{"count?=3", "names?"}}`,
+		},
+		{
+			name: "defaults in parentheses", declared: `// WaitInner has defaults.
+//
+// +devlore:defaults count=3,names=nobody
+func (p *Provider) WaitInner(count (int), names ([]string)) string { return "" }`,
+			file: "provider", want: `"WaitInner": {ParameterNames: []string{"count?=3", "names?"}}`,
+		},
+		{
+			name: "defaults by aliases", declared: `type (
+	Count   = int
+	Persons = []string
+)
+
+// WaitCount has defaults.
+//
+// +devlore:defaults count=3,names=nobody
+func (p *Provider) WaitCount(count Count, names Persons) string { return "" }`,
+			file: "provider", want: `"WaitCount": {ParameterNames: []string{"count?=3", "names?"}}`,
+		},
+
+		// Returned types.
+		{
+			name: "returned type", declared: `type Plain struct{}
+
+func (p *Plain) Read(name string) string { return name }
+
+func (p *Provider) OpenPlain() (*Plain, error) { return nil, nil }`,
+			file: "plain", want: returned("Plain"),
+		},
+		{
+			name: "returned type by an alias", declared: `type Shown struct{}
+
+type View = Shown
+
+func (s *Shown) Read(name string) string { return name }
+
+func (p *Provider) OpenShown() (*View, error) { return nil, nil }`,
+			file: "shown", want: returned("Shown"),
+		},
+		{
+			name: "returned type by an alias in parentheses", declared: `type Inner struct{}
+
+type Outer = (Inner)
+
+func (i *Inner) Read(name string) string { return name }
+
+func (p *Provider) OpenInner() ((*(Outer)), error) { return nil, nil }`,
+			file: "inner", want: returned("Inner"),
+		},
+		{
+			name: "returned type by an alias of an alias of a pointer", declared: `type Target struct{}
+
+type Handle = Pointer
+
+type Pointer = *Target
+
+func (t *Target) Read(name string) string { return name }
+
+func (p *Provider) OpenTarget() (Handle, error) { return nil, nil }`,
+			file: "target", want: returned("Target"),
+		},
+		{
+			name: "returned type by an alias with a type parameter", declared: `type Single struct{}
+
+type Many[T any] = Single
+
+func (s *Single) Read(name string) string { return name }
+
+func (p *Provider) OpenSingle() (*Many[string], error) { return nil, nil }`,
+			file: "single", want: returned("Single"),
+		},
+		{
+			name: "returned type with an alias as the receiver", declared: `type Session struct{}
+
+type Receiver = Session
+
+func (r *Receiver) Read(name string) string { return name }
+
+func (p *Provider) OpenSession() (*Session, error) { return nil, nil }`,
+			file: "session", want: returned("Session"),
+		},
+		{
+			name: "returned type that Go exports by an alias alone", declared: `type hidden struct{}
+
+type Exported = hidden
+
+func (h *hidden) Read(name string) string { return name }
+
+func (p *Provider) OpenHidden() (*hidden, error) { return nil, nil }`,
+			file: "exported", want: returned("Exported"),
+		},
 	}
 
-	got := announcement(t, module, "resource")
-	for _, want := range []string{
-		`"go.starlark.net/starlark"`,
-		"reflect.TypeFor[starlark.String](), reflect.TypeFor[*starlark.Function](), ) }",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the announcement lacks %s:\n%s", want, got)
-		}
+	files := map[string]string{
+		"formatwire/payload.go": "package payload\n\ntype Value struct{}\n",
+		"sample/provider.go":    strings.Replace(sampleProvider(""), "\top.ProviderBase\n", "\tBase\n", 1),
+	}
+	for i, c := range cases {
+		files[fmt.Sprintf("sample/case%02d.go", i)] = sampleFile(c.imports, c.declared)
+	}
+	module := sampleModule(t)
+	if err := generateSample(t, module, files); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+
+			if got := announcement(t, module, c.file); !strings.Contains(got, c.want) {
+				t.Errorf("the announcement lacks %s:\n%s", c.want, got)
+			}
+		})
 	}
 }
 
-// TestGenerate_ReadsTypeBehindSpelling asserts that parentheses and aliases change nothing in a method's announcement.
-func TestGenerate_ReadsTypeBehindSpelling(t *testing.T) {
-
-	provider := sampleProvider("", "", `
-type (
-	Count  = int
-	Names  = []string
-	Values = map[string]any
-)
-
-func (p *Provider) List(args []string) string { return "" }
-
-func (p *Provider) Set(kwargs map[string]any) string { return "" }
-
-// Wait has defaults.
+// TestGenerate_RefusesContextParameter asserts that star refuses a context wherever a caller would have to give it one.
 //
-// +devlore:defaults count=3,names=nobody
-func (p *Provider) Wait(count int, names []string) string { return "" }
-`)
+// Neither a script nor pkg/op has a context to give. What stands for one is for goast to tell, and its tests have the
+// spellings.
+func TestGenerate_RefusesContextParameter(t *testing.T) {
 
-	for name, spelling := range map[string]*strings.Replacer{
-		"plain": strings.NewReplacer(),
-		"parentheses": strings.NewReplacer(
-			"args []string", "args ([]string)", "kwargs map[string]any", "kwargs (map[string]any)",
-			"count int", "count (int)", "names []string", "names ([]string)",
-		),
-		"aliases": strings.NewReplacer(
-			"args []string", "args Names", "kwargs map[string]any", "kwargs Values",
-			"count int", "count Count", "names []string", "names Names",
-		),
+	const more, provider, resource = "sample/more.go", "sample/provider.go", "sample/resource.go"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"method of a provider": {map[string]string{
+			provider: sampleProvider(""),
+			more: sampleFile(`"context"`, `func (p *Provider) Read(name string, contexts ...context.Context) string {
+	return ""
+}`),
+		}, "Provider.Read"},
+		"method of a returned type": {map[string]string{
+			provider: sampleProvider(""),
+			more: sampleFile(`"context"`, `type Session struct{}
+
+type View = Session
+
+func (s *Session) Read(ctx context.Context) string { return "" }
+
+func (p *Provider) Open() (*View, error) { return nil, nil }`),
+		}, "Session.Read"},
+		"method of a provider's resource that star doesn't announce": {map[string]string{
+			provider: sampleProvider(""), resource: sampleResource("Resource"),
+			more: sampleFile(`"context"`, `func (r *resource) Touch(ctx context.Context) error { return nil }`),
+		}, "Resource.Touch"},
+		"parameter without a name in a resource without a provider": {map[string]string{
+			resource: sampleResource("Resource"),
+			more: sampleFile(`"context"`, `func (r *resource) Read(_ context.Context) (string, error) {
+	return "", nil
+}`),
+		}, "Resource.Read"},
 	} {
-		t.Run(name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			if err := generateSample(t, module, map[string]string{
-				"sample/provider.go": spelling.Replace(provider),
-			}); err != nil {
-				t.Fatalf("generate: %v", err)
-			}
-			got := announcement(t, module, "provider")
-			for _, want := range []string{
-				`"List": {ParameterNames: []string{"*args"}}`,
-				`"Set": {ParameterNames: []string{"**kwargs"}}`,
-				`"Wait": {ParameterNames: []string{"count?=3", "names?"}}`,
-			} {
-				if !strings.Contains(got, want) {
-					t.Errorf("the announcement lacks %s:\n%s", want, got)
-				}
-			}
-		})
+		t.Run(name, func(t *testing.T) { refuseSample(t, c.files, c.want+" takes a context.Context") })
 	}
 }
 
@@ -1038,73 +899,71 @@ func (p *Provider) Wait(count int, names []string) string { return "" }
 func TestGenerate_RefusesDifferenceBetweenSystems(t *testing.T) {
 
 	const wave = "package sample\n\n// Wave waves.\nfunc (p *Provider) Wave() string { return \"\" }\n"
-	module := sampleModule(t)
-	files := map[string]string{"sample/provider.go": sampleProvider("", "", ""), "sample/wave_windows.go": wave}
-	err := generateSample(t, module, files)
-	for _, want := range []string{"gen/provider.gen.go", " on windows/amd64, windows/arm64 than on darwin/amd64, "} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("with a method for Windows alone, generate ended with %v, want an error with %q", err, want)
-		}
-	}
-	if got := sampleTexts(t, module); !maps.Equal(got, files) {
-		t.Errorf("the module holds\n%v, want the sources alone", slices.Sorted(maps.Keys(got)))
-	}
+	files := map[string]string{"sample/provider.go": sampleProvider(""), "sample/wave_windows.go": wave}
+	t.Run("a method for Windows alone", func(t *testing.T) {
+
+		refuseSample(t, files, "gen/provider.gen.go", " on windows/amd64, windows/arm64 than on darwin/amd64, ")
+	})
 
 	// Every system has one of the first two files, and every processor has the feature that the third one asks for.
 	files["sample/wave_unix.go"] = "//go:build unix\n\n" + wave
 	files["sample/level.go"] = "//go:build !amd64 || amd64.v1\n\n" + strings.ReplaceAll(wave, "Wave", "Level")
-	if err := generateSample(t, module, files); err != nil {
-		t.Fatalf("with two methods for each system, generate ended with %v", err)
-	}
-	for _, want := range []string{`"Level": {`, `"Wave": {`} {
-		if got := announcement(t, module, "provider"); !strings.Contains(got, want) {
-			t.Errorf("the announcement lacks %s:\n%s", want, got)
+	t.Run("the same methods for each system", func(t *testing.T) {
+
+		module := sampleModule(t)
+		if err := generateSample(t, module, files); err != nil {
+			t.Fatalf("generate: %v", err)
 		}
-	}
+		for _, want := range []string{`"Level": {`, `"Wave": {`} {
+			if got := announcement(t, module, "provider"); !strings.Contains(got, want) {
+				t.Errorf("the announcement lacks %s:\n%s", want, got)
+			}
+		}
+	})
 }
 
-// TestGenerate_RefusesOtherResult asserts that a resource's constructor has to give something that is a resource.
+// TestGenerate_RefusesWhatGoCannotCompile asserts that star names every mistake in what it would write.
 //
-// It can promise less than the resource's own type, because the engine asks for no more.
-func TestGenerate_RefusesOtherResult(t *testing.T) {
+// The names of the actions go into the provider's own package, so nothing else there can have one of them. The
+// announcements call the constructors, and a resource's has to give something that is a resource.
+func TestGenerate_RefusesWhatGoCannotCompile(t *testing.T) {
 
-	const resource = "sample/resource.go"
-	const constructor = "(Resource, error) { return nil, nil }"
-	module := sampleModule(t)
-	source := sampleResource("Resource", "", "")
-	if err := generateSample(t, module, map[string]string{
-		resource: strings.Replace(source, constructor, "(op.Resource, error) { return nil, nil }", 1),
-	}); err != nil {
-		t.Fatalf("with a constructor that promises any resource, generate ended with %v", err)
-	}
+	refuseSample(t, map[string]string{
+		"sample/more.go": sampleFile("", `func Greet() {}
 
-	before := sampleTexts(t, module)
-	before[resource] = strings.Replace(source, constructor, `(string, error) { return "", nil }`, 1)
-	err := generateSample(t, module, map[string]string{resource: before[resource]})
-	if want := "string does not implement op.Resource"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("with a constructor of a string, generate ended with %v, want an error with %q", err, want)
-	}
-	if got := sampleTexts(t, module); !maps.Equal(got, before) {
-		t.Errorf("the module holds\n%v, want the files as they were", got)
-	}
+const First, Call = 1, 2
+
+type List struct{}
+
+var Wait = 3
+
+func (p *Provider) Call() string { return "" }
+
+func (p *Provider) List() string { return "" }
+
+func (p *Provider) Wait() string { return "" }`),
+		"sample/provider.go": strings.Replace(sampleProvider(""), "func NewProvider(", "func newProvider(", 1),
+		"sample/resource.go": strings.Replace(sampleResource("Resource"),
+			"(Resource, error) { return nil, nil }", `(string, error) { return "", nil }`, 1),
+	}, "Greet redeclared in this block", "Call redeclared in this block", "List redeclared in this block",
+		"Wait redeclared in this block", "undefined: provider.NewProvider", "string does not implement op.Resource")
 }
 
-// TestGenerate_RefusesWhatNobodyCanUse asserts that star writes nothing that Go couldn't compile or nobody could call.
+// TestGenerate_RefusesWhatNobodyCanUse asserts that star announces nothing that a caller couldn't reach, or pkg/op use.
 func TestGenerate_RefusesWhatNobodyCanUse(t *testing.T) {
 
-	const resource = "sample/resource.go"
-	const provider = "sample/provider.go"
-	const redeclared = "Greet redeclared in this block"
-	cases := []struct{ name, file, text, want string }{
-		{"returned type that Go doesn't export", provider, sampleProvider("", "", `
-type session struct{}
+	provider, resource := sampleProvider(""), sampleResource("Resource")
+	for _, c := range []struct{ name, source, imports, more, want string }{
+		{
+			name: "returned type that Go doesn't export", source: provider, more: `type session struct{}
 
 func (s *session) Read() string { return "" }
 
-func (p *Provider) Open() *session { return nil }
-`), "star can't announce the type session"},
-		{"two returned types for one file", provider, sampleProvider("", "", `
-type URL struct{}
+func (p *Provider) Open() *session { return nil }`,
+			want: "star can't announce the type session",
+		},
+		{
+			name: "two returned types for one file", source: provider, more: `type URL struct{}
 
 func (u *URL) Read() string { return "" }
 
@@ -1114,144 +973,168 @@ func (u *Url) Read() string { return "" }
 
 func (p *Provider) First() *URL { return nil }
 
-func (p *Provider) Second() *Url { return nil }
-`), "star needs gen/url.gen.go for two types, and Url is the second one"},
-		{"returned type whose file Go would leave out", provider, sampleProvider("", "", `
-type TableWindows struct{}
+func (p *Provider) Second() *Url { return nil }`,
+			want: "star needs gen/url.gen.go for two types, and Url is the second one",
+		},
+		{
+			name: "returned type whose file Go would leave out", source: provider, more: `type TableWindows struct{}
 
 func (t *TableWindows) Read() string { return "" }
 
-func (p *Provider) Open() *TableWindows { return nil }
-`), "Go would leave out gen/table_windows.gen.go on some systems"},
-		{"planner with a type parameter", provider, sampleProvider("", "", `
-type GreetPlanner[T any] struct{ op.ActionPlanner }
-`), "star can't announce the type GreetPlanner"},
-		{"method with a type parameter", provider, sampleProvider("", "", `
-func (p *Provider) Read[T any](value T) string { return "" }
-`), "Provider.Read has type parameters"},
-		{"provider with a type parameter", provider,
-			strings.NewReplacer("type Provider struct", "type Provider[T any] struct", "*Provider)", "*Provider[T])",
-				"*Provider {", "*Provider[int] {").Replace(sampleProvider("", "", "")),
-			"star can't announce the type Provider"},
-		{"provider that is an alias", provider,
-			strings.Replace(sampleProvider("", "", ""),
+func (p *Provider) Open() *TableWindows { return nil }`,
+			want: "Go would leave out gen/table_windows.gen.go on some systems",
+		},
+		{
+			name: "planner with a type parameter", source: provider, imports: framework,
+			more: "type GreetPlanner[T any] struct{ op.ActionPlanner }",
+			want: "star can't announce the type GreetPlanner",
+		},
+		{
+			name: "method with a type parameter", source: provider,
+			more: `func (p *Provider) Read[T any](value T) string { return "" }`,
+			want: "Provider.Read has type parameters",
+		},
+		{
+			name: "provider with a type parameter", source: strings.NewReplacer(
+				"type Provider struct", "type Provider[T any] struct", "*Provider)", "*Provider[T])",
+				"*Provider {", "*Provider[int] {").Replace(provider),
+			want: "star can't announce the type Provider",
+		},
+		{
+			name: "provider that is an alias", source: strings.Replace(provider,
 				"type Provider struct", "type Provider = provider\n\ntype provider struct", 1),
-			"Provider is an alias in sample"},
-		{"resource that is an alias", resource,
-			strings.Replace(sampleResource("Resource", "", ""),
+			want: "Provider is an alias in sample",
+		},
+		{
+			name: "resource that is an alias", source: strings.Replace(resource,
 				"type Resource interface", "type Resource = link\n\ntype link interface", 1),
-			"for a type T that the package itself defines"},
-		{"constructor of no type", resource, sampleResource("Resource", "", `
-func DiscoverLink(environment *op.RuntimeEnvironment, value any) (Resource, error) { return nil, nil }
-`), "DiscoverLink takes what a resource's constructor takes"},
-		{"constructor without an error", resource,
-			strings.Replace(sampleResource("Resource", "", ""),
+			want: "for a type T that the package itself defines",
+		},
+		{
+			name: "constructor of no type", source: resource, imports: framework,
+			more: `func DiscoverLink(environment *op.RuntimeEnvironment, value any) (Resource, error) {
+	return nil, nil
+}`,
+			want: "DiscoverLink takes what a resource's constructor takes",
+		},
+		{
+			name: "constructor without an error", source: strings.Replace(resource,
 				"(Resource, error) { return nil, nil }", "Resource { return nil }", 1),
-			"DiscoverResource takes what a resource's constructor takes"},
-		{"resource that is a struct", resource, `package sample
-
-import "github.com/NobleFactor/devlore-cli/pkg/op"
-
-type Resource struct{ op.ResourceBase }
+			want: "DiscoverResource takes what a resource's constructor takes",
+		},
+		{
+			name: "resource that is a struct", source: sampleFile(framework, `type Resource struct{ op.ResourceBase }
 
 func (r *Resource) Read(name string) string { return name }
 
-func DiscoverResource(environment *op.RuntimeEnvironment, value any) (*Resource, error) { return nil, nil }
-`, "star can't find the struct behind the resource Resource: "},
-		{"resource whose struct has another name", resource,
-			strings.NewReplacer("type resource struct", "type link struct", "*resource)", "*link)").
-				Replace(sampleResource("Resource", "", "")),
-			"star can't find the struct behind the resource Resource: "},
-		{"action with the name of a variable", provider, sampleProvider("", "", `
-var Greet = "hello"
-`), redeclared},
-		{"action with the name of a constant", provider, sampleProvider("", "", `
-const Hello, Greet = 1, 2
-`), redeclared},
-		{"action with the name of a function", provider, sampleProvider("", "", `
-func Greet() {}
-`), redeclared},
-		{"action with the name of a type", provider, sampleProvider("", "", `
-type Greet struct{}
-`), redeclared},
-		{"provider without its constructor", provider,
-			strings.Replace(sampleProvider("", "", ""), "func NewProvider(", "func newProvider(", 1),
-			"undefined: provider.NewProvider"},
-	}
+func DiscoverResource(environment *op.RuntimeEnvironment, value any) (*Resource, error) { return nil, nil }`),
+			want: "star can't find the struct behind the resource Resource: ",
+		},
+		{
+			name: "resource whose struct has another name", source: strings.NewReplacer(
+				"type resource struct", "type link struct", "*resource)", "*link)").Replace(resource),
+			want: "star can't find the struct behind the resource Resource: ",
+		},
+		{
+			name: "action that needs the activation record and doesn't take it", source: provider,
+			imports: "engine " + framework,
+			more: `func (p *Provider) Remove(name string) (string, *engine.RecoveryStack, error) {
+	return name, nil, nil
+}`,
+			want: "compensable action Provider.Remove must take *op.ActivationRecord first",
+		},
+		{
+			name: "action that changes something and claims to be deterministic", source: provider, imports: framework,
+			more: `type Stack = op.RecoveryStack
 
-	for _, c := range cases {
+// Remove changes something, whatever it claims.
+//
+// +devlore:claim=deterministic
+func (p *Provider) Remove(activation *op.ActivationRecord) (string, *Stack, error) { return "", nil, nil }`,
+			want: "method Remove: claims deterministic",
+		},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 
-			module := sampleModule(t)
-			err := generateSample(t, module, map[string]string{c.file: c.text})
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("generate ended with %v, want an error with %q", err, c.want)
-			}
-			if got, want := sampleFiles(t, module), []string{c.file}; !slices.Equal(got, want) {
-				t.Errorf("the module holds\n%v, want the source alone:\n%v", got, want)
-			}
+			refuseSample(t, map[string]string{
+				"sample/more.go": sampleFile(c.imports, c.more), "sample/sample.go": c.source,
+			}, c.want)
 		})
 	}
 }
 
-// TestGenerate_ReplacesOnlyItsOwn asserts that star changes nothing when it needs the name of another program's file.
-func TestGenerate_ReplacesOnlyItsOwn(t *testing.T) {
-
-	const schema = "// Code generated by schema-gen; DO NOT EDIT.\n\n"
-	const constant = "\n\nconst SchemaVersion = 7\n"
-	source := map[string]string{"sample/provider.go": sampleProvider("", "", `
-type Session struct{}
-
-func (s *Session) Read() string { return "" }
-
-func (p *Provider) Open() *Session { return nil }
-`)}
-	for name, text := range map[string]string{
-		"sample/action_names.gen.go":           schema + "package sample" + constant,
-		"sample/gen/action.gen_test.go":        "package sample" + constant,
-		"sample/gen/provider.gen.go":           "package sample" + constant,
-		"sample/gen/receiver_type.gen_test.go": schema + "package broken {",
-		"sample/gen/session.gen.go":            schema + "package sample" + constant,
-	} {
-		t.Run(name, func(t *testing.T) {
-
-			module := sampleModule(t)
-			files := maps.Clone(source)
-			files[name] = text
-			err := generateSample(t, module, files)
-			if want := "these files lack star's mark, and star needs their names: " + name; err == nil ||
-				!strings.Contains(err.Error(), want) {
-				t.Errorf("generate ended with %v, want an error with %q", err, want)
-			}
-			if got := sampleTexts(t, module); !maps.Equal(got, files) {
-				t.Errorf("the module holds\n%v, want the two files as they were", got)
-			}
-		})
-	}
-}
-
-// TestGenerate_StopsAtAnotherGeneratorsMistake asserts that a broken file of another generator is a mistake, too.
+// TestGenerate_RepairsBrokenGeneratedFile asserts that an error in a file of star's own doesn't stop star.
 //
-// The provider can be in that file. So star can't tell whether it is gone, not even when the file is empty.
-func TestGenerate_StopsAtAnotherGeneratorsMistake(t *testing.T) {
+// A run that somebody ends halfway leaves such a file, and so does a merge with a conflict.
+func TestGenerate_RepairsBrokenGeneratedFile(t *testing.T) {
 
+	const names, announced = "sample/action_names.gen.go", "sample/gen/provider.gen.go"
+	const tested = "sample/gen/receiver_type.gen_test.go"
 	module := sampleModule(t)
-	source := "// Code generated by schema-gen; DO NOT EDIT.\n\n" + sampleProvider("", "", "")
-	if err := generateSample(t, module, map[string]string{"sample/schema.gen.go": source}); err != nil {
+	if err := generateSample(t, module, map[string]string{"sample/provider.go": sampleProvider("")}); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
 	want := sampleTexts(t, module)
-	for _, broken := range []string{"", source + "\nfunc broken( {\n"} {
-		want["sample/schema.gen.go"] = broken
-		err := generateSample(t, module, map[string]string{"sample/schema.gen.go": broken})
-		place := filepath.Join("sample", "schema.gen.go") + ":"
-		if err == nil || !strings.Contains(err.Error(), place) {
-			t.Errorf("generate ended with %v, want an error with %q", err, place)
+	conflict := func(name string) string {
+		return strings.Replace(want[name], "package sample", "<<<<<<< ours\npackage sample", 1)
+	}
+	half := func(name string) string { return want[name][:len(want[name])/2] }
+	for _, broken := range []map[string]string{
+		{names: "", announced: conflict(announced), tested: half(tested)},
+		{names: conflict(names), announced: half(announced), tested: ""},
+		{names: half(names), announced: "", tested: conflict(tested)},
+	} {
+		if err := generateSample(t, module, broken); err != nil {
+			t.Errorf("generate: %v", err)
 		}
 		if got := sampleTexts(t, module); !maps.Equal(got, want) {
-			t.Errorf("the module holds\n%v, want\n%v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+			t.Errorf("after %q, the module holds\n%v, want\n%v", broken, got, want)
 		}
+	}
+}
+
+// TestGenerate_ReplacesOnlyItsOwn asserts that star changes nothing when it needs the names of other programs' files.
+func TestGenerate_ReplacesOnlyItsOwn(t *testing.T) {
+
+	const schema = "// Code generated by schema-gen; DO NOT EDIT.\n\n"
+	const constant = "package sample\n\nconst SchemaVersion = 7\n"
+	others := map[string]string{
+		"sample/action_names.gen.go":           schema + constant,
+		"sample/gen/action.gen_test.go":        constant,
+		"sample/gen/provider.gen.go":           constant,
+		"sample/gen/receiver_type.gen_test.go": schema + "package broken {",
+		"sample/gen/session.gen.go":            schema + constant,
+	}
+	files := maps.Clone(others)
+	files["sample/provider.go"] = sampleProvider("")
+	files["sample/session.go"] = sampleFile("", `type Session struct{}
+
+func (s *Session) Read() string { return "" }
+
+func (p *Provider) Open() *Session { return nil }`)
+	refuseSample(t, files, append(slices.Sorted(maps.Keys(others)),
+		"these files lack star's mark, and star needs their names: ")...)
+}
+
+// TestGenerate_StopsAtAnotherGeneratorsMistake asserts that a broken file of another generator is a mistake, too.
+//
+// The provider can be in that file. So star can't tell whether it is gone, not even when the file is empty. A file of
+// star's own looks like another generator's when a merge conflict above its mark hides the mark.
+func TestGenerate_StopsAtAnotherGeneratorsMistake(t *testing.T) {
+
+	broken := "// Code generated by schema-gen; DO NOT EDIT.\n\n" + sampleProvider("") + "\nfunc broken( {\n"
+	for name, c := range map[string]struct{ file, text string }{
+		"broken file": {"schema.gen.go", broken},
+		"empty file":  {"schema.gen.go", ""},
+		"hidden mark": {"action_names.gen.go", "<<<<<<< ours\n" + obsolete},
+	} {
+		t.Run(name, func(t *testing.T) {
+
+			refuseSample(t, map[string]string{
+				"sample/" + c.file: c.text, "sample/resource.go": sampleResource("Resource"),
+			}, filepath.Join("sample", c.file)+":")
+		})
 	}
 }
 
@@ -1260,75 +1143,24 @@ func TestGenerate_StopsAtAnotherGeneratorsMistake(t *testing.T) {
 // What such a package declares can't be told from what somebody deleted. The error names the place.
 func TestGenerate_StopsAtMistake(t *testing.T) {
 
-	module := sampleModule(t)
-	files := map[string]string{
-		"sample/provider.go": sampleProvider("", "", ""),
-		"sample/resource.go": sampleResource("Resource", "", ""),
-	}
-	if err := generateSample(t, module, files); err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	before := sampleFiles(t, module)
-	provider, methods, _ := strings.Cut(files["sample/provider.go"], "// Greet ")
-
-	for name, c := range map[string]struct{ file, text, want string }{
-		"syntax error in the provider": {
-			"sample/provider.go", "package sample\n\nfunc broken( {\n",
-			filepath.Join("sample", "provider.go") + ":3:14: ",
-		},
-		"syntax error beside it": {
-			"sample/resource.go", "package sample\n\nfunc broken( {\n",
-			filepath.Join("sample", "resource.go") + ":3:14: ",
-		},
-		"provider without methods": {"sample/provider.go", provider, "the Provider struct in sample has no methods"},
-		"methods without a provider": {
-			"sample/provider.go", "package sample\n\n// Greet " + methods,
-			"undefined: Provider",
-		},
+	const broken = "package sample\n\nfunc broken( {\n"
+	provider, resource := sampleProvider(""), sampleResource("Resource")
+	declared, methods, _ := strings.Cut(provider, "// Greet ")
+	for name, c := range map[string]struct{ provider, resource, want string }{
+		"syntax error in the provider": {broken, resource, filepath.Join("sample", "provider.go") + ":3:14: "},
+		"syntax error beside it":       {provider, broken, filepath.Join("sample", "resource.go") + ":3:14: "},
+		"provider without methods":     {declared, resource, "the Provider struct in sample has no methods"},
+		"methods without a provider":   {"package sample\n\n// Greet " + methods, resource, "undefined: Provider"},
 		"provider without its base": {
-			"sample/provider.go", strings.Replace(files["sample/provider.go"], "\top.ProviderBase\n", "", 1),
+			strings.Replace(provider, "\top.ProviderBase\n", "", 1), resource,
 			"Provider struct must embed op.ProviderBase",
 		},
 	} {
-		err := generateSample(t, module, map[string]string{c.file: c.text})
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: generate ended with %v, want an error with %q", name, err, c.want)
-		}
-		if got := sampleFiles(t, module); !slices.Equal(got, before) {
-			t.Errorf("%s: the module holds\n%v, want\n%v", name, got, before)
-		}
-		writeTree(t, module, files)
-	}
-}
+		t.Run(name, func(t *testing.T) {
 
-// TestGenerate_RepairsBrokenGeneratedFile asserts that an error in a file of star's own doesn't stop star.
-//
-// A run that somebody ends halfway leaves such a file, and so does a merge with a conflict. When the conflict is above
-// star's mark, star doesn't know the file for its own, and names it.
-func TestGenerate_RepairsBrokenGeneratedFile(t *testing.T) {
-
-	module := sampleModule(t)
-	files := map[string]string{"sample/provider.go": sampleProvider("", "", "")}
-	if err := generateSample(t, module, files); err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	want := sampleTexts(t, module)
-	for _, name := range []string{"sample/action_names.gen.go", "sample/gen/provider.gen.go"} {
-		text := want[name]
-		conflict := strings.Replace(text, "package sample", "<<<<<<< ours\npackage sample", 1)
-		for _, broken := range []string{"", conflict, text[:len(text)/2]} {
-			if err := generateSample(t, module, map[string]string{name: broken}); err != nil {
-				t.Errorf("generate: %v", err)
-			}
-			if got := sampleTexts(t, module); !maps.Equal(got, want) {
-				t.Errorf("after %q in %s, the module holds\n%v, want\n%v", broken, name, got, want)
-			}
-		}
-	}
-
-	files["sample/action_names.gen.go"] = "<<<<<<< ours\n" + want["sample/action_names.gen.go"]
-	place := filepath.Join("sample", "action_names.gen.go") + ":1:1: "
-	if err := generateSample(t, module, files); err == nil || !strings.Contains(err.Error(), place) {
-		t.Errorf("with a conflict above the mark, generate ended with %v, want an error with %q", err, place)
+			refuseSample(t, map[string]string{
+				"sample/provider.go": c.provider, "sample/resource.go": c.resource,
+			}, c.want)
+		})
 	}
 }
