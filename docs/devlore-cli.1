@@ -230,8 +230,8 @@ as CI does, or by itself for every system that we support.
 Check that the golangci-lint or the gocyclo on
 .Ev PATH
 is the version that CI uses.
-.It Cm shell-lint
-Check the shell scripts.
+.It Cm shell-lint , starlark-lint
+Check the shell scripts, or star's own scripts, which are Starlark.
 .It Cm powershell-lint
 Check the PowerShell scripts.
 .It Cm complexity
@@ -279,7 +279,7 @@ Scan the code for its providers, and write the two inventory files.
 .It Cm generate
 Generate the code of each provider that changed, then the inventory.
 A provider has changed when one of its Go files has, or star's generator, or the star that generated its code last.
-A generated file that a provider no longer needs is deleted.
+star deletes a file of its own that a provider no longer needs, and leaves the files of other generators alone.
 Every build and every test does this first.
 To generate all code again, delete
 .Pa build/generated .
@@ -296,7 +296,7 @@ The tools, and this machine's copies of
 and
 .Xr writ 1 .
 .It Pa build/generated/
-When the code of each provider was generated.
+When the code of each provider was generated, and by which star.
 .It Pa build/star.lkg
 The star that
 .Cm star-lkg

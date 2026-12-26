@@ -13,21 +13,21 @@ import (
 	"testing"
 )
 
-// helpRecipe is what `make help` runs. The tests run the same program, without make.
-const helpRecipe = "\tawk -f scripts/Show-MakeHelp.awk $(MAKEFILE_LIST)"
-
 var (
-	// helpPath is the program that prints the help.
-	helpPath = filepath.Join("..", "..", "scripts", "Show-MakeHelp.awk")
+	// alwaysRuns matches a line of a recipe that make runs in a dry run too: one with a plus sign, or a call of make.
+	alwaysRuns = regexp.MustCompile(`^[@-]*\+|\$[({]MAKE[)}]`)
 
 	// internalTargets are the targets that only the Makefile's own rules ask for, so nobody has to find them.
 	internalTargets = []string{
-		"$(GENERATED)", "$(NO_PROVIDERS)", "$(PLATFORM_BUILDS)", "$(SLASHED)",
-		"FORCE", "build/generated/star", "build/star", "committed-code", "other-star",
+		"$(GENERATED)", "$(NO_PROVIDERS)", "$(PLATFORM_BUILDS)", "$(SLASHED)", "build/generated/star", "build/star",
+		"ci-only", "committed-code", "committed-files", "host-build", "other-star",
 	}
 
 	// makefilePath is the repository's Makefile.
 	makefilePath = filepath.Join("..", "..", "Makefile")
+
+	// makeCall matches a line of a recipe that runs make for some targets, and does nothing else.
+	makeCall = regexp.MustCompile(`^\$\(MAKE\)( [\w=-]+)+$`)
 
 	// manualPath is the Makefile's manual, which `make help-full` shows.
 	manualPath = filepath.Join("..", "..", "docs", "devlore-cli.1")
@@ -42,7 +42,7 @@ var (
 // helpEntries lists the targets that `make help` shows.
 //
 // Parameters:
-//   - `t`: the test, which is skipped where awk isn't installed, and stops when awk fails.
+//   - `t`: the test, which stops when make fails.
 //
 // Returns:
 //   - `[]string`: each target after its heading, as `Test: cover`.
@@ -50,18 +50,23 @@ func helpEntries(t *testing.T) []string {
 
 	t.Helper()
 
-	awk, err := exec.LookPath("awk")
+	// GNU make is gmake on a Mac, whose own make is too old for this Makefile.
+	program, err := exec.LookPath("gmake")
 	if err != nil {
-		t.Skip("awk isn't installed")
+		program = "make"
 	}
-	output, err := exec.CommandContext(t.Context(), awk, "-f", helpPath, makefilePath).Output()
-	if err != nil {
-		t.Fatalf("awk -f %s: %v", helpPath, err)
+	help := exec.CommandContext(t.Context(), program, "--directory", filepath.Dir(makefilePath), "--silent", "help")
+	// The make that runs this test has options of its own, and they aren't for this one.
+	help.Env = append(os.Environ(), "MAKEFLAGS=")
+	var problems, output strings.Builder
+	help.Stderr, help.Stdout = &problems, &output
+	if err := help.Run(); err != nil {
+		t.Fatalf("%s: %v\n%s", help, err, &problems)
 	}
 
 	var entries []string
 	heading := ""
-	for line := range strings.Lines(string(output)) {
+	for line := range strings.Lines(output.String()) {
 		line = strings.TrimRight(line, "\r\n")
 		if entry, found := strings.CutPrefix(line, "  "); found {
 			target, _, _ := strings.Cut(entry, " ")
@@ -153,14 +158,40 @@ func publicTargets(t *testing.T) []string {
 	return targets
 }
 
+// --- Dry run ---
+
+// TestDryRun_RunsNoCommand proves that `make --dry-run` changes nothing.
+//
+// Even then, make runs a line that starts with a plus sign, or that calls make. The Makefile has .ONESHELL, so all the
+// other lines of that recipe run with it: such a recipe may call make, and do nothing else.
+func TestDryRun_RunsNoCommand(t *testing.T) {
+
+	recipes := map[string][]string{}
+	rule := ""
+	for _, line := range linesOf(t, makefilePath) {
+		if command, found := strings.CutPrefix(line, "\t"); found {
+			recipes[rule] = append(recipes[rule], command)
+		} else {
+			rule = line
+		}
+	}
+
+	for rule, commands := range recipes {
+		if !slices.ContainsFunc(commands, alwaysRuns.MatchString) {
+			continue
+		}
+		for _, command := range commands {
+			if !makeCall.MatchString(command) && !strings.HasPrefix(command, "#") {
+				t.Errorf("a dry run of the rule %q runs %q: give that command a target of its own", rule, command)
+			}
+		}
+	}
+}
+
 // --- Help ---
 
 // TestHelp_ShowsEveryTarget proves that `make help` shows every target that someone runs.
 func TestHelp_ShowsEveryTarget(t *testing.T) {
-
-	if !slices.Contains(linesOf(t, makefilePath), helpRecipe) {
-		t.Errorf("the Makefile has no recipe line %q, which is what this test runs", helpRecipe)
-	}
 
 	var shown []string
 	for _, entry := range helpEntries(t) {

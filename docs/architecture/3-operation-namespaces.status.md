@@ -3,6 +3,8 @@ title: "Status of action namespaces"
 updated: 2026-12-25
 ---
 
+<a id="status-operation-namespaces"></a>
+
 # Status of action namespaces
 
 This page records which parts of [action namespaces](3-operation-namespaces.md) exist. All of them do, and the document agrees with the code.
@@ -17,7 +19,7 @@ This page records which parts of [action namespaces](3-operation-namespaces.md) 
 | Two files of blank imports, the inventory, link every announced provider into the programs | Built |
 | Each action's name is a constant that the compiler checks | Built |
 | An action that a run can undo takes the activation record first, and so does its companion | Built. `star` checks it, and `op.NewMethod` checks it again |
-| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks it |
+| No method takes a `context.Context` | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006). `star` checks the names, and a test the Go types |
 | Scripts and workflows call an announced method by the names in the document | Built |
 | make generates the code of what changed, and `star` deletes files that a provider no longer needs | Built with [#1006](https://github.com/NobleFactor/devlore-cli/issues/1006) |
 

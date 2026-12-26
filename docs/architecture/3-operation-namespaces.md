@@ -61,7 +61,7 @@ func (p *Provider) CompensatePull(
 These rules hold for every provider:
 
 1. The struct embeds `op.ProviderBase`. Its constructor, `NewProvider`, takes the `*op.RuntimeEnvironment`, which a method finds with `p.RuntimeEnvironment()`.
-2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. `star` refuses a `context.Context` in any parameter, because neither the engine nor a caller has one to give.
+2. An action that a run can undo takes an `*op.ActivationRecord` as its first parameter, and so does each method that undoes one. Every other method can take one. The engine fills it in, and no caller gives it. No parameter is a `context.Context`, because neither the engine nor a caller has one to give. `star` refuses each one that the package's own files name, and a test finds the others by their Go types.
 3. An action that a run can undo returns a receipt. The engine undoes it through the compensating action that the receipt names, as the methods of `file` do when they share `CompensateFileMutation`. Otherwise it calls `Compensate<Method>`.
 4. A resource type embeds `op.ResourceBase` and has a constructor that takes the runtime environment, as [resource registration](4.3-resource-registration.md) explains. A package that has only resources, such as `mem`, needs no provider.
 
@@ -79,7 +79,7 @@ These rules hold for every provider:
 | `action_names.gen.go` | A constant for each action's name, such as `docker.Pull` for `docker.pull`, so that the compiler checks the names. Only a provider that reaches workflows has it |
 | `gen/*.gen_test.go` | Tests that the announcement has every method, on each surface that the provider reaches |
 
-`star` deletes a generated file that the package no longer needs.
+`star` deletes a file of its own that the package no longer needs. It knows its files by the line that it puts into each, so the files of other generators stay.
 
 Then make runs `cmd/devlore-inventory`. It scans the Go code for announcements, and writes a file of blank imports for the engine's providers, `pkg/op/inventory/inventory.gen.go`, and one for `star`'s own, `cmd/star/inventory/inventory.gen.go`. These link each announced package into the programs, so nobody keeps a list of providers by hand.
 

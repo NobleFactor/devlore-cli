@@ -113,13 +113,18 @@ PRODUCTS := lore star writ
 TOOLS := devlore-docs devlore-test
 HOST_COPIES := lore writ
 
+# Compares what a command prints with what it should print: <command> | $(COMPARE) <(echo '<expected>') -
+COMPARE := diff --unified --label expected --label found
+
 ## TARGETS
 
+# A dry run, make -n, runs a recipe that calls make again as it is. So such a recipe does nothing else: what it needs
+# besides has a target of its own.
 .PHONY: all help help-short help-full \
-	build star star-lkg install clean \
+	build host-build star star-lkg install clean \
 	test test-race test-scenario cover \
-	vet vet-all lint lint-all golangci-lint-pinned shell-lint complexity gocyclo-pinned powershell-lint \
-	quality-gate test-release test-installers check check-all \
+	vet vet-all lint lint-all golangci-lint-pinned shell-lint starlark-lint complexity gocyclo-pinned powershell-lint \
+	quality-gate committed-files test-release test-installers check check-all ci-only \
 	dev docs dist dist-all checksums dist-clean \
 	inventory generate committed-code other-star
 
@@ -161,19 +166,23 @@ STAR_RULE := $(if $(filter-out $(abspath build/star),$(abspath $(STAR))),other-s
 other-star:
 	echo "This make uses $(STAR), and not this tree's own star."
 
-FORCE:
-
 # One rule for each platform selected, products/<goos>/<goarch>.
 PLATFORM_BUILDS := $(addprefix products/,$(call select,host))
 .PHONY: $(PLATFORM_BUILDS)
 $(PLATFORM_BUILDS): products/%: generate
 	GOOS=$(*D) GOARCH=$(*F) CGO_ENABLED=0 go build $(LDFLAGS) -o build/$(*D)-$(*F)/ $(PRODUCTS:%=./cmd/%)
 
+# The linker says nothing about an -X flag for a symbol that doesn't exist. So the last lines ask build/writ for its
+# version and its channel: it runs on this machine, whatever PLATFORM says, and has the same flags as the products.
 build: $(PLATFORM_BUILDS) ## Build every product for PLATFORM (default: this machine), the tools and the CLI reference
 	$(HOST_GO) build $(LDFLAGS) -o build/ $(addprefix ./cmd/,$(TOOLS) $(HOST_COPIES))
 	build/devlore-docs$(HOST_GOEXE) --output-dir=docs/cli --version=$(VERSION)
-	# build/writ runs on this machine, whatever PLATFORM says, and has the same flags as the products.
-	bash scripts/Test-VersionStamp.sh build/writ$(HOST_GOEXE) "$(VERSION)" "$(CHANNEL)" "$(PRERELEASE)"
+	build/writ$(HOST_GOEXE) version --short --output value | $(COMPARE) <(echo '$(VERSION)') -
+	$(if $(CHANNEL),build/writ$(HOST_GOEXE) version --output 'template={{.channel}} {{.prerelease}}{{"\n"}}' | \
+		$(COMPARE) <(echo '$(CHANNEL) $(or $(PRERELEASE),false)') -)
+
+host-build:
+	$(MAKE) build PLATFORM=host
 
 install: build ## Install lore, star, and writ via self install (PREFIX=~/.local)
 	$(HOST_DIR)/lore$(HOST_GOEXE) self install $(PREFIX)
@@ -236,7 +245,7 @@ lint-all: golangci-lint-pinned ## Run golangci-lint under every supported GOOS
 	GOOS=windows golangci-lint run
 
 golangci-lint-pinned: ## Verify the pinned golangci-lint is the one on PATH
-	bash scripts/Test-ToolVersion.sh golangci-lint $(GOLANGCI_LINT_VERSION)
+	golangci-lint version --short | $(COMPARE) <(echo '$(GOLANGCI_LINT_VERSION:v%=%)') -
 
 lint: golangci-lint-pinned | $(STAR_RULE) ## Run golangci-lint through star, as CI does
 	"$(STAR)" lint go ./...
@@ -244,8 +253,12 @@ lint: golangci-lint-pinned | $(STAR_RULE) ## Run golangci-lint through star, as 
 shell-lint: | $(STAR_RULE) ## Lint shell scripts through star, as CI does
 	"$(STAR)" lint shell .
 
+starlark-lint: | $(STAR_RULE) ## Lint star's own scripts through star, as CI does
+	"$(STAR)" lint starlark .
+
+# gocyclo can't name its version, but Go writes the module's into each program.
 gocyclo-pinned: ## Verify the pinned gocyclo is the one on PATH
-	bash scripts/Test-ToolVersion.sh gocyclo $(GOCYCLO_VERSION)
+	go version -m "$$(type -P gocyclo)" | awk '$$1 == "mod" { print $$3 }' | $(COMPARE) <(echo '$(GOCYCLO_VERSION)') -
 
 complexity: gocyclo-pinned ## Check cyclomatic complexity (max 20)
 	gocyclo -over 20 -ignore '_test\.go$$' .
@@ -263,22 +276,28 @@ quality-gate check check-all: export STAR := build/star
 # Every check of CI's quality-gate job, which runs this target, as `check` does (#670). It is one job because the
 # ruleset requires that one: a check in another couldn't stop a merge (#964).
 quality-gate: ## Run every check of CI's quality gate
-	# Without the record of what is up to date, the build generates all the code, and git shows what differs.
-	rm -rf build/generated
+	# All the code, up to date or not, so that git shows what differs.
+	$(MAKE) --always-make generate
 	# One machine links every platform, because the code is pure Go.
 	$(MAKE) build PLATFORM=all
-	go mod tidy -diff
-	bash scripts/Test-GeneratedCode.sh
-	./scripts/Test-GuideFrontmatter.sh
+	$(MAKE) committed-files
 	$(MAKE) vet-all
-	# star's own lint, as its users run it, then golangci-lint by itself, in case star reports it wrong. The first line
-	# builds star, which on Windows nothing before it does.
-	$(MAKE) lint shell-lint
-	"$(STAR)" lint starlark .
+	# star's own lint, as its users run it, then golangci-lint by itself, in case star reports it wrong.
+	$(MAKE) lint shell-lint starlark-lint
 	$(MAKE) lint-all
 	$(MAKE) powershell-lint
 	$(MAKE) complexity
 	$(MAKE) test-release
+
+# A generated file that git lacks is as wrong as one that differs, because a build on Windows uses the committed code.
+# git diff says nothing about such a file, and an ignored one counts too.
+committed-files:
+	echo "Comparing what git holds with what the build wrote"
+	go mod tidy -diff
+	git --no-pager diff --exit-code -- '*.gen.go' '*.gen_test.go'
+	git ls-files --others -- 'cmd/*.gen.go' 'cmd/*.gen_test.go' 'pkg/*.gen.go' 'pkg/*.gen_test.go' | \
+		diff --unified --label committed --label 'missing from git' /dev/null -
+	./scripts/Test-GuideFrontmatter.sh
 
 test-release: ## Check that a rerun of a release run produces the release the first run made
 	bash scripts/Test-Release.sh
@@ -297,6 +316,9 @@ check-all: ## Run everything CI runs that this machine can, and name the rest
 	$(MAKE) test-race
 	$(MAKE) test-scenario
 	$(MAKE) test-installers
+	$(MAKE) ci-only
+
+ci-only:
 	echo "check-all passed on $(HOST_GOOS)/$(HOST_GOARCH). CI alone runs:"
 	printf '  test and scenario on %s\n' $(filter-out $(HOST_GOOS)/$(HOST_GOARCH),$(ALL_PLATFORMS))
 	echo "  the Installers workflow's install.ps1 legs, under Windows PowerShell 5.1 and PowerShell 7"
@@ -315,9 +337,8 @@ docs: build ## Write the CLI reference into docs/cli, which every build does
 dist: dist-all ## Build distribution archives with checksums
 	$(MAKE) checksums
 
-dist-all: ## Build distribution archives for PLATFORM (default: every supported platform)
-	# This build proves that the stamps bind, which only this machine's own program can show, whatever PLATFORM says.
-	$(MAKE) build PLATFORM=$(HOST_GOOS)/$(HOST_GOARCH)
+# The build for this machine comes first, to prove that the stamps bind: only a program that runs here can show that.
+dist-all: host-build ## Build distribution archives for PLATFORM (default: every supported platform)
 	bash scripts/Build-Distribution.sh "$(VERSION)" "$(PRODUCTS)" "$(call select,all)" $(LDFLAGS)
 
 checksums: ## Generate SHA-256 checksums for distribution archives
@@ -359,12 +380,16 @@ $(GENERATED): build/generated/%: $$(call inputs,$$*) $(GENERATOR) go.mod build/g
 	mkdir -p $(@D)
 	touch $@
 
-# Which star generated the code: another one generates all of it again. This tree's own goes by its name, because it
-# changes with every edit. The + has a dry run look too. Without it, make -n would name every provider.
-STAR_ID := $(if $(filter other-star,$(STAR_RULE)),cksum <"$(STAR)",echo build/star)
-build/generated/star: FORCE | $(STAR_RULE)
-	+mkdir -p $(@D)
-	$(STAR_ID) | cmp -s - $@ || $(STAR_ID) >$@
+# What generated the code: which star, and the names of its generator's files, because a file that is gone has no time.
+# When either changes, all the code is generated again. This tree's own star goes by its name, because it changes with
+# every edit. make compares the record here, and not in a recipe, so that a dry run knows it and writes nothing.
+GENERATED_BY := $(if $(filter other-star,$(STAR_RULE)),$(shell cksum <"$(STAR)"),build/star) $(sort $(GENERATOR))
+ifneq ($(GENERATED_BY),$(shell cat build/generated/star 2>/dev/null))
+.PHONY: build/generated/star
+endif
+build/generated/star: | $(STAR_RULE)
+	mkdir -p $(@D)
+	echo '$(GENERATED_BY)' >$@
 
 .PHONY: $(PROVIDERS)
 $(PROVIDERS): %: build/generated/% ## pkg/op/provider/<name>, cmd/star/provider/<name>: Generate one provider's code

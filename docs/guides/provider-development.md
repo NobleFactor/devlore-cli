@@ -27,7 +27,7 @@ The engine's providers are in `pkg/op/provider/<name>/`, and the ones that only 
 
 `make pkg/op/provider/<name>` generates the code of one provider, and `make cmd/star/provider/<name>` that of one of `star`'s own.
 
-`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns. `star` deletes a generated file that the package no longer needs.
+`star` writes the names of the actions to `action_names.gen.go`, beside `provider.go`, and the rest to the `gen` folder. Each type of resource gets a file of its own there, and so does each type with methods that a method of the provider returns. `star` deletes a file of its own that the package no longer needs, and leaves the files of other generators alone.
 
 `star` contains the code that it generates, so a change can leave one that doesn't build or start. That happens when you remove or rename a method, for example, because the generated code still names it. Then another `star` has to generate the code:
 
@@ -46,7 +46,12 @@ On Windows, `make generate` writes only the inventory, because `star` isn't reli
 
 A script and a workflow both get every announced method, unless [a directive of the struct](#provider-struct-directives) names one of the two.
 
-An action that a run can undo returns a receipt, and `Compensate<Method>` undoes it. Both take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it. The record has the run's context, so `star` refuses a method that takes a `context.Context`, in any place.
+An action that a run can undo returns a receipt, and `Compensate<Method>` undoes it. Both take an `*op.ActivationRecord` first, and any other method can. The engine fills it in, so nobody who calls the method gives it.
+
+The record has the run's context. A method can't ask for a `context.Context` itself, because neither a script nor the engine gives it one. Two checks find such a parameter:
+
+1. `star` refuses it, by any name that the package's own files give it. It also refuses a type that it can't read, which is one in parentheses, or a struct without a name.
+2. `make test` fails for one that `star` can't see, because its name comes from another package. A test looks at the Go type of each parameter that the engine announces.
 
 The same rules hold for the methods of a type that a method returns, and for the methods of a resource.
 
