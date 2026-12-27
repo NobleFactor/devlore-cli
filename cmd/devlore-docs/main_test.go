@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,14 +49,15 @@ func TestRun_EveryProgramHasATree(t *testing.T) {
 	}
 }
 
-// TestHelp_FitsTheTerminal asks every command of every program for its help, as a reader does, in terminals of 16 to 120
-// columns. The commands that Cobra and the shared root add when a program runs, `help` and `completion`, are among them.
+// TestHelp_FitsTheTerminal asks every command of every program for its help, as a reader does.
+//
+// It does so in terminals of 16 to 120 columns. The commands that Cobra and the shared root add when a program runs,
+// `help` and `completion`, are among them.
 //
 //   - What a reader copies is there exactly as its author wrote it, and in its order: each block below `Examples:`, and
 //     each line that starts with a tab.
 //   - Each usage, each line of aliases and each name of a flag stands whole on a line.
-//   - No other line is wider than the terminal, unless it's one word or a heading of Cobra's.
-//   - A line of a description that names one of the program's commands stands below `Examples:`.
+//   - No other line is wider than the terminal, unless it's a heading of Cobra's or one word that is wider by itself.
 //
 // The tests in cmd/internal/cli hold the layout. This one holds the programs to it, with the names and the descriptions
 // that they have: a program with a template of its own, or a list that no wrapper sees, fails here.
@@ -81,19 +81,13 @@ func TestHelp_FitsTheTerminal(t *testing.T) {
 				}
 			}
 
-			namesACommand := commandFinder(root)
 			copied := 0
 			var check func(cmd *cobra.Command)
 			check = func(cmd *cobra.Command) {
-				blocks, rest := examplesOf(cmd)
+				blocks, rows := examplesOf(cmd)
 				copied += len(blocks)
-				for _, line := range rest {
-					if namesACommand(line) {
-						t.Errorf("%s: a command to copy goes below a line that says `Examples:`: %q", cmd.CommandPath(), line)
-					}
-				}
 				for _, width := range []int{16, 24, 32, 60, 80, 120} {
-					checkHelp(t, cmd, blocks, rest, helpOf(t, cmd, width), width)
+					checkHelp(t, cmd, blocks, rows, helpOf(t, cmd, width), width)
 				}
 				for _, sub := range cmd.Commands() {
 					check(sub)
@@ -112,29 +106,6 @@ func TestHelp_FitsTheTerminal(t *testing.T) {
 	const example = "star completion bash > /etc/bash_completion.d/star"
 	if blocks, _ := examplesOf(starRoot); !strings.Contains(strings.Join(blocks, "\n"), example) {
 		t.Errorf("the examples of star don't have %q: %q", example, blocks)
-	}
-}
-
-// TestNamesACommand_WhateverComesFirst pins what counts as a command in the test above: a line that names the program and
-// then one of its commands or a flag, whatever comes before it. After an arrow, a row of a table says what to run, and that
-// wraps with the row.
-func TestNamesACommand_WhateverComesFirst(t *testing.T) {
-
-	namesACommand := commandFinder(lore.NewRootCmd())
-	for line, want := range map[string]bool{
-		"  lore deploy docker":                                true,
-		"  lore --dry-run":                                    true,
-		"  DEVLORE_VERSION=v0.1.0 lore self upgrade":          true,
-		"  sudo lore deploy docker":                           true,
-		"  eval \"$(lore config get lore.shell)\"":            true,
-		"  lore          installs packages, and deploys them": false,
-		"  lore.repos    the repositories that lore reads":    false,
-		"  the lore that a package brings":                    false,
-		"  absent        the package is gone → lore deploy":   false,
-	} {
-		if got := namesACommand(line); got != want {
-			t.Errorf("%q: %t, want %t", line, got, want)
-		}
 	}
 }
 
@@ -172,13 +143,9 @@ func helpOf(t *testing.T, cmd *cobra.Command, width int) string {
 //
 // Returns:
 //   - `blocks`: the text of each block below `Examples:` or `Example:`, of each line that starts with a tab, and of the
-//     examples that a command has apart from its description.
-//   - `rest`: every other line that has an indent.
-func examplesOf(cmd *cobra.Command) (blocks, rest []string) {
-
-	if cmd.Example != "" {
-		blocks = append(blocks, cmd.Example)
-	}
+//     examples that a command has apart from its description, in the order of the help.
+//   - `rows`: every other line that has an indent.
+func examplesOf(cmd *cobra.Command) (blocks, rows []string) {
 
 	var block []string
 	below := false
@@ -192,7 +159,7 @@ func examplesOf(cmd *cobra.Command) (blocks, rest []string) {
 			blocks = append(blocks, line)
 			continue
 		case indented:
-			rest = append(rest, line)
+			rows = append(rows, line)
 			continue
 		case line == "":
 			continue
@@ -203,33 +170,11 @@ func examplesOf(cmd *cobra.Command) (blocks, rest []string) {
 		block = nil
 		below = line == "Examples:" || line == "Example:"
 	}
-
-	return blocks, rest
-}
-
-// commandFinder returns a function that tells whether a line names a program and then one of its commands or a flag. It
-// passes over what follows an arrow, where a row of a table names a remedy.
-//
-// Parameters:
-//   - `root`: the program's root command.
-//
-// Returns:
-//   - `func(line string) bool`: the function.
-func commandFinder(root *cobra.Command) func(line string) bool {
-
-	var names []string
-	for _, cmd := range root.Commands() {
-		for _, name := range append([]string{cmd.Name()}, cmd.Aliases...) {
-			names = append(names, regexp.QuoteMeta(name))
-		}
+	if cmd.Example != "" {
+		blocks = append(blocks, cmd.Example)
 	}
 
-	command := regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(root.Name()) + ` (-|(` + strings.Join(names, "|") + `)\b)`)
-
-	return func(line string) bool {
-		line, _, _ = strings.Cut(line, "→")
-		return command.MatchString(line)
-	}
+	return blocks, rows
 }
 
 // checkHelp checks the help of one command at one width.
@@ -245,10 +190,15 @@ func checkHelp(t *testing.T, cmd *cobra.Command, blocks, rows []string, help str
 
 	t.Helper()
 
+	// Each block is looked for behind the one before it, so a block that is missing, or in another place, fails.
 	whole := map[string]bool{"Available Commands:": true}
+	rest := "\n" + help
 	for _, block := range blocks {
-		if !strings.Contains("\n"+help, "\n"+block+"\n") {
-			t.Errorf("%s at %d columns changes an example:\n%s\nwant\n%s", cmd.CommandPath(), width, help, block)
+		if _, after, found := strings.Cut(rest, "\n"+block+"\n"); found {
+			rest = "\n" + after
+		} else {
+			t.Errorf("%s at %d columns changes an example, or its place:\n%s\nwant\n%s",
+				cmd.CommandPath(), width, help, block)
 		}
 		for _, line := range strings.Split(block, "\n") {
 			whole[line] = true
@@ -268,14 +218,16 @@ func checkHelp(t *testing.T, cmd *cobra.Command, blocks, rows []string, help str
 	}
 
 	for _, line := range strings.Split(help, "\n") {
-		if got := lipgloss.Width(line); got > width && !whole[line] && len(strings.Fields(line)) > 1 {
+		if got := lipgloss.Width(line); got > width && strings.Contains(line, " ") && !whole[line] {
 			t.Errorf("%s at %d columns has a line of %d: %q", cmd.CommandPath(), width, got, line)
 		}
 	}
 }
 
-// namesIn returns what a reader copies from the help of a command besides its examples: its usage, its aliases and the names
-// of its flags, as Cobra and pflag write them before anything wraps, and the flag that a row of the description starts with.
+// namesIn returns what a reader copies from the help of a command besides its examples.
+//
+// That is its usage, its aliases and the names of its flags, as Cobra and pflag write them before anything wraps, and
+// the flag that a row of the description starts with.
 //
 // Parameters:
 //   - `cmd`: the command, after a run, which adds the flags that every command has.

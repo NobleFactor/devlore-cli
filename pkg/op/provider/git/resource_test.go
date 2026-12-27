@@ -25,12 +25,20 @@ func TestResource_ImplementsInterface(t *testing.T) {
 // --- Test helpers ---
 
 // runGit runs git -C <dir> <args...> and fails the test on error.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `dir`: the repository.
+//   - `args`: the git subcommand and its arguments.
+//
+// Returns:
+//   - `string`: what git prints.
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
 	full := append([]string{"-C", dir}, args...)
 
-	cmd := exec.Command("git", full...)
+	cmd := exec.CommandContext(t.Context(), "git", full...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=Test",
 		"GIT_AUTHOR_EMAIL=test@example.com",

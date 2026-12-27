@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -40,6 +39,8 @@ import (
 //
 // Returns:
 //   - `[]string`: the complete argv, starting with "clone".
+//
+//nolint:gocyclo // one branch for each option of git clone, and none depends on another
 func buildCloneArgs(
 	repository string,
 	directory string,
@@ -149,7 +150,7 @@ func cleanControlChars(s string) string {
 	}
 
 	out := b.String()
-	if len(out) > 0 && out[len(out)-1] == ' ' {
+	if out != "" && out[len(out)-1] == ' ' {
 		out = out[:len(out)-1]
 	}
 
@@ -398,14 +399,7 @@ func isDirSep(c byte) bool {
 //   - `bool`: true when `git status --porcelain` emits any non-empty output.
 func isDirtyRepo(path string) bool {
 
-	cmd := exec.Command("git", "-C", path, "status", "--porcelain")
-
-	out, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-
-	return strings.TrimSpace(string(out)) != ""
+	return runGitOutput(path, "status", "--porcelain") != ""
 }
 
 // isGitRepo reports whether path is a git repository root, and whether it is bare.
@@ -513,14 +507,7 @@ func parseRemotesOutput(output string) map[string]Remote {
 //   - `string`: the short branch name, or "" when HEAD is detached or unreadable.
 func readBranchName(path string) string {
 
-	cmd := exec.Command("git", "-C", path, "symbolic-ref", "--short", "HEAD")
-
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-
-	return strings.TrimSpace(string(out))
+	return runGitOutput(path, "symbolic-ref", "--short", "HEAD")
 }
 
 // readHEADSha returns the commit SHA HEAD resolves to, or empty string when HEAD cannot be resolved.
@@ -536,14 +523,7 @@ func readBranchName(path string) string {
 //   - `string`: the 40-char hex SHA HEAD resolves to, or "" on failure.
 func readHEADSha(path string) string {
 
-	cmd := exec.Command("git", "-C", path, "rev-parse", "HEAD")
-
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-
-	return strings.TrimSpace(string(out))
+	return runGitOutput(path, "rev-parse", "HEAD")
 }
 
 // readRemotes returns the Remotes map for the repository at path.
@@ -560,12 +540,5 @@ func readHEADSha(path string) string {
 //     git invocation fails.
 func readRemotes(path string) map[string]Remote {
 
-	cmd := exec.Command("git", "-C", path, "config", "--get-regexp", `^remote\.[^.]+\.(url|pushurl)$`)
-
-	out, err := cmd.Output()
-	if err != nil {
-		return nil
-	}
-
-	return parseRemotesOutput(string(out))
+	return parseRemotesOutput(runGitOutput(path, "config", "--get-regexp", `^remote\.[^.]+\.(url|pushurl)$`))
 }

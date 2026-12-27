@@ -139,8 +139,9 @@ func isUsageError(err error) bool {
 // Output Flags
 // =============================================================================
 
-// SinkOptions captures the values of the output flags that [NewRootCmd] binds. The struct is the input to
-// [BuildPipeline], which composes a [result.Pipeline] from the flag values.
+// SinkOptions captures the values of the output flags that [NewRootCmd] binds.
+//
+// The struct is the input to [BuildPipeline], which composes a [result.Pipeline] from the flag values.
 type SinkOptions struct {
 	Format   string // bound to --output; the field names the concept, the flag names what users type
 	Filters  []string

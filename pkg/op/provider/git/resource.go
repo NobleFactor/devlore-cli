@@ -4,6 +4,7 @@
 package git
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -577,24 +578,25 @@ func readStashCreateID(path string) string {
 	return runGitOutput(path, "rev-parse", stash+"^{tree}")
 }
 
-// runGitOutput runs `git -C path <args...>` and returns the trimmed stdout, or "" on any error.
+// runGitOutput runs `git -C path <args...>` and returns its stdout, or "" on any error.
 //
 // Parameters:
 //   - `path`: filesystem path passed to git via `-C`.
 //   - `args`: the remaining git subcommand and its flags.
 //
 // Returns:
-//   - `string`: trimmed stdout on success, or "" on any error (including non-zero exit).
+//   - `string`: stdout without the newline at its end, or "" on any error (including non-zero exit).
 func runGitOutput(path string, args ...string) string {
 
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	//nolint:gosec // G204: git runs without a shell, for the readers of this package
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", path}, args...)...)
 
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 
-	return strings.TrimSpace(string(out))
+	return strings.TrimRight(string(out), "\r\n")
 }
 
 // endregion

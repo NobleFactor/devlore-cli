@@ -20,6 +20,9 @@ type Console struct {
 }
 
 // New creates a new Console with default settings.
+//
+// Returns:
+//   - `*Console`: the console, on the process's own stdin and stdout.
 func New() *Console {
 	return &Console{
 		input:  os.Stdin,

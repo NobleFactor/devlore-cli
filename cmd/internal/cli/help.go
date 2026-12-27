@@ -14,11 +14,10 @@ import (
 	"github.com/spf13/cobra/doc"
 )
 
-// NewHelpCmd creates the help command. It does what `man` does for a user who has installed the man page of the command, and
-// prints what `--help` prints for everyone else.
+// NewHelpCmd creates the help command, which displays the installed man page of a command, or prints its `--help`.
 //
-// It also prints that where the system has no `man`, and where there is no terminal for the pager: a script that pipes the
-// help gets the text.
+// It prints that too where the system has no `man`, and where there is no terminal for the pager: a script that pipes
+// the help gets the text.
 //
 // Parameters:
 //   - `rootCmd`: the program's root command.
@@ -41,7 +40,8 @@ Examples:
   ` + rootCmd.Name() + ` help               # help for ` + rootCmd.Name() + ` itself
   ` + rootCmd.Name() + ` help config get    # help for config get
 `,
-		// `--help` reads no configuration, and neither does this: a reader may need it to repair a broken file.
+		// `--help` reads no configuration and ignores a wrong `--output`, and so does this: a reader may need it to
+		// repair a broken file.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(_ *cobra.Command, args []string) error {
 			targetCmd, err := commandNamed(rootCmd, args)
@@ -54,7 +54,7 @@ Examples:
 
 			manPath := manPagePath(rootCmd.Name(), targetCmd, rootCmd)
 
-			if _, err := os.Stat(manPath); err == nil && hasTerminal() {
+			if page, err := os.Stat(manPath); err == nil && page.Mode().IsRegular() && hasTerminal() {
 				h := &doc.GenManHeader{
 					Title:   header.Title,
 					Section: header.Section,

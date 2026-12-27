@@ -52,7 +52,8 @@ linters:
     - revive
     - whitespace
 
-    # What a result goes through (docs/architecture/10-command-line-interface.md, section 14)
+    # What a result goes through (docs/architecture/10-command-line-interface.md, section 14). A test in cmd/internal/cli
+    # pins every setting that bears on these three, and lists every exception from them.
     - depguard
     - forbidigo
     - nolintlint
@@ -133,8 +134,10 @@ linters:
           pkg: ^fmt$
           msg: return the result to cli.Emit, or narrate through the sink
 
-    # An exception names its linter and gives its reason, and one that a rule doesn't need is reported (see exclusions).
+    # A `//nolint` names its linter and gives its reason. Nothing checks whether it's still needed: some serve one system
+    # alone, and some older ones serve none.
     nolintlint:
+      allow-unused: true
       require-explanation: true
       require-specific: true
 
@@ -165,32 +168,10 @@ linters:
           - errcheck
           - gosec
 
-      # An exception from another linter isn't judged here: some serve one system alone, and older ones serve none. One from
-      # depguard or forbidigo is, so each shows, on every run, that the rule still refuses that line.
-      - linters:
-          - nolintlint
-        text: is unused for linter "(bodyclose|errcheck|gocognit|gocritic|gosec|nilerr|revive|unconvert|unused)"
-
       # Tests, and the tools of the build, print what they like
       - path: (_test\.go$|^cmd/devlore-(docs|index|inventory)/)
         linters:
           - forbidigo
-
-      # Until 2026-12-26 an exclusion hid every path with `git` in it. These linters have findings there that nobody has
-      # settled yet. The rules on stdout and on the renderer hold there like anywhere else.
-      - path: ^(internal/registry/git\.go|pkg/gitignore/|pkg/op/provider/git/|pkg/op/provider/plan/git_)
-        linters:
-          - gocritic
-          - gocyclo
-          - gosec
-          - nilerr
-          - noctx
-          - staticcheck
-          - unparam
-      - path: ^pkg/op/provider/git/
-        linters:
-          - revive
-        text: should have a package comment
 
       # Provider packages intentionally named after stdlib packages
       - path: pkg/op/provider/(json|yaml)/

@@ -13,8 +13,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// TestNewManCmd_IsListed pins `man` beside the other commands that the shared root carries. It's how a user gets the pages
-// (10-command-line-interface.md §12), and nobody finds a command that the help leaves out.
+// --- NewManCmd ---
+
+// TestNewManCmd_IsListed pins `man` beside the other commands that the shared root carries.
+//
+// It's how a user gets the pages (10-command-line-interface.md §12), and nobody finds a command that the help leaves
+// out.
 func TestNewManCmd_IsListed(t *testing.T) {
 
 	man, _, err := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"}).Find([]string{"man"})
@@ -26,9 +30,10 @@ func TestNewManCmd_IsListed(t *testing.T) {
 	}
 }
 
-// TestNewManCmd_InstallsIntoTheOperand pins the destination as an operand: a destination is never a flag (§4). The
-// directory need not exist, and a relative one is refused rather than resolved against the working directory. It gets the
-// page of every command but `help` and `completion`, and nothing else.
+// TestNewManCmd_InstallsIntoTheOperand pins the destination as an operand: a destination is never a flag (§4).
+//
+// The directory need not exist, and a relative one is refused rather than resolved against the working directory. It
+// gets the page of every command but `help` and `completion`, and nothing else.
 func TestNewManCmd_InstallsIntoTheOperand(t *testing.T) {
 
 	directory := filepath.Join(t.TempDir(), "man1")
@@ -74,38 +79,15 @@ func TestNewManCmd_InstallsIntoTheOperand(t *testing.T) {
 	}
 }
 
-// TestCommandNamed pins that a name has one word for each level, so that every page `man --install` writes can be
-// displayed too, and that a name with a word too many belongs to no command.
-func TestCommandNamed(t *testing.T) {
-
-	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
-
-	for name, want := range map[string]string{"": "probe", "version": "probe version", "config get": "probe config get"} {
-		found, err := commandNamed(root, strings.Fields(name))
-		if err != nil {
-			t.Errorf("%q: %v", name, err)
-		} else if found.CommandPath() != want {
-			t.Errorf("%q names %s, want %s", name, found.CommandPath(), want)
-		}
-	}
-
-	for name, group := range map[string]string{"nosuch": "probe", "config nosuch": "probe config", "config get nosuch": "probe config get"} {
-		found, err := commandNamed(root, strings.Fields(name))
-		if err == nil {
-			t.Errorf("%q names %s, want no command", name, found.CommandPath())
-		} else if want := `unknown command "nosuch" for "` + group + `"`; !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%q gives %q, want it to start with %q", name, err, want)
-		}
-	}
-}
-
-// TestNewManCmd_TakesManyWordsOrOneDirectory pins that only a command's name has many words. A second directory is
-// refused, and nothing is installed.
+// TestNewManCmd_TakesManyWordsOrOneDirectory pins that only a command's name has many words.
+//
+// A second directory is refused, and nothing is installed.
 func TestNewManCmd_TakesManyWordsOrOneDirectory(t *testing.T) {
 
 	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
 	root.SetArgs([]string{"--silent", "man", "config", "get", "nosuch"})
-	if err := root.Execute(); err == nil || !strings.HasPrefix(err.Error(), `unknown command "nosuch" for "probe config get"`) {
+	const unknown = `unknown command "nosuch" for "probe config get"`
+	if err := root.Execute(); err == nil || !strings.HasPrefix(err.Error(), unknown) {
 		t.Errorf("a name of three words gives %v, want a refusal that names all three", err)
 	}
 
@@ -117,5 +99,41 @@ func TestNewManCmd_TakesManyWordsOrOneDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(directory); !os.IsNotExist(err) {
 		t.Errorf("the refusal left %s behind: %v", directory, err)
+	}
+}
+
+// --- commandNamed ---
+
+// TestCommandNamed_TakesTheWholeName pins that a name has one word for each level, and no word too many.
+//
+// So every page that `man --install` writes can be displayed too.
+func TestCommandNamed_TakesTheWholeName(t *testing.T) {
+
+	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
+
+	for name, want := range map[string]string{
+		"":           "probe",
+		"version":    "probe version",
+		"config get": "probe config get",
+	} {
+		found, err := commandNamed(root, strings.Fields(name))
+		if err != nil {
+			t.Errorf("%q: %v", name, err)
+		} else if found.CommandPath() != want {
+			t.Errorf("%q names %s, want %s", name, found.CommandPath(), want)
+		}
+	}
+
+	for name, group := range map[string]string{
+		"nosuch":            "probe",
+		"config nosuch":     "probe config",
+		"config get nosuch": "probe config get",
+	} {
+		found, err := commandNamed(root, strings.Fields(name))
+		if err == nil {
+			t.Errorf("%q names %s, want no command", name, found.CommandPath())
+		} else if want := `unknown command "nosuch" for "` + group + `"`; !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%q gives %q, want it to start with %q", name, err, want)
+		}
 	}
 }

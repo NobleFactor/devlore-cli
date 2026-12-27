@@ -233,6 +233,7 @@ func TestObserve_WorktreeReportsState(t *testing.T) {
 	}
 }
 
+// TestObserve_ReportsHEAD pins that an observation has the branch and the whole SHA of HEAD.
 func TestObserve_ReportsHEAD(t *testing.T) {
 
 	p := newObserveProvider(t)
@@ -254,7 +255,7 @@ func TestObserve_ReportsHEAD(t *testing.T) {
 		t.Fatal("ObservedHEAD = empty, want the committed SHA")
 	}
 	for _, r := range obs.ObservedHEAD {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
 			t.Errorf("ObservedHEAD = %q, want a lowercase hex SHA", obs.ObservedHEAD)
 			break
 		}

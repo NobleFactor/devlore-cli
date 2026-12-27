@@ -57,6 +57,7 @@ func checkExitCodes(t *testing.T, binary string, environment []string) {
 
 	t.Helper()
 
+	const missing, unknown = "no-such-file.yaml", "no-such-rendering"
 	for _, line := range []struct {
 		name string
 		args []string
@@ -65,14 +66,19 @@ func checkExitCodes(t *testing.T, binary string, environment []string) {
 		{"an unknown flag", []string{"--no-such-flag"}, cli.ExitUsage},
 		{"an unknown command", []string{"no-such-command"}, cli.ExitUsage},
 		{"a verb that a group lacks", []string{"config", "no-such-verb"}, cli.ExitUsage},
-		{"an unknown rendering", []string{"version", "--output", "no-such-rendering"}, cli.ExitUsage},
+		{"an unknown rendering", []string{"version", "--output", unknown}, cli.ExitUsage},
 		{"an unknown configuration key", []string{"config", "get", "no-such-key"}, cli.ExitDataErr},
 		{"a command that succeeds", []string{"version"}, cli.ExitOK},
 		{"help on a command", []string{"help", "config", "get"}, cli.ExitOK},
 		{"help after a flag", []string{"--silent", "help", "config", "get"}, cli.ExitOK},
-		{"help without a configuration to read", []string{"--config", "no-such-file.yaml", "help", "config", "get"}, cli.ExitOK},
+		{"help without a configuration to read", []string{"--config", missing, "help", "config", "get"}, cli.ExitOK},
 		{"help on an unknown command", []string{"help", "no-such-command"}, cli.ExitUsage},
 		{"help on an unknown verb", []string{"help", "config", "no-such-verb"}, cli.ExitUsage},
+		{"help with an unknown rendering", []string{"help", "--output", unknown}, cli.ExitOK},
+		{"--help with an unknown rendering", []string{"config", "get", "--help", "--output", unknown}, cli.ExitOK},
+		{"a group with an unknown rendering", []string{"config", "--output", unknown}, cli.ExitOK},
+		{"--version with an unknown rendering", []string{"--version", "--output", unknown}, cli.ExitOK},
+		{"man on an unknown command", []string{"--config", missing, "man", "no-such-command"}, cli.ExitUsage},
 	} {
 		if code, _, stderr := runApart(t, binary, environment, line.args...); code != line.want {
 			t.Errorf("%s exits %d, want %d:\n%s", line.name, code, line.want, stderr)
@@ -80,10 +86,10 @@ func checkExitCodes(t *testing.T, binary string, environment []string) {
 	}
 }
 
-// checkOutputFlags checks that the program honors each flag of the common set: `--output`, `--jq`, `--filter` and
-// `--store`.
+// checkOutputFlags checks that the program honors each flag of the common set.
 //
-// The store is one this test writes: a run index that records one definition, which no other store holds.
+// These are `--output`, `--jq`, `--filter` and `--store`. The store is one this test writes: a run index that records
+// one definition, which no other store holds.
 //
 // Parameters:
 //   - `t`: the test harness.
@@ -120,13 +126,13 @@ func checkOutputFlags(t *testing.T, binary string, environment []string) {
 	} {
 		code, stdout, stderr := runApart(t, binary, environment, line.args...)
 		if got := strings.TrimSpace(stdout); code != cli.ExitOK || got != line.want {
-			t.Errorf("%s: exits %d and gives %q, want %d and %q:\n%s", line.name, code, got, cli.ExitOK, line.want, stderr)
+			t.Errorf("%s: exits %d and gives %q, want %d and %q:\n%s",
+				line.name, code, got, cli.ExitOK, line.want, stderr)
 		}
 	}
 }
 
-// checkNarration checks that narration never reaches stdout, whatever the rendering, and that `--silent` stops it and
-// leaves the result as it was.
+// checkNarration checks that narration never reaches stdout, whatever the rendering, and that `--silent` stops it.
 //
 // `--verbose` has every program say which configuration file it read, once it has parsed its arguments, so each run has
 // something to keep off stdout. A narrator can write text with no prefix, so the check is not for a prefix: stdout has
@@ -150,7 +156,8 @@ func checkNarration(t *testing.T, binary string, environment []string) {
 
 		code, silent, stderr := runApart(t, binary, environment, append(line, "--silent")...)
 		if code != cli.ExitOK || stderr != "" {
-			t.Errorf("--output %s --silent exits %d, want %d, and writes to stderr:\n%s", rendering, code, cli.ExitOK, stderr)
+			t.Errorf("--output %s --silent exits %d, want %d, and writes to stderr:\n%s",
+				rendering, code, cli.ExitOK, stderr)
 		}
 		if (silent == "") != (rendering == "none") {
 			t.Errorf("--output %s --silent gives the result %q", rendering, silent)
@@ -167,8 +174,9 @@ func checkNarration(t *testing.T, binary string, environment []string) {
 	}
 }
 
-// checkEmptySearch checks that a search which finds nothing still gives a script its result, an empty list, and tells a
-// person so on stderr alone. The sandbox has no registry, so no package can match.
+// checkEmptySearch checks that a search which finds nothing still gives a script its result, an empty list.
+//
+// It tells a person so on stderr alone. The sandbox has no registry, so no package can match.
 //
 // Parameters:
 //   - `t`: the test harness.
@@ -190,7 +198,8 @@ func checkEmptySearch(t *testing.T, binary string, environment []string) {
 	} {
 		code, stdout, stderr := runApart(t, binary, environment, slices.Concat(search, line.args)...)
 		if got := strings.TrimSpace(stdout); code != cli.ExitOK || got != line.want {
-			t.Errorf("%s: exits %d and gives %q, want %d and %q:\n%s", line.name, code, got, cli.ExitOK, line.want, stderr)
+			t.Errorf("%s: exits %d and gives %q, want %d and %q:\n%s",
+				line.name, code, got, cli.ExitOK, line.want, stderr)
 		}
 		if !strings.Contains(stderr, "No packages found") {
 			t.Errorf("%s: stderr doesn't say that nothing was found:\n%s", line.name, stderr)

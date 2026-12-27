@@ -263,17 +263,14 @@ func readGitConfigExcludes() string {
 	} else {
 
 		// 2. XDG Priority: ${XDG_CONFIG_HOME:-~/.config}/git/config
-
-		paths = append(paths, xdg.ConfigPath("git", "config"))
-
 		// 3. Traditional Priority: ~/.gitconfig
 
-		paths = append(paths, xdg.UserHomePath(".gitconfig"))
+		paths = append(paths, xdg.ConfigPath("git", "config"), xdg.UserHomePath(".gitconfig"))
 	}
 
 	for _, path := range paths {
 
-		f, err := os.Open(path)
+		f, err := os.Open(path) //nolint:gosec // G703: the user's own Git configuration, where Git looks for it
 
 		if err != nil {
 			continue

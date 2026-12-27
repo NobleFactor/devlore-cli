@@ -16,8 +16,12 @@ import (
 	"github.com/NobleFactor/devlore-cli/cmd/internal/devlore"
 )
 
-// TestNewHelpCmd_ShowsWhatTheFlagShows pins that a command's name has one word for each level, and that the flags every
-// command takes are flags here too, before the name and after it.
+// --- NewHelpCmd ---
+
+// TestNewHelpCmd_ShowsWhatTheFlagShows pins that help on a command prints what the command's `--help` prints.
+//
+// The command's name has one word for each level, and the flags that every command takes are flags here too, before the
+// name and after it.
 func TestNewHelpCmd_ShowsWhatTheFlagShows(t *testing.T) {
 
 	withoutPages(t)
@@ -46,39 +50,48 @@ func TestNewHelpCmd_ShowsWhatTheFlagShows(t *testing.T) {
 	}
 }
 
-// TestNewHelpCmd_RefusesAnUnknownName pins that help never answers with the page of another command. It refuses the name as
-// the program itself does: with the names that are close to it, and with the help to read.
+// TestNewHelpCmd_RefusesAnUnknownName pins that neither `help` nor `man` answers with the page of another command.
+//
+// They refuse the name as the program itself does: with the names that are close to it, and with the help to read. They
+// do so before anything reads the configuration, which can't make the name right, so a broken file doesn't get in the
+// way.
 func TestNewHelpCmd_RefusesAnUnknownName(t *testing.T) {
 
 	withoutPages(t)
+	writeFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "devlore", "config.yaml"), "model: [unclosed")
 
 	for name, want := range map[string]string{
-		"nosuch":            "unknown command \"nosuch\" for \"probe\"\nRun 'probe --help' for usage.",
-		"config nosuch":     "unknown command \"nosuch\" for \"probe config\"\nRun 'probe config --help' for usage.",
-		"config get nosuch": "unknown command \"nosuch\" for \"probe config get\"\nRun 'probe config get --help' for usage.",
-		"confg":             "unknown command \"confg\" for \"probe\"\n\nDid you mean this?\n\tconfig\n\nRun 'probe --help' for usage.",
+		"nosuch":        `unknown command "nosuch" for "probe"` + "\nRun 'probe --help' for usage.",
+		"config nosuch": `unknown command "nosuch" for "probe config"` + "\nRun 'probe config --help' for usage.",
+		"config get nosuch": `unknown command "nosuch" for "probe config get"` +
+			"\nRun 'probe config get --help' for usage.",
+		"confg": `unknown command "confg" for "probe"` +
+			"\n\nDid you mean this?\n\tconfig\n\nRun 'probe --help' for usage.",
 	} {
-		got, err := runHelp(t, append([]string{"help"}, strings.Fields(name)...)...)
-		if err == nil || err.Error() != want {
-			t.Errorf("help %s gives\n%v\nwant\n%s", name, err, want)
-		} else if code := ExitCode(err); code != ExitUsage {
-			t.Errorf("help %s exits %d, want %d", name, code, ExitUsage)
-		}
-		if got != "" {
-			t.Errorf("help %s prints a page all the same:\n%s", name, got)
+		for _, command := range []string{"help", "man"} {
+			got, err := runHelp(t, append([]string{command}, strings.Fields(name)...)...)
+			if err == nil || err.Error() != want {
+				t.Errorf("%s %s gives\n%v\nwant\n%s", command, name, err, want)
+			} else if code := ExitCode(err); code != ExitUsage {
+				t.Errorf("%s %s exits %d, want %d", command, name, code, ExitUsage)
+			}
+			if got != "" {
+				t.Errorf("%s %s prints a page all the same:\n%s", command, name, got)
+			}
 		}
 	}
 }
 
-// TestNewHelpCmd_ReadsNoConfiguration pins that help works while the configuration is broken, as `--help` does: a reader may
-// need it to repair the file.
+// TestNewHelpCmd_ReadsNoConfiguration pins that help works while the configuration is broken, as `--help` does.
+//
+// A reader may need it to repair the file.
 func TestNewHelpCmd_ReadsNoConfiguration(t *testing.T) {
 
 	withoutPages(t)
 	writeFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "devlore", "config.yaml"), "model: [unclosed")
 
 	if _, err := runHelp(t, "man", "--install"); err == nil {
-		t.Fatal("a command that reads the configuration says nothing about the broken file, so this test proves nothing")
+		t.Fatal("a command that reads the configuration accepts the broken file, so this test proves nothing")
 	}
 	want, err := runHelp(t, "config", "edit", "--help")
 	if err != nil {
@@ -89,10 +102,10 @@ func TestNewHelpCmd_ReadsNoConfiguration(t *testing.T) {
 	}
 }
 
-// TestNewHelpCmd_ShowsWhatManShows pins that help displays the page that `man` displays, for the program and for a command,
-// to a user who has installed the pages, and that it reports a `man` that fails.
+// TestNewHelpCmd_ShowsWhatManShows pins that help displays the page that `man` displays, once a user has installed it.
 //
-// A script stands in for `man`, and keeps the page that it gets.
+// It does so for the program and for a command, and it reports a `man` that fails. A script stands in for `man`, and
+// keeps the page that it gets.
 func TestNewHelpCmd_ShowsWhatManShows(t *testing.T) {
 
 	if runtime.GOOS == "windows" {
@@ -135,22 +148,25 @@ func TestNewHelpCmd_ShowsWhatManShows(t *testing.T) {
 	}
 }
 
-// TestNewHelpCmd_PrintsTextWithoutAReader pins that help displays a page only when all of these are there: the installed
-// page, `man`, and a terminal on both sides. Otherwise it prints what the flag prints, so a script that pipes the help gets
-// the text.
+// TestNewHelpCmd_PrintsTextWithoutAReader pins that help prints the text unless all that a page needs is there.
+//
+// That is the installed page, which is a file, `man`, and a terminal on both sides. The text is what the flag prints,
+// so a script that pipes the help gets it.
 func TestNewHelpCmd_PrintsTextWithoutAReader(t *testing.T) {
 
 	path := os.Getenv("PATH")
 	for _, reader := range []struct {
 		lacks     string
-		page, man bool
+		page      string
+		man       bool
 		terminals []*os.File
 	}{
-		{"the page", false, true, []*os.File{os.Stdin, os.Stdout}},
-		{"man", true, false, []*os.File{os.Stdin, os.Stdout}},
-		{"a terminal", true, true, nil},
-		{"a terminal to read from", true, true, []*os.File{os.Stdout}},
-		{"a terminal to write to", true, true, []*os.File{os.Stdin}},
+		{"the page", "", true, []*os.File{os.Stdin, os.Stdout}},
+		{"a file for the page", "folder", true, []*os.File{os.Stdin, os.Stdout}},
+		{"man", "file", false, []*os.File{os.Stdin, os.Stdout}},
+		{"a terminal", "file", true, nil},
+		{"a terminal to read from", "file", true, []*os.File{os.Stdout}},
+		{"a terminal to write to", "file", true, []*os.File{os.Stdin}},
 	} {
 		t.Run("without "+reader.lacks, func(t *testing.T) {
 
@@ -161,8 +177,11 @@ func TestNewHelpCmd_PrintsTextWithoutAReader(t *testing.T) {
 			if !reader.man {
 				t.Setenv("PATH", t.TempDir())
 			}
-			if reader.page {
-				writeFile(t, devlore.ManPath("probe-config-get.1"), "")
+			switch page := devlore.ManPath("probe-config-get.1"); reader.page {
+			case "file":
+				writeFile(t, page, "")
+			case "folder":
+				writeFile(t, filepath.Join(page, "file"), "")
 			}
 
 			want, err := runHelp(t, "config", "get", "--help")
@@ -179,8 +198,11 @@ func TestNewHelpCmd_PrintsTextWithoutAReader(t *testing.T) {
 	}
 }
 
-// TestSharedHelp_ExamplesNameCommands pins that `help` and `man` say that they take a name of any number of words, and that
-// their examples name only commands that every program has.
+// --- Shared help ---
+
+// TestSharedHelp_ExamplesNameCommands pins that the examples of `help` and `man` name commands that every program has.
+//
+// Their usage says that they take a name of any number of words.
 func TestSharedHelp_ExamplesNameCommands(t *testing.T) {
 
 	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})

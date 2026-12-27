@@ -4,12 +4,15 @@
 package cli
 
 import (
-	"bytes"
 	"go/scanner"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,297 +27,379 @@ var repositoryRoot = filepath.Join("..", "..", "..")
 // outputLinters are the linters that hold the first and the third invariant of 10-command-line-interface.md §14.
 var outputLinters = []string{"depguard", "forbidigo", "nolintlint"}
 
-// linterConfig is all of `.golangci.yaml` that can touch those rules. A setting that has no field here fails the tests, so
-// nobody loosens a rule by one that they don't judge.
+// outputSettings is all of `.golangci.yaml` that bears on those linters.
+//
+// That is their own settings, and whatever can take a finding of theirs away.
+const outputSettings = `
+version: "2"
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+linters:
+  default: none
+  enable: [depguard, forbidigo, nolintlint]
+  settings:
+    depguard:
+      rules:
+        results:
+          files: ["!$test", "!${base-path}/cmd/internal/cli/*.go"]
+          deny:
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result$
+              desc: return the result to cli.Emit, which renders it
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result/
+              desc: return the result to cli.Emit, which renders it
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^\w+\.(Stdout|STD_OUTPUT_HANDLE)$
+          pkg: ^(os|syscall|golang\.org/x/sys/(unix|windows)|github\.com/NobleFactor/devlore-cli/pkg/sink)$
+          msg: a result reaches stdout through cli.Emit, and a child through cli.RunInteractive
+        - pattern: ^fmt\.Print(f|ln)?$
+          pkg: ^fmt$
+          msg: return the result to cli.Emit, or narrate through the sink
+    nolintlint:
+      allow-unused: true
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    rules:
+      - path: (_test\.go$|^cmd/devlore-(docs|index|inventory)/)
+        linters: [forbidigo]
+`
+
+// outputExceptions is each line that has an exception from the rules on output, below the path of its file.
+const outputExceptions = `cmd/internal/cli/interactive.go
+  return isTerminal(os.Stdin) && isTerminal(os.Stdout) //nolint:forbidigo // asks about stdout, and writes nothing
+  child.Stdout = os.Stdout //nolint:forbidigo // the one place that hands a child the terminal
+cmd/internal/cli/width.go
+  stdout := int(os.Stdout.Fd()) //nolint:forbidigo // asks how wide it is, and writes nothing
+cmd/internal/console/console.go
+  output: os.Stdout, //nolint:forbidigo // an interactive session owns the terminal
+cmd/writ/writ/migrate_cmd.go
+  fi, err := os.Stdout.Stat() //nolint:forbidigo // asks about stdout, and writes nothing
+pkg/op/runtime_environment.go
+  "github.com/NobleFactor/devlore-cli/pkg/result" //nolint:depguard // the runtime holds a program's pipeline
+  out := sink.Stdout() //nolint:forbidigo // the runtime's own result channel, unless a program gives it one
+pkg/process/runner.go
+  "github.com/NobleFactor/devlore-cli/pkg/result" //nolint:depguard // the runner passes on a program's pipeline
+pkg/sink/sink.go
+  return &impl{w: os.Stdout, isTTY: detectTTY(os.Stdout)} //nolint:forbidigo // whoever calls this answers for it
+`
+
+// linterConfig is the linter's settings, divided only where the settings of one linter have to be told from another's.
 type linterConfig struct {
+	// what the file says about linters
 	Linters struct {
-		Default    string   `yaml:"default"`
-		Enable     []string `yaml:"enable"`
+		Enable     []string `yaml:"enable"` // the linters that run
 		Exclusions struct {
-			Generated string `yaml:"generated"`
-			Rules     []struct {
-				Linters []string `yaml:"linters"`
-				Path    string   `yaml:"path"`
-				Text    string   `yaml:"text"`
-			} `yaml:"rules"`
+			Rules []linterExclusion `yaml:"rules"`   // which findings go, and of which linters
+			Rest  map[string]any    `yaml:",inline"` // every other setting of the exclusions
 		} `yaml:"exclusions"`
-		Settings struct {
-			Depguard struct {
-				Rules map[string]struct {
-					Deny []struct {
-						Desc string `yaml:"desc"`
-						Pkg  string `yaml:"pkg"`
-					} `yaml:"deny"`
-					Files []string `yaml:"files"`
-				} `yaml:"rules"`
-			} `yaml:"depguard"`
-			Forbidigo struct {
-				AnalyzeTypes bool `yaml:"analyze-types"`
-				Forbid       []struct {
-					Msg     string `yaml:"msg"`
-					Pattern string `yaml:"pattern"`
-					Pkg     string `yaml:"pkg"`
-				} `yaml:"forbid"`
-			} `yaml:"forbidigo"`
-			Nolintlint struct {
-				RequireExplanation bool `yaml:"require-explanation"`
-				RequireSpecific    bool `yaml:"require-specific"`
-			} `yaml:"nolintlint"`
-
-			OfOtherLinters map[string]any `yaml:",inline"`
-		} `yaml:"settings"`
+		Settings map[string]any `yaml:"settings"` // what each linter is told, by its name
+		Rest     map[string]any `yaml:",inline"`  // every other setting of the linters
 	} `yaml:"linters"`
-	Run struct {
-		ModulesDownloadMode string `yaml:"modules-download-mode"`
-		Timeout             string `yaml:"timeout"`
-	} `yaml:"run"`
-
-	Formatters any    `yaml:"formatters"`
-	Output     any    `yaml:"output"`
-	Version    string `yaml:"version"`
+	Rest map[string]any `yaml:",inline"` // every other setting
 }
 
-// TestLinterRules_NameStdoutAndTheRenderer holds the settings of golangci-lint to the first and the third invariant of
-// 10-command-line-interface.md §14: which names its rules refuse, and which they leave alone.
+// linterExclusion is a rule that takes findings away, from every linter if it names none.
+type linterExclusion struct {
+	Linters []string       `yaml:"linters"` // the linters that it silences
+	Rest    map[string]any `yaml:",inline"` // where it applies, and to what
+}
+
+// --- Linter settings ---
+
+// TestLinterSettings_HoldTheOutputRules pins [outputSettings], so a change to one of them changes this file too.
 //
-// It doesn't run the linter. `make lint-all` does, and shows there that a rule refuses each line that has an exception from
-// it, because nolintlint reports an exception that its rule doesn't need.
-func TestLinterRules_NameStdoutAndTheRenderer(t *testing.T) {
+// What it leaves out belongs to other linters alone, to a formatter or to the way findings print. The linter would read
+// a `.golangci.toml` or a `.golangci.json` in place of `.golangci.yaml`, so no other may be there.
+func TestLinterSettings_HoldTheOutputRules(t *testing.T) {
 
-	config := readLinterConfig(t)
-	for _, linter := range outputLinters {
-		if !slices.Contains(config.Linters.Enable, linter) {
-			t.Errorf("%s isn't enabled, and 10-command-line-interface.md §14 needs it", linter)
-		}
+	if files, err := filepath.Glob(filepath.Join(repositoryRoot, ".golangci.*")); err != nil || len(files) != 1 {
+		t.Errorf("the linter reads one of %q, want .golangci.yaml alone: %v", files, err)
 	}
-	settings := config.Linters.Settings
-	if !settings.Forbidigo.AnalyzeTypes {
-		t.Error("forbidigo has to look up what a name stands for, or another name for the import gets past it")
-	}
-	if exceptions := settings.Nolintlint; !exceptions.RequireExplanation || !exceptions.RequireSpecific {
-		t.Errorf("nolintlint has to demand a reason and a linter's name: %+v", exceptions)
+	source, err := os.ReadFile(filepath.Join(repositoryRoot, ".golangci.yaml"))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	const module = "github.com/NobleFactor/devlore-cli/"
-	for _, use := range []struct {
-		name, importPath string
-		refused          bool
-	}{
-		{"os.Stdout", "os", true},
-		{"sink.Stdout", module + "pkg/sink", true},
-		{"syscall.Stdout", "syscall", true},
-		{"syscall.STD_OUTPUT_HANDLE", "syscall", true},
-		{"unix.Stdout", "golang.org/x/sys/unix", true},
-		{"windows.Stdout", "golang.org/x/sys/windows", true},
-		{"windows.STD_OUTPUT_HANDLE", "golang.org/x/sys/windows", true},
-		{"fmt.Print", "fmt", true},
-		{"fmt.Printf", "fmt", true},
-		{"fmt.Println", "fmt", true},
-
-		{"os.Stderr", "os", false},
-		{"os.Stdout", "example.com/os", false},
-		{"sink.Stderr", module + "pkg/sink", false},
-		{"exec.Cmd.Stdout", "os/exec", false},
-		{"fmt.Fprintln", "fmt", false},
-		{"fmt.Println", "example.com/fmt", false},
-		{"println", module + "pkg/text", false},
-	} {
-		refused := false
-		for _, rule := range settings.Forbidigo.Forbid {
-			refused = refused ||
-				regexp.MustCompile(rule.Pattern).MatchString(use.name) && regexp.MustCompile(rule.Pkg).MatchString(use.importPath)
-		}
-		if refused != use.refused {
-			t.Errorf("forbidigo refuses %s of %s: %t, want %t", use.name, use.importPath, refused, use.refused)
-		}
+	var got, want linterConfig
+	if err := yaml.Unmarshal(source, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte(outputSettings), &want); err != nil {
+		t.Fatal(err)
 	}
 
-	for name, rule := range settings.Depguard.Rules {
-		if want := []string{"!$test", "!${base-path}/cmd/internal/cli/*.go"}; !slices.Equal(rule.Files, want) {
-			t.Errorf("depguard's rule %s is for the files %q, want %q", name, rule.Files, want)
-		}
-	}
-	for importPath, want := range map[string]bool{
-		module + "pkg/result":     true,
-		module + "pkg/result/xml": true,
-		module + "pkg/resultset":  false,
-	} {
-		refused := false
-		for _, rule := range settings.Depguard.Rules {
-			for _, denied := range rule.Deny {
-				if exact, found := strings.CutSuffix(denied.Pkg, "$"); found {
-					refused = refused || importPath == exact
-				} else {
-					refused = refused || strings.HasPrefix(importPath, denied.Pkg)
-				}
-			}
-		}
-		if refused != want {
-			t.Errorf("depguard refuses the import of %s: %t, want %t", importPath, refused, want)
-		}
+	ours := func(linter string) bool { return slices.Contains(outputLinters, linter) }
+	delete(got.Rest, "formatters")
+	delete(got.Rest, "output")
+	got.Linters.Enable = slices.DeleteFunc(got.Linters.Enable, func(linter string) bool { return !ours(linter) })
+	maps.DeleteFunc(got.Linters.Settings, func(linter string, _ any) bool { return !ours(linter) })
+	got.Linters.Exclusions.Rules = slices.DeleteFunc(got.Linters.Exclusions.Rules, func(rule linterExclusion) bool {
+		return len(rule.Linters) > 0 && !slices.ContainsFunc(rule.Linters, ours)
+	})
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the rules on output have the settings\n%s\nwant\n%s", asYAML(t, got), asYAML(t, want))
 	}
 }
 
-// TestLinterExclusions_SpareTestsAndTools pins that no exclusion hides anything else from the rules that
-// [TestLinterRules_NameStdoutAndTheRenderer] holds. An exclusion's path is an expression, so a short one hides more than it
-// seems to: `.git` hid every path with `git` in it.
-func TestLinterExclusions_SpareTestsAndTools(t *testing.T) {
-
-	exclusions := readLinterConfig(t).Linters.Exclusions
-	if exclusions.Generated != "strict" {
-		t.Errorf("exclusions.generated is %q, want strict, which goes by Go's own mark for generated code", exclusions.Generated)
-	}
-
-	tools := regexp.MustCompile(`^cmd/devlore-(docs|index|inventory)/`)
-	for _, rule := range exclusions.Rules {
-		ours := slices.ContainsFunc(rule.Linters, func(name string) bool { return slices.Contains(outputLinters, name) })
-		switch {
-		case len(rule.Linters) > 0 && !ours:
-
-		case rule.Text != "" && slices.Equal(rule.Linters, []string{"nolintlint"}):
-			for _, finding := range []string{
-				`directive ` + "`//nolint:depguard // why`" + ` is unused for linter "depguard"`,
-				`directive ` + "`//nolint:forbidigo // why`" + ` is unused for linter "forbidigo"`,
-				`directive ` + "`//nolint:forbidigo`" + ` should provide explanation such as ` + "`//nolint:forbidigo // this is why`",
-				`directive ` + "`//nolint // why`" + ` should mention specific linter such as ` + "`//nolint:my-linter`",
-			} {
-				if regexp.MustCompile(rule.Text).MatchString(finding) {
-					t.Errorf("the exclusion %q hides this finding: %s", rule.Text, finding)
-				}
-			}
-
-		case rule.Text != "" || rule.Path == "":
-			t.Errorf("an exclusion from %q goes by path alone, and this one doesn't: %+v", outputLinters, rule)
-
-		default:
-			for _, file := range goFiles(t) {
-				if regexp.MustCompile(rule.Path).MatchString(file) && !tools.MatchString(file) {
-					t.Errorf("the exclusion %q spares %s", rule.Path, file)
-				}
-			}
-		}
-	}
-}
-
-// TestOutOrStdout_HasOneUser pins that no other Go file than [Emit]'s names the method that gives a command stdout.
+// TestOutputRules_HaveTheseExceptions pins [outputExceptions], so a new or a wider one fails until the list has it.
 //
-// A call spells that name, on a command, on an interface or on a type that embeds a command, and so does a look-up by name.
-// So this looks for the name alone, in every Go file but the tests, whatever system the file is for. No field or function
-// can have that name either.
+// Golangci-lint takes a `//nolint` at the end of a line for that line. One on a line of its own is for all of the
+// statement, the function or the file below it, and the list has none of those.
+func TestOutputRules_HaveTheseExceptions(t *testing.T) {
+
+	// Golangci-lint 2.16 itself reads each of these so.
+	for comment, want := range map[string]bool{
+		"//nolint:forbidigo // why":            true,
+		"//nolint:gosec, Depguard // why":      true,
+		"// / nolint:x/y,forbidigo // why":     true,
+		"//nolint:gosec,all // why":            true,
+		"//nolint:allowed // starts with all":  true,
+		"//nolint // why":                      true,
+		"//nolint:gosec // not forbidigo":      false,
+		"//nolint:gosec,allowed // comes late": false,
+		"//nolint,forbidigo // no colon":       false,
+		"// see //nolint:forbidigo":            false,
+		"/* nolint:forbidigo */":               false,
+	} {
+		if got := isException(comment); got != want {
+			t.Errorf("%s: %t, want %t", comment, got, want)
+		}
+	}
+
+	var got strings.Builder
+	files := goFiles(t)
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		if lines := exceptionsIn(files[file]); len(lines) > 0 {
+			got.WriteString(file + "\n  " + strings.Join(lines, "\n  ") + "\n")
+		}
+	}
+	if got.String() != outputExceptions {
+		t.Errorf("the exceptions are\n%s\nwant\n%s", got.String(), outputExceptions)
+	}
+}
+
+// TestGoFiles_AreWhereTheLinterLooks pins that golangci-lint reads every Go file but the tests and two more.
+//
+// It reads what `go list ./...` names, and the gate runs it for each of the three systems. That leaves out folders such
+// as `testdata`, `vendor` and those whose names start with a dot or an underscore, though Go can build what is in them.
+// It also leaves out a module below this one, a folder that `go.mod` ignores, and a file for another system. The two
+// are an example that a test reads, and the code for systems other than the three.
+func TestGoFiles_AreWhereTheLinterLooks(t *testing.T) {
+
+	reads := map[string]bool{}
+	for _, system := range []string{"linux", "darwin", "windows"} {
+		list := exec.CommandContext(t.Context(), "go", "list", "-find",
+			"-f", `{{range .GoFiles}}{{$.ImportPath}}/{{.}}{{"\n"}}{{end}}`, "./...")
+		list.Dir = repositoryRoot
+		list.Env = append(os.Environ(), "GOOS="+system)
+		list.Stderr = os.Stderr
+		files, err := list.Output()
+		if err != nil {
+			t.Fatalf("go list for %s: %v", system, err)
+		}
+		for _, file := range strings.Fields(string(files)) {
+			reads[strings.TrimPrefix(file, "github.com/NobleFactor/devlore-cli/")] = true
+		}
+	}
+
+	var got []string
+	for _, file := range slices.Sorted(maps.Keys(goFiles(t))) {
+		if !reads[file] {
+			got = append(got, file)
+		}
+	}
+	want := []string{"pkg/op/claimcheck/testdata/violator/violator.go", "pkg/platform/detect_other.go"}
+	if !slices.Equal(got, want) {
+		t.Errorf("golangci-lint passes over %q, want %q alone", got, want)
+	}
+}
+
+// --- OutOrStdout ---
+
+// TestOutOrStdout_HasOneUser pins that one line alone names the method that gives a command stdout: the call in [Emit].
+//
+// A call spells that name, on a command, on an interface or on a type that embeds a command, and so does a look-up by a
+// name in the code. So this counts the name, in every Go file but the tests, whatever system the file is for. No field
+// or function can have that name either. A name that the code doesn't write out whole gets past this.
 func TestOutOrStdout_HasOneUser(t *testing.T) {
 
-	for source, want := range map[string]bool{
-		"var w = cmd.OutOrStdout()":                                      true,
-		"var write = (*cobra.Command).OutOrStdout":                       true,
-		"func send(c interface{ OutOrStdout() io.Writer }) {}":           true,
-		`var m = reflect.ValueOf(c).MethodByName("OutOrStdout")`:         true,
-		"var w = cmd.OutOrStderr() // where OutOrStdout would be wrong":  false,
-		"/* OutOrStdout is Emit's. */ var file = streams.Stdout":         false,
-		`var help = "the rendering goes to stdout, narration to stderr"`: false,
+	for source, want := range map[string]int{
+		"var w = cmd.OutOrStdout()":                                           1,
+		"var write = (*cobra.Command).OutOrStdout":                            1,
+		"func send(c interface{ OutOrStdout() io.Writer }) {}":                1,
+		"func both(a, b *cobra.Command) { a.OutOrStdout(); b.OutOrStdout() }": 2,
+		`var m = reflect.ValueOf(c).MethodByName("OutOrStdout")`:              1,
+		"var w = cmd.OutOrStderr() // where OutOrStdout would be wrong":       0,
+		"/* OutOrStdout is Emit's. */ var file = streams.Stdout":              0,
+		`var help = "the rendering goes to stdout, narration to stderr"`:      0,
+		"type withoutOutOrStdoutChange struct{}":                              0,
+		`const label = "OutOrStdoutish"`:                                      0,
 	} {
-		if got := namesOutOrStdout([]byte("package probe\n" + source)); got != want {
-			t.Errorf("%s: %t, want %t", source, got, want)
+		if got := usesOfOutOrStdout([]byte("package probe\n" + source)); got != want {
+			t.Errorf("%s: %d, want %d", source, got, want)
 		}
 	}
 
-	var users []string
-	for _, file := range goFiles(t) {
-		source, err := os.ReadFile(filepath.Join(repositoryRoot, filepath.FromSlash(file)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if namesOutOrStdout(source) {
-			users = append(users, file)
+	got := map[string]int{}
+	for file, source := range goFiles(t) {
+		if uses := usesOfOutOrStdout(source); uses > 0 {
+			got[file] = uses
 		}
 	}
-	if want := []string{"cmd/internal/cli/output.go"}; !slices.Equal(users, want) {
-		t.Errorf("a result reaches stdout through cli.Emit alone, and these files name OutOrStdout: %v, want %v", users, want)
+	if want := map[string]int{"cmd/internal/cli/output.go": 1}; !maps.Equal(got, want) {
+		t.Errorf("a result reaches stdout through cli.Emit alone, and OutOrStdout stands in %v, want %v", got, want)
 	}
 }
 
 // region HELPER FUNCTIONS
 
-// goFiles lists every Go file of the repository but the tests, and the folders that Go passes over: `testdata`, and those
-// whose name starts with a dot.
+// goFiles reads every Go file of the repository but the tests.
+//
+// It passes over `.git`, and over a folder that is a checkout of its own, such as a worktree below this one.
 //
 // Parameters:
 //   - `t`: the test harness.
 //
 // Returns:
-//   - `[]string`: each path from the repository's root, with slashes, in order.
-func goFiles(t *testing.T) []string {
+//   - `map[string][]byte`: the source of each file, by its path from the repository's root, with slashes.
+func goFiles(t *testing.T) map[string][]byte {
 
 	t.Helper()
 
-	var files []string
-	err := fs.WalkDir(os.DirFS(repositoryRoot), ".", func(path string, entry fs.DirEntry, err error) error {
-		switch name := entry.Name(); {
-		case err != nil:
+	files := map[string][]byte{}
+	repository := os.DirFS(repositoryRoot)
+	err := fs.WalkDir(repository, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
 			return err
-		case entry.IsDir() && path != "." && (strings.HasPrefix(name, ".") || name == "testdata"):
-			return fs.SkipDir
-		case !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go"):
-			files = append(files, path)
 		}
-		return nil
+		if entry.IsDir() {
+			_, err := fs.Stat(repository, path.Join(name, ".git"))
+			if path.Base(name) == ".git" || name != "." && err == nil {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			files[name], err = fs.ReadFile(repository, name)
+		}
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(files) < 100 {
-		t.Fatalf("%d Go files, so the walk looks at too little", len(files))
 	}
 
 	return files
 }
 
-// namesOutOrStdout reports whether the code of a Go file has the word `OutOrStdout`, in a name or in a string.
+// exceptionsIn finds the exceptions from [outputLinters] in the source of a Go file.
 //
 // Parameters:
 //   - `source`: the file.
 //
 // Returns:
-//   - `bool`: true when it has.
-func namesOutOrStdout(source []byte) bool {
+//   - `[]string`: the line that has each, with one space wherever it has more.
+func exceptionsIn(source []byte) []string {
+
+	var found []string
+	lines := strings.Split(string(source), "\n")
+	scan(source, func(line int, kind token.Token, text string) {
+		if kind == token.COMMENT && isException(text) {
+			found = append(found, strings.Join(strings.Fields(lines[line-1]), " "))
+		}
+	})
+
+	return found
+}
+
+// isException reports whether golangci-lint takes a comment for an exception from one of [outputLinters].
+//
+// That is a `//nolint` that names it, one that names no linter, or one whose names start with `all`.
+//
+// Parameters:
+//   - `comment`: the comment, with the slashes that start it.
+//
+// Returns:
+//   - `bool`: whether it's one.
+func isException(comment string) bool {
+
+	directive := strings.TrimLeft(comment, "/ ")
+	names, named := strings.CutPrefix(directive, "nolint:")
+	if !named {
+		return directive == "nolint" || strings.HasPrefix(directive, "nolint ")
+	}
+
+	names, _, _ = strings.Cut(names, "//")
+	return strings.HasPrefix(names, "all") || slices.ContainsFunc(strings.Split(names, ","), func(name string) bool {
+		name = strings.ToLower(strings.TrimSpace(name))
+		return name == "all" || slices.Contains(outputLinters, name)
+	})
+}
+
+// outOrStdout matches the method's name where it stands as a word of its own.
+var outOrStdout = regexp.MustCompile(`\bOutOrStdout\b`)
+
+// usesOfOutOrStdout counts how often the code of a Go file has the word `OutOrStdout`: as a name, or in a string.
+//
+// Parameters:
+//   - `source`: the file.
+//
+// Returns:
+//   - `int`: how often.
+func usesOfOutOrStdout(source []byte) int {
+
+	uses := 0
+	scan(source, func(_ int, kind token.Token, text string) {
+		if kind == token.IDENT || kind == token.STRING {
+			uses += len(outOrStdout.FindAllString(text, -1))
+		}
+	})
+
+	return uses
+}
+
+// scan reads the words of a Go file, comments among them.
+//
+// Parameters:
+//   - `source`: the file.
+//   - `visit`: gets the line, the kind and the text of each.
+func scan(source []byte, visit func(line int, kind token.Token, text string)) {
 
 	files := token.NewFileSet()
+	file := files.AddFile("", files.Base(), len(source))
 	var words scanner.Scanner
-	words.Init(files.AddFile("", files.Base(), len(source)), source, nil, 0)
+	words.Init(file, source, nil, scanner.ScanComments)
 
 	for {
-		_, kind, word := words.Scan()
+		position, kind, text := words.Scan()
 		if kind == token.EOF {
-			return false
+			return
 		}
-		if (kind == token.IDENT || kind == token.STRING) && strings.Contains(word, "OutOrStdout") {
-			return true
-		}
+		visit(file.Line(position), kind, text)
 	}
 }
 
-// readLinterConfig reads the linter's settings for this repository.
+// asYAML writes settings the way that their file does.
 //
 // Parameters:
 //   - `t`: the test harness.
+//   - `config`: the settings.
 //
 // Returns:
-//   - `linterConfig`: the settings.
-func readLinterConfig(t *testing.T) linterConfig {
+//   - `string`: the text.
+func asYAML(t *testing.T, config linterConfig) string {
 
 	t.Helper()
-
-	source, err := os.ReadFile(filepath.Join(repositoryRoot, ".golangci.yaml"))
+	text, err := yaml.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var config linterConfig
-	settings := yaml.NewDecoder(bytes.NewReader(source))
-	settings.KnownFields(true)
-	if err := settings.Decode(&config); err != nil {
-		t.Fatalf("a setting that these tests don't judge: %v", err)
-	}
 
-	return config
+	return string(text)
 }
 
 // endregion

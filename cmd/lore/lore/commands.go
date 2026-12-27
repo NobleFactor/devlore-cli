@@ -547,6 +547,14 @@ Use --native-only to search only the native package manager.`,
 	return cmd
 }
 
+// runSearch searches the registry for packages, and emits what it finds.
+//
+// Parameters:
+//   - `cmd`: the running command, with its flags.
+//   - `args`: the operands: the query.
+//
+// Returns:
+//   - `error`: the registry can't be opened or searched, or the result can't be rendered.
 func runSearch(cmd *cobra.Command, args []string) error {
 	query := args[0]
 

@@ -67,20 +67,25 @@ func TestWrapUsage_ProseHangsAtItsIndent(t *testing.T) {
 // TestWrapUsage_LeavesShortLinesAlone pins that wrapping is not reformatting.
 func TestWrapUsage_LeavesShortLinesAlone(t *testing.T) {
 
-	const line = "  -o, --output string   Output rendering."
+	const line = "  -o, --output string   Output rendering.\n"
 
-	if got := wrapUsage(line, 100); got != line+"\n" {
+	if got := wrapUsage(line, 100); got != line {
 		t.Errorf("a line inside the width was altered:\n%q", got)
 	}
 }
 
-// TestWrapping_AtItsLimits pins every rule of the layout at the last width where it holds, and one column further, to the
-// character. A description needs 24 columns beside its name. With fewer it goes on the line below, four columns further in,
-// or less where that would leave it fewer than 24 again.
+// TestWrapping_AtItsLimits pins every rule of the layout at the last width where it holds, and one column further.
+//
+// A description needs 24 columns beside its name, or as many as its widest word takes. With fewer it goes on the line
+// below, four columns further in, or less where it needs the room.
 func TestWrapping_AtItsLimits(t *testing.T) {
 
 	const flag = "  --flag string  one two three four five six"
 	const more = "                 seven eight nine ten eleven"
+	const long = "  flavor    one abcdefghijklmnopqrstuvwxyz12345"
+	const wide = "  flavor  東京東京東京東京東京東京東 one"
+	const label = "            unavailable  gone"
+	const tabs = "  one\t\t two\t three"
 
 	for _, limit := range []struct {
 		name  string
@@ -91,36 +96,80 @@ func TestWrapping_AtItsLimits(t *testing.T) {
 	}{
 		{"a line that fits stays as it is", wrapUsageLine, "  é é é", 7, "  é é é"},
 		{"and wraps when it doesn't", wrapUsageLine, "  é é é", 6, "é é é"},
-		{"24 columns are enough", wrapUsageLine, flag, 41, "  --flag string  one two three four five\n                 six"},
+		{
+			"24 columns are enough", wrapUsageLine, flag, 41,
+			"  --flag string  one two three four five\n                 six",
+		},
 		{"23 are not", wrapUsageLine, flag, 40, "  --flag string\n      one two three four five six"},
 		{"below, 24 are enough", wrapUsageLine, flag, 30, "  --flag string\n      one two three four five\n      six"},
 		{"below, 23 are not", wrapUsageLine, flag, 29, "  --flag string\n     one two three four five\n     six"},
 		{
 			"a second line keeps its column", wrapUsage, flag + "\n" + more, 41,
-			"  --flag string  one two three four five\n                 six\n                 seven eight nine ten\n                 eleven\n",
+			"  --flag string  one two three four five\n                 six\n" +
+				"                 seven eight nine ten\n                 eleven\n",
 		},
 		{
 			"or moves with the first", wrapUsage, flag + "\n" + more, 40,
 			"  --flag string\n      one two three four five six\n      seven eight nine ten eleven\n",
 		},
-		{"a first column wraps within its indent", wrapLong, "  the channel of x  text", 16, "  the channel of\n  x\ntext"},
+		{
+			"up to the next flag", wrapUsage,
+			"  --flag string  abcdefghijklmnopqrstuvwxyz\n" + more + "\n  --next string  one\n                 two", 42,
+			"  --flag string\n      abcdefghijklmnopqrstuvwxyz\n      seven eight nine ten eleven\n" +
+				"  --next string  one\n                 two\n",
+		},
+		{
+			"and no further in than it", wrapUsage, flag + "\n                 seven", 29,
+			"  --flag string\n     one two three four five\n     six\n     seven\n",
+		},
+		{
+			"down to no indent at all", wrapUsage, flag + "\n                 seven", 24,
+			"  --flag string\none two three four five\nsix\nseven\n",
+		},
+		{"a flag without a description stays whole", wrapUsageLine, "  --flag string  ", 10, "  --flag string"},
+		{"one space is an indent", wrapLong, "a\n b\nc", 80, "a\n b\nc"},
+		{
+			"a long word has room beside the name", wrapUsageLine, long, 43,
+			"  flavor    one\n            abcdefghijklmnopqrstuvwxyz12345",
+		},
+		{"or below it", wrapUsageLine, long, 42, "  flavor\n      one abcdefghijklmnopqrstuvwxyz12345"},
+		{
+			"where it needs 31 columns", wrapUsageLine, long, 36,
+			"  flavor\n     one\n     abcdefghijklmnopqrstuvwxyz12345",
+		},
+		{"a label keeps its indent", wrapUsageLine, label, 23, "            unavailable\ngone"},
+		{"unless a word needs the room", wrapUsageLine, label, 22, "           unavailable\ngone"},
+		{"a wide word counts in columns", wrapUsageLine, wide, 36, "  flavor  東京東京東京東京東京東京東\n          one"},
+		{"and not in bytes or characters", wrapUsageLine, wide, 35, "  flavor\n      東京東京東京東京東京東京東\n      one"},
+		{"a tab ends at the next stop", wrapUsageLine, tabs, 30, "  one            two     three"},
+		{"and counts up to there", wrapUsageLine, tabs, 29, "  one\n     two three"},
+		{"a tab after a wide character does too", wrapUsageLine, "  東京東\tone", 19, "  東京東        one"},
+		{
+			"a first column wraps within its indent", wrapLong, "  the channel of x  text", 16,
+			"  the channel of\n  x\ntext",
+		},
 		{"the next word counts in columns", wrapLong, "東京 東京 東京", 14, "東京 東京 東京"},
 		{"and not in characters", wrapLong, "東京 東京 東京", 13, "東京 東京\n東京"},
-		{"a heading may have spaces after it", wrapLong, "Examples:  \n  probe version", 8, "Examples:\n  probe version"},
+		{
+			"a heading may have spaces after it", wrapLong, "Examples:  \n  probe version", 8,
+			"Examples:\n  probe version",
+		},
 	} {
 		if got := limit.wrap(limit.text, limit.width); got != limit.want {
 			t.Errorf("%s: at %d columns, got\n%s\nwant\n%s", limit.name, limit.width, got, limit.want)
 		}
 	}
 
-	if got, want := wrapCommand(&cobra.Command{Use: "probe"}, 80), "  probe"; got != want {
+	if got, want := hangDescription("  probe ", "", 80), "  probe"; got != want {
 		t.Errorf("a command without a description gives %q, want %q", got, want)
 	}
 }
 
-// TestWrapCommand_HangsUnderTheDescription runs a program's help, so that it also fails when cobra changes the template
-// that [wrapHelp] rewrites. The longest name in a list has one space before its description, and the others have more.
-func TestWrapCommand_HangsUnderTheDescription(t *testing.T) {
+// TestWrapHelp_HangsUnderTheDescription pins that the description of a command continues under its own start.
+//
+// It runs a program's help, so that it also fails when cobra changes the template that [wrapHelp] rewrites. The longest
+// name in a list has one space before its description, and the others have more.
+func TestWrapHelp_HangsUnderTheDescription(t *testing.T) {
 
 	t.Setenv("COLUMNS", "60")
 
@@ -164,51 +213,84 @@ func TestWrapCommand_HangsUnderTheDescription(t *testing.T) {
 	}
 }
 
-// TestHelp_FitsANarrowTerminal runs a program's help where a name leaves its description too little room: a list of
-// commands with a long extension name in it, and the flags, `--output`'s renderings among them. No line may be wider
-// than the terminal unless it is one word, and every word of the help is there, in its order, at any width.
-func TestHelp_FitsANarrowTerminal(t *testing.T) {
+// TestHelp_FitsATerminalOfAnyWidth runs a program's help at every width up to 120 columns.
+//
+// Each place that has a text has one that is hard to lay out: a long name, long words, a tab, characters of two
+// columns, and a word that only looks like the value of a flag. Windows' line endings change nothing.
+//
+// No line may be wider than the terminal, unless a reader copies it, or it's one word that is wider by itself. An
+// example is there as its author wrote it, and every other word is there in its order.
+func TestHelp_FitsATerminalOfAnyWidth(t *testing.T) {
 
-	help := func(width int) string {
+	const page = "https://example.com/pages/about/this"
+	const hard = page + " says more:\t東京 東京 東京 東京 東京\n  --silent suppresses\n  channel\tone of those on " + page +
+		"\n              unavailable  the package is gone"
+	const example = "  printf '%s' 'two  spaces'  \n\tprobe version\t# two tabs"
+	const report = "Report deployed state: what should be present, from where, and what's missing or different"
+
+	help := func(width int, lineEnding string) (screen string, copied map[string]bool) {
 		t.Setenv("COLUMNS", strconv.Itoa(width))
-		root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe"})
-		for _, name := range []string{"reconcile", "com.example.operations.release-notes"} {
-			root.AddCommand(&cobra.Command{
-				Use:   name,
-				Short: "Report deployed state: what should be present, from where, and what's missing or different",
-				Run:   func(*cobra.Command, []string) {},
-			})
+		written := func(text string) string { return strings.ReplaceAll(text, "\n", lineEnding) }
+		root := NewRootCmd(RootConfig{
+			Name:  "probe",
+			Short: "a probe",
+			Long:  written("A probe.\n\n  " + hard + "\n\nExamples:\n" + example + "\n"),
+		})
+		root.Flags().String("channel", "", written(hard))
+		for name, short := range map[string]string{
+			"reconcile":                            report,
+			"com.example.operations.release-notes": report,
+			"explain":                              written(hard),
+		} {
+			root.AddCommand(&cobra.Command{Use: name, Short: short, Run: func(*cobra.Command, []string) {}})
 		}
+		root.AddCommand(&cobra.Command{Use: "topic", Short: written(hard)}) // nothing to run, so help calls it a topic
 		var out bytes.Buffer
 		root.SetOut(&out)
 		root.SetArgs([]string{"--help"})
 		if err := root.Execute(); err != nil {
 			t.Fatal(err)
 		}
-		return out.String()
-	}
 
-	words := strings.Fields(help(1000))
-	for _, width := range []int{32, 40, 60, 80} {
-		got := help(width)
-		for _, line := range strings.Split(got, "\n") {
-			if len([]rune(line)) > width && len(strings.Fields(line)) > 1 {
-				t.Errorf("at %d columns a line has %d: %q", width, len([]rune(line)), line)
+		copied = map[string]bool{"Available Commands:": true, "Additional help topics:": true, "probe [command]": true}
+		for _, row := range strings.Split(root.LocalFlags().FlagUsages(), "\n") {
+			name, _, described := strings.Cut(strings.TrimSpace(row), "  ")
+			if described && strings.HasPrefix(name, "-") {
+				copied[name] = true
 			}
 		}
-		if !slices.Equal(strings.Fields(got), words) {
+		return out.String(), copied
+	}
+
+	wide, _ := help(1000, "\n")
+	for width := 1; width <= 120; width++ {
+		got, copied := help(width, "\n")
+		if other, _ := help(width, "\r\n"); other != got {
+			t.Errorf("at %d columns, Windows' line endings change the help to\n%q\nfrom\n%q", width, other, got)
+		}
+		rest := strings.Replace(got, "\n"+example+"\n", "\n", 1)
+		if rest == got {
+			t.Errorf("at %d columns the help changes the example:\n%s", width, got)
+		}
+		for _, line := range strings.Split(rest, "\n") {
+			tooWide := lipgloss.Width(line) > width && strings.Contains(line, " ") && !copied[strings.TrimSpace(line)]
+			if tooWide || strings.Contains(line, "\t") {
+				t.Errorf("at %d columns a line has %d, or a tab: %q", width, lipgloss.Width(line), line)
+			}
+		}
+		if !slices.Equal(strings.Fields(got), strings.Fields(wide)) {
 			t.Errorf("at %d columns the help says something else:\n%s", width, got)
 		}
 	}
 
 	// The description goes below its name and further in, so a reader can tell the two apart.
 	want := "  reconcile\n      Report deployed state:"
-	if got := help(32); !strings.Contains(got, want) {
+	if got, _ := help(32, "\n"); !strings.Contains(got, want) {
 		t.Errorf("at 32 columns the list has no %q:\n%s", want, got)
 	}
 	// A list inside a usage keeps its levels: a group, a rendering in it, and what that's for.
 	want = "      Nothing\n        none\n          nothing at all; when you want\n"
-	if got := help(40); !strings.Contains(got, want) {
+	if got, _ := help(40, "\n"); !strings.Contains(got, want) {
 		t.Errorf("at 40 columns the renderings have no %q:\n%s", want, got)
 	}
 }
@@ -290,8 +372,10 @@ func TestWrapLong_AnOverLongStructureLineHangsUnderItsColumn(t *testing.T) {
 	}
 }
 
-// TestWrapLong_AFirstColumnWrapsUnlessItNamesAFlag: a phrase in a row's first column wraps at its spaces like any prose.
-// A reader copies the name of a flag, so that stays whole on a terminal of any width.
+// TestWrapLong_AFirstColumnWrapsUnlessItNamesAFlag pins that a row's first column wraps at its spaces like any prose.
+//
+// A reader copies the name of a flag, so that stays whole on a terminal of any width, with the word for its value. A
+// row without a second column is prose, because the word after a flag can be any word there.
 func TestWrapLong_AFirstColumnWrapsUnlessItNamesAFlag(t *testing.T) {
 
 	const phrase = "  the channel of this build  the one that it was made on"
@@ -315,18 +399,20 @@ func TestWrapLong_AFirstColumnWrapsUnlessItNamesAFlag(t *testing.T) {
 		if got, want := wrapLong("  "+flag+"  what it is for", 12), "  "+flag+"\n"; !strings.HasPrefix(got, want) {
 			t.Errorf("got\n%s\nwant it to start with\n%s", got, want)
 		}
-		if got, want := wrapLong("  "+flag, 12), "  "+flag; got != want {
-			t.Errorf("alone in its row, a flag gives\n%s\nwant\n%s", got, want)
-		}
+	}
+	if got, want := wrapLong("  --silent suppresses", 16), "--silent\nsuppresses"; got != want {
+		t.Errorf("a row without a second column gives\n%s\nwant\n%s", got, want)
 	}
 	const sentence = "  --yes or --force, whichever you like  both do it"
-	if got, want := wrapLong(sentence, 16), "  --yes or\n  --force,\n  whichever you\n  like\n"; !strings.HasPrefix(got, want) {
+	want := "  --yes or\n  --force,\n  whichever you\n  like\n"
+	if got := wrapLong(sentence, 16); !strings.HasPrefix(got, want) {
 		t.Errorf("got\n%s\nwant it to start with\n%s", got, want)
 	}
 }
 
-// TestWrapLong_AnExampleStaysAsWritten: a reader copies what is below `Examples:`, so every line there keeps each of its
-// characters at any width, whatever a shell makes of them: the text in quotes here has spaces and a tab at the end of its
+// TestWrapLong_AnExampleStaysAsWritten pins that a line below `Examples:` keeps each of its characters at any width.
+//
+// A reader copies them, whatever a shell makes of them: the text in quotes here has spaces and a tab at the end of its
 // lines, and a line of spaces alone. The next line without an indent ends the block, and the rows before and after it
 // wrap like any other.
 func TestWrapLong_AnExampleStaysAsWritten(t *testing.T) {
@@ -367,8 +453,10 @@ func TestWrapLong_AnExampleStaysAsWritten(t *testing.T) {
 	}
 }
 
-// TestWrapLong_MeasuresColumns: a line takes the columns that a terminal gives it, not its bytes or its characters. `é`
-// has two bytes and takes one column, and `東` is one character and takes two. A row's first column counts the same way.
+// TestWrapLong_MeasuresColumns pins that a line counts in the columns of a terminal, not in bytes or characters.
+//
+// `é` has two bytes and takes one column, and `東` is one character and takes two. A row's first column counts the same
+// way.
 func TestWrapLong_MeasuresColumns(t *testing.T) {
 
 	for _, text := range []struct {
@@ -388,15 +476,17 @@ func TestWrapLong_MeasuresColumns(t *testing.T) {
 	}
 }
 
-// TestHelp_KeepsTheLastExample runs a program's help whose description ends with an example, because the template that
-// prints it has a trim of its own. The blank lines after the example go.
+// TestHelp_KeepsTheLastExample pins that an example at the end of a description stays as its author wrote it.
+//
+// It runs a program's help, because the template that prints a description has a trim of its own. The example ends with
+// a line of spaces alone, and only the empty lines after it go.
 func TestHelp_KeepsTheLastExample(t *testing.T) {
 
-	const example = "Example:\n  printf '%s' 'two spaces end this line  \n  and this one'  "
+	const example = "Example:\n  printf '%s' 'two spaces end this line  \n  and this one'  \n  \t"
 
 	t.Setenv("COLUMNS", "80")
 	var out bytes.Buffer
-	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe", Long: "A probe.\n\n" + example + "\n\n\t\n"})
+	root := NewRootCmd(RootConfig{Name: "probe", Short: "a probe", Long: "A probe.\n\n" + example + "\n\n\n"})
 	root.SetOut(&out)
 	root.SetArgs([]string{"--help"})
 	if err := root.Execute(); err != nil {
@@ -407,7 +497,7 @@ func TestHelp_KeepsTheLastExample(t *testing.T) {
 	}
 }
 
-// TestHelp_KeepsAUsageAndItsAliases: a reader copies these too, so they stay whole on a terminal of any width.
+// TestHelp_KeepsAUsageAndItsAliases pins that both stay whole on a terminal of any width, because a reader copies them.
 func TestHelp_KeepsAUsageAndItsAliases(t *testing.T) {
 
 	t.Setenv("COLUMNS", "16")
@@ -425,15 +515,21 @@ func TestHelp_KeepsAUsageAndItsAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const want = "Usage:\n  probe decommission <deployment> [<scope>...] [flags]\n\nAliases:\n  decommission, undeploy, take-down\n"
+	const want = "Usage:\n  probe decommission <deployment> [<scope>...] [flags]\n\n" +
+		"Aliases:\n  decommission, undeploy, take-down\n"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("the help has no\n%s\n%s", want, out.String())
 	}
 }
 
-// TestWrapLong_TrailingWhitespaceGoes: outside an example, every line is right-trimmed.
+// TestWrapLong_TrailingWhitespaceGoes pins that every line outside an example is right-trimmed.
+//
+// So a line of spaces is empty, and goes if nothing follows it.
 func TestWrapLong_TrailingWhitespaceGoes(t *testing.T) {
 
+	if got, want := wrapLong("A probe.\n  \n\t", 80), "A probe."; got != want {
+		t.Errorf("lines of spaces at the end give %q, want %q", got, want)
+	}
 	for _, l := range strings.Split(wrapLong("prose with a trailing space \n  structure too \n", 80), "\n") {
 		if strings.TrimRight(l, " ") != l {
 			t.Errorf("trailing whitespace survived: %q", l)

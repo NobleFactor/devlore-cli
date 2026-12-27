@@ -20,7 +20,7 @@ import (
 	"github.com/NobleFactor/devlore-cli/pkg/iox"
 	"github.com/NobleFactor/devlore-cli/pkg/platform"
 	"github.com/NobleFactor/devlore-cli/pkg/process"
-	"github.com/NobleFactor/devlore-cli/pkg/result" //nolint:depguard // the runtime holds the pipeline that a program gives it
+	"github.com/NobleFactor/devlore-cli/pkg/result" //nolint:depguard // the runtime holds a program's pipeline
 	"github.com/NobleFactor/devlore-cli/pkg/sink"
 	"github.com/NobleFactor/devlore-cli/pkg/status"
 )
