@@ -73,10 +73,22 @@ func ValidateCommandLine(root *cobra.Command, argv []string) error {
 	// before Execute is ever called, so nothing downstream would ever show it -- and a bare exit 64 tells a
 	// reader no more than the silent exit 0 it replaced.
 	refused := fmt.Errorf("%w%s", refusal, suggestionsFor(command, operands[0]))
-	fmt.Fprintf(root.ErrOrStderr(), "%s %s\n", root.ErrPrefix(), refused)                  //nolint:errcheck // a refusal that cannot be written still refuses
-	fmt.Fprintf(root.ErrOrStderr(), "Run '%v --help' for usage.\n", command.CommandPath()) //nolint:errcheck // as above
+	fmt.Fprintf(root.ErrOrStderr(), "%s %s\n", root.ErrPrefix(), refused) //nolint:errcheck // it refuses all the same
+	fmt.Fprintln(root.ErrOrStderr(), usageHint(command))                  //nolint:errcheck // as above
 
 	return ExitWith(ExitUsage, refused)
+}
+
+// usageHint returns the line that cobra prints after a root's refusal: which help to read.
+//
+// Parameters:
+//   - `command`: the last command that the line names.
+//
+// Returns:
+//   - `string`: the line, without its end.
+func usageHint(command *cobra.Command) string {
+
+	return fmt.Sprintf("Run '%v --help' for usage.", command.CommandPath())
 }
 
 // suggestionsFor renders the "Did you mean this?" block cobra appends to a root's refusal.

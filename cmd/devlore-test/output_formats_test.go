@@ -28,6 +28,9 @@ func writeThenRemove(t *testing.T) string {
 // The point is coverage of the SET, not of any one rendering: a format that is registered but broken, or
 // that silently falls through to another, fails here. `writ reconcile` (as `writ status` then) shipped for months answering `-o yaml`
 // with a human dashboard because nothing asserted across the whole set (#754).
+//
+// Each run narrates, so this is also where the convention's fifth invariant is held for this program: narration is on
+// stderr and never on stdout, under every format (10-command-line-interface.md §14).
 func TestOutputFormats_EveryFormatRenders(t *testing.T) {
 
 	script := writeThenRemove(t)
@@ -108,6 +111,22 @@ func TestOutputFormats_EveryFormatRenders(t *testing.T) {
 				t.Errorf("template rendered %q, want 2", strings.TrimSpace(out))
 			}
 		}},
+
+		{"markdown", func(t *testing.T, out string) {
+			if !strings.Contains(out, "| --- |") || !strings.Contains(out, "unit_count") {
+				t.Errorf("not a Markdown table:\n%s", out)
+			}
+		}},
+
+		{"terminal", func(t *testing.T, out string) {
+			if !strings.Contains(out, "─┼─") || !strings.Contains(out, "unit_count") {
+				t.Errorf("not a rendered table:\n%s", out)
+			}
+			// The columns come in alphabetical order, so unit_count is the last.
+			if !strings.HasSuffix(strings.TrimSpace(out), "│ 2") {
+				t.Errorf("the row doesn't end with a unit_count of 2:\n%s", out)
+			}
+		}},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
 
@@ -118,6 +137,8 @@ func TestOutputFormats_EveryFormatRenders(t *testing.T) {
 				t.Fatalf("exit %d\nstderr: %s", code, stderr)
 			}
 			tc.verify(t, stdout)
+			assertNotContains(t, stdout, "[devlore-test]")
+			assertContains(t, stderr, "[devlore-test]")
 		})
 	}
 }

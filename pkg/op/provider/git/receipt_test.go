@@ -40,15 +40,25 @@ func TestReceipt_RestoreEncoded_JSONandYAML(t *testing.T) {
 	}
 }
 
-// marshalThenDecodeReceipt marshals `receipt` in `format`, then decodes it into the (base, fields) pair the recovery
-// stack hands RestoreEncoded — proving RestoreEncoded consumes values from either codec identically.
-func marshalThenDecodeReceipt(t *testing.T, format string, receipt any) (op.ReceiptData, map[string]any) {
+// marshalThenDecodeReceipt marshals a receipt, then decodes it into what the recovery stack hands RestoreEncoded.
+//
+// It proves that RestoreEncoded consumes values from either codec identically.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `format`: the codec, `json` or `yaml`.
+//   - `receipt`: the receipt.
+//
+// Returns:
+//   - `base`: the part that every receipt has.
+//   - `fields`: all of its fields, by name.
+func marshalThenDecodeReceipt(t *testing.T, format string, receipt any) (base op.ReceiptData, fields map[string]any) {
+
 	t.Helper()
 
 	var data []byte
 	var err error
-	var base op.ReceiptData
-	fields := map[string]any{}
+	fields = map[string]any{}
 
 	switch format {
 	case "json":

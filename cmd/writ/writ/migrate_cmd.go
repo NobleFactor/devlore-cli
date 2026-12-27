@@ -147,12 +147,17 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 }
 
 // isInteractive returns true if the session should be interactive.
-// Returns false if --non-interactive was specified or stdout is not a TTY.
+//
+// Parameters:
+//   - `nonInteractive`: whether the user gave --non-interactive.
+//
+// Returns:
+//   - `bool`: false if --non-interactive was specified or stdout is not a TTY.
 func isInteractive(nonInteractive bool) bool {
 	if nonInteractive {
 		return false
 	}
-	fi, err := os.Stdout.Stat()
+	fi, err := os.Stdout.Stat() //nolint:forbidigo // asks about stdout, and writes nothing
 	if err != nil {
 		return false
 	}

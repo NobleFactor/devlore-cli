@@ -113,7 +113,7 @@ func (g *gitTransport) CurrentRef(ctx context.Context, cacheDir string) (string,
 	return g.getHeadRef(ctx, cacheDir)
 }
 
-// CurrentVersion returns the version tag at HEAD, or "" if HEAD is not tagged.
+// CurrentVersion returns the version tag at HEAD, the newest if there are several, or "" if there is none.
 //
 // Parameters:
 //   - ctx: context for cancellation
@@ -124,18 +124,28 @@ func (g *gitTransport) CurrentRef(ctx context.Context, cacheDir string) (string,
 //   - error: lookup failure
 func (g *gitTransport) CurrentVersion(ctx context.Context, cacheDir string) (string, error) {
 
-	cmd := exec.CommandContext(ctx, "git", "describe", "--tags", "--exact-match", "HEAD")
+	cmd := exec.CommandContext(ctx, "git", "tag", "--points-at", "HEAD")
 	cmd.Dir = cacheDir
 
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 
 	if err := cmd.Run(); err != nil {
-		// HEAD is not tagged
+		return "", fmt.Errorf("listing the tags at HEAD: %w", err)
+	}
+
+	var newest *semver.Version
+	for _, tag := range strings.Fields(stdout.String()) {
+		// "latest" is a tag, but not a version
+		if version, err := semver.NewVersion(tag); err == nil && (newest == nil || version.GreaterThan(newest)) {
+			newest = version
+		}
+	}
+	if newest == nil {
 		return "", nil
 	}
 
-	return strings.TrimSpace(stdout.String()), nil
+	return newest.Original(), nil
 }
 
 // HasTag checks if a specific tag exists.
@@ -154,7 +164,7 @@ func (g *gitTransport) HasTag(ctx context.Context, cacheDir, tag string) (bool, 
 		return false, err
 	}
 
-	cmd := exec.CommandContext(ctx, "git", "tag", "-l", tag)
+	cmd := exec.CommandContext(ctx, "git", "tag", "-l", tag) //nolint:gosec // G204: git runs without a shell
 	cmd.Dir = cacheDir
 
 	var stdout bytes.Buffer
@@ -252,21 +262,22 @@ func (g *gitTransport) ResolveVersion(ctx context.Context, cacheDir, version str
 }
 
 // Sync clones or updates the registry cache.
+//
 // Per ADR-014, uses shallow clone and hard reset (cache semantics, not workspace).
 //
 // Parameters:
 //   - ctx: context for cancellation
 //   - cacheDir: local cache directory path
-//   - opts: sync behavior options
+//   - _: sync behavior options; this transport always fetches, so Force changes nothing
 //
 // Returns:
 //   - *SyncResult: information about what changed
 //   - error: sync failure
-func (g *gitTransport) Sync(ctx context.Context, cacheDir string, opts SyncOptions) (*SyncResult, error) {
+func (g *gitTransport) Sync(ctx context.Context, cacheDir string, _ SyncOptions) (*SyncResult, error) {
 
 	gitDir := filepath.Join(cacheDir, ".git")
 	if fileExists(gitDir) {
-		return g.pull(ctx, cacheDir, opts)
+		return g.pull(ctx, cacheDir)
 	}
 
 	return g.clone(ctx, cacheDir)
@@ -294,7 +305,7 @@ func (g *gitTransport) Sync(ctx context.Context, cacheDir string, opts SyncOptio
 func (g *gitTransport) clone(ctx context.Context, cacheDir string) (*SyncResult, error) {
 
 	// Ensure parent directory exists
-	if err := os.MkdirAll(filepath.Dir(cacheDir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cacheDir), 0o750); err != nil {
 		return nil, fmt.Errorf("creating cache parent directory: %w", err)
 	}
 
@@ -380,12 +391,11 @@ func (g *gitTransport) getHeadRef(ctx context.Context, cacheDir string) (string,
 // Parameters:
 //   - ctx: context for cancellation
 //   - cacheDir: local cache directory path
-//   - opts: sync behavior options
 //
 // Returns:
 //   - *SyncResult: sync result
 //   - error: pull failure
-func (g *gitTransport) pull(ctx context.Context, cacheDir string, opts SyncOptions) (*SyncResult, error) {
+func (g *gitTransport) pull(ctx context.Context, cacheDir string) (*SyncResult, error) {
 
 	// Get current ref before pull
 	oldRef, err := g.getHeadRef(ctx, cacheDir)
@@ -465,7 +475,7 @@ func (g *gitTransport) resolveTag(ctx context.Context, cacheDir, tag string) (st
 	}
 
 	// Resolve tag to commit
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", tag+"^{}")
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", tag+"^{}") //nolint:gosec // G204: git runs without a shell
 	cmd.Dir = cacheDir
 
 	var stdout bytes.Buffer
@@ -489,7 +499,7 @@ func (g *gitTransport) resolveTag(ctx context.Context, cacheDir, tag string) (st
 //   - error: command failure
 func (g *gitTransport) runGit(ctx context.Context, dir string, args ...string) error {
 
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: git runs without a shell
 	if dir != "" {
 		cmd.Dir = dir
 	}

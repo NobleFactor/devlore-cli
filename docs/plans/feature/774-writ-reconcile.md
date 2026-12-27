@@ -3,7 +3,7 @@ title: "writ reconcile: the command is renamed, and its renderings go through th
 issue: https://github.com/NobleFactor/devlore-cli/issues/774
 status: complete
 created: 2026-09-01
-updated: 2026-09-01
+updated: 2026-12-24
 ---
 
 # Plan: `writ reconcile`
@@ -212,8 +212,7 @@ merge**, and a box that cannot be checked from this branch says what checks it.
 - [x] 6 — no `fmt.Print*` in `cmd/writ/writ/reconcile`: 0 in all four files. The tree-wide test is
       [#776](https://github.com/NobleFactor/devlore-cli/issues/776)'s first invariant by design; a
       package-local copy would be redundant with it
-- [ ] 7 — the scenario suite passes on all five platforms: darwin-arm64 locally; **the other four are CI
-      on the pull request**, and this box is checked there when `scenario (…)` is green on every leg
+- [x] 7: the scenario suite passes on all five platforms, darwin-arm64 locally and all five on [#778](https://github.com/NobleFactor/devlore-cli/pull/778), before it merged on 2026-09-02.
 
 **Gates**, all on every phase: `make build`, `make vet`, `make test`, `make test-scenario`, `gofmt -l`
 empty, `Test-GuideFrontmatter.sh`.
@@ -248,6 +247,4 @@ only.
 
 ## Open Questions
 
-- [ ] `Report` is shape S4 — three slices and a struct. `-o list` renders four lines of compact JSON,
-      `-o table` one row of four cells. Legible for `list`, useless for `table`. Do the presenters need a
-      case for a sectioned object, or is `--jq '.entries' -o table` the answer and the docs say so?
+- [x] `Report` is shape S4: three slices and a struct. `-o list` renders four lines of compact JSON, and `-o table` one row of four cells, which reads well as a list and not as a table. Do the presenters need a case for a sectioned object, or is `--jq '.entries' -o table` the answer? `--jq` is the answer, as [the plan of #826](826-scalar-rendering-and-paging.md) says under Requirement 5. Section 8 of the specification says so.

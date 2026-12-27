@@ -18,7 +18,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/NobleFactor/devlore-cli/pkg/result"
+	"github.com/NobleFactor/devlore-cli/pkg/result" //nolint:depguard // the runner passes on a program's pipeline
 	"github.com/NobleFactor/devlore-cli/pkg/status"
 )
 

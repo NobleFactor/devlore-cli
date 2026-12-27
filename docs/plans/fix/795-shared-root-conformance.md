@@ -1,9 +1,9 @@
 ---
 title: "Lanes 1 to 4: a version result, a complete walk, silence before argv, and the sysexits"
 issue: https://github.com/NobleFactor/devlore-cli/issues/795
-status: chartered
+status: complete
 created: 2026-09-13
-updated: 2026-11-15
+updated: 2026-12-26
 documents:
   - kind: "Design"
     path: "docs/architecture/10-command-line-interface.md"
@@ -54,10 +54,10 @@ it.
 
 ## Goals
 
-- [ ] Lane 1: `version` emits a record through `cli.Emit`, so `--output json` parses and `--output yaml` reads.
-- [ ] Lane 2: the walk reports every `cmd.OutOrStdout()` outside `cli.Emit`, and the tree is green.
-- [ ] Lane 3: `--silent` silences the ambient-runtime banner.
-- [ ] Lane 4: the suite's exit codes are the sysexits set, with a subprocess test per program.
+- [x] Lane 1: `version` emits a record through `cli.Emit`, so `--output json` parses and `--output yaml` reads.
+- [x] Lane 2: the walk reports every `cmd.OutOrStdout()` outside `cli.Emit`, and the tree is green.
+- [x] Lane 3: `--silent` silences the ambient-runtime banner.
+- [x] Lane 4: the suite's exit codes are the `sysexits` set, with a subprocess test per program.
 
 ## Current State
 
@@ -130,43 +130,49 @@ lanes 1 through 4.
 
 ### Phase 1: The plan
 
-- [ ] This document, the branch's first commit; `status: chartered` on the review.
+- [x] This document, the branch's first commit; `status: chartered` on the review.
 
 ### Phase 2: Lane 1
 
-- [ ] `NewVersionCmd` returns a record through `cli.Emit`.
-- [ ] A test renders it through every format and parses the json.
+- [x] `NewVersionCmd` returns a record through `cli.Emit`.
+- [x] A test renders it through every format and parses the JSON: `TestNewVersionCmd_EveryRenderingRenders` and `TestNewVersionCmd_IsAResult`.
 
 ### Phase 3: Lane 2
 
-- [ ] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture.
-- [ ] `repo add`, `repo remove` and `repo list` emit results; their tests assert the json.
-- [ ] The walk is green on the real tree.
+- [x] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture. `TestOutOrStdout_HasOneUser` reports it since 2026-12-26 (phase 8).
+- [x] `repo add`, `repo remove` and `repo list` emit results; their tests assert the JSON. #791 has since renamed the first two to `set` and `unset`.
+- [x] The walk is green on the real tree.
 
 ### Phase 4: Lane 3
 
-- [ ] `--silent` is read from `os.Args` before the runtime is assembled.
-- [ ] A subprocess test asserts `star --silent version` writes nothing to stderr.
+- [x] The shared root reads `--silent` from `os.Args` before `star` assembles its runtime: `TestSilentRequested`.
+- [x] A subprocess test asserts `star --silent version` writes nothing to stderr: `TestCommandLineScenario`, since 2026-12-24.
 
 ### Phase 5: Lane 4
 
-- [ ] The thirteen constants; `ExitCode` maps cobra's errors; star routes through it.
-- [ ] §9 states the table and the mapping rule, a bad `--output` among them.
-- [ ] A subprocess test per program.
+- [x] The thirteen constants; `ExitCode` maps cobra's errors; star routes through it.
+- [x] §9 states the table and the mapping rule, a bad `--output` among them.
+- [x] A subprocess test per program: `cmd/devlore-test` has its own, and `TestCommandLineScenario` runs `lore`, `star` and `writ` since 2026-12-24.
 
 ### Phase 6: Installed and exercised on this machine
 
-- [ ] `make install`, and `writ version` names the build under test.
-- [ ] Each command this pull request touches, run against the real environment, output recorded verbatim in the
-      pull request: `version` under each rendering on all four programs; `repo list`; `star --silent version`; a
-      bad flag, an unknown command and a bad `--output` on each program, for their exit codes.
-- [ ] **The owner's row, not mine:** `writ deploy` or `writ upgrade` converges the machine before the pull request
-      opens. Handed over as a command, never run here.
+- [x] `make install`, and `writ version` names the build under test.
+- [x] Each command this pull request touches, run against the real environment: `version` under each rendering on all four programs; `repo list`; `star --silent version`; a bad flag, an unknown command and a bad `--output` on `writ`, `lore` and `star`, for their exit codes. [#890](https://github.com/NobleFactor/devlore-cli/pull/890) records the result of each, on macOS and on Linux.
+- **Not recorded:** this plan also asked for the output itself, word for word, and for the exit codes of `devlore-test`. #890 has a summary and names three programs. Nobody can recover what those builds printed. The tests of phase 8 check the same things on every build since.
+- [x] **The owner's row:** `writ deploy` or `writ upgrade` converges the machine before the pull request opens. The Owner ran `writ upgrade`, as [#890](https://github.com/NobleFactor/devlore-cli/pull/890) records.
 
 ### Phase 7: Closure
 
-- [ ] The four issues' acceptance boxes; lanes 1 to 4 marked closed on #887; this plan `complete` in the last
-      commit.
+- [x] Lanes 1 to 4 closed on #887 on 2026-09-14, and this plan is `complete`. The acceptance boxes of #794, #795 and #884 get their ticks right after the pull request of phase 8 merges.
+
+### Phase 8: What was still missing on 2026-12-24
+
+The last check before #887 closed compared each promise with the code. Rows 3, 6, 7 and 8 of the test plan had no test, although the behavior was right on every program. One pull request, for NobleFactor/noblefactor-engprod#746, adds them:
+
+- [x] Golangci-lint refuses the names of stdout, whatever a file calls their package, and the import of `pkg/result` outside the shared package. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, take the place of two source walks, `NoDirectStdout` and `NoPrivatePipeline` ([the plan of #776](../feature/776-output-enforcement.md)). Such a walk has to work out what each name means, on three systems, and every review found another way past it. The linter knows most of that already. It can't tell whose method a call through an interface reaches, so `TestOutOrStdout_HasOneUser` counts the word `OutOrStdout`, and wants one, in the file of `cli.Emit` (rows 3 and 4). A line that has to name stdout says why in a `//nolint:forbidigo` comment, and `TestOutputRules_HaveTheseExceptions` lists each. These checks catch a slip, and prove no more than that: [section 14](../../architecture/10-command-line-interface.md#14-conformance-and-enforcement) of the design says what they miss.
+- [x] A setting that loosens these checks fails a test: `TestLinterSettings_HoldTheOutputRules` compares every setting in `.golangci.yaml` that bears on them with the one it expects, to the letter. `TestGoFiles_AreWhereTheLinterLooks` fails when the linter leaves out a Go file, other than a test, that isn't one of the two it allows.
+- [x] No linter spares a path because it has `git` in it. The settings had, and 28 findings in the git provider, the registry and `pkg/gitignore` had piled up behind that. The code settles each, or says why it stays. One was a defect: `CurrentVersion` of the registry took a lookup that fails for a commit without a version. `TestCurrentVersion_HidesNoFailure` holds the correction.
+- [x] `TestCommandLineScenario` runs `lore`, `star` and `writ`. It checks the exit code of a bad flag, an unknown command, a bad `--output` and an unknown configuration key, and that `--silent` leaves stderr empty and the result as it was (rows 6 to 8). `cmd/devlore-test` checks the same codes for its own program, and `make test` runs those tests every time. They build the program themselves, which Go's test cache doesn't see, so it gave the result for an older one.
 
 ## Test Plan
 
@@ -180,6 +186,8 @@ lanes 1 through 4.
 | 6 | 3 | `star --silent version` writes nothing to stderr | subprocess, `star` | the banner survives |
 | 7 | 4 | A bad flag, an unknown command and a bad `--output` exit 64 on each program | subprocess, four | the mapping is absent |
 | 8 | 4 | `config get nosuchkey` still exits 65 | subprocess, `writ` | the change broke what worked |
+
+`TestOutOrStdout_HasOneUser` and golangci-lint check rows 3 and 4 in place of the walk (phase 8). The test has samples that it must count, and samples that it must not.
 
 ## Files to Create/Modify
 

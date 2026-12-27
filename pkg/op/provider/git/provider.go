@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Noble Factor. All rights reserved.
 
+// Package git provides git actions for the operation graph.
 package git
 
 import (
@@ -176,6 +177,7 @@ func (p *Provider) CompensateClone(activationRecord *op.ActivationRecord, receip
 //   - `error`: any error from `git checkout`.
 func (p *Provider) Checkout(repo Resource, ref string) (Resource, error) {
 
+	//nolint:gosec // G204: git runs without a shell, on what the plan names
 	cmd := exec.CommandContext(p.RuntimeEnvironment().Context, "git", "-C", repo.SourcePath().Abs(), "checkout", ref)
 
 	if err := p.RuntimeEnvironment().Run(cmd); err != nil {
@@ -238,6 +240,7 @@ func (p *Provider) Observe(repo Resource) (*Observation, error) {
 //   - `error`: any error from `git pull`.
 func (p *Provider) Pull(repo Resource) (Resource, error) {
 
+	//nolint:gosec // G204: git runs without a shell, on what the plan names
 	cmd := exec.CommandContext(p.RuntimeEnvironment().Context, "git", "-C", repo.SourcePath().Abs(), "pull")
 
 	if err := p.RuntimeEnvironment().Run(cmd); err != nil {
@@ -270,6 +273,7 @@ func (p *Provider) doClone(args []string) error {
 		return p.cloneFn(args)
 	}
 
+	//nolint:gosec // G204: git runs without a shell, on what the plan names
 	cmd := exec.CommandContext(p.RuntimeEnvironment().Context, "git", args...)
 	return p.RuntimeEnvironment().Run(cmd)
 }

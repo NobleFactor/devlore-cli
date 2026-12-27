@@ -1,12 +1,16 @@
 # Command Line Interface — One Convention, Every App — Status
 
 **Document:** [10-command-line-interface.md](10-command-line-interface.md)
+
 **Epic:** [#740](https://github.com/NobleFactor/devlore-cli/issues/740)
+
 **Plan:** [740-cli-output-conventions.md](../plans/feature/740-cli-output-conventions.md)
+
 **Revised 2026-10-23** (plan [`1159-stream-rulings.md`](../plans/chore/1159-stream-rulings.md)): § 5's output model takes events as a fourth thing, for observers, through OpenTelemetry; diagnostics are events, not narration.
-**State:** Specified 2026-08-28 against `aws`, `az`, `docker`, `gcloud`, and `kubectl`; the formatter layer
-and three of four programs landed by 2026-09-01. `devlore-test`, `lore` and `writ` register the common set;
-`star` does not yet ([#743](https://github.com/NobleFactor/devlore-cli/issues/743), phase 3).
+
+**Revised 2026-12-26** (the last pull request of [#887](https://github.com/NobleFactor/devlore-cli/issues/887)): the document says what the programs do. Sections 1, 2, 5 and 9 pointed at the wrong section or named the old exit codes, section 15 described `star` before it had the shared root, and section 14 named no test for two of its rules. Section 8 says that a command's columns come in alphabetical order, and section 9 which lines ignore a wrong `--output`. Section 4 says that nobody has built the `--scope` that selects what to deploy, and section 12 which programs' reference the site publishes. Section 12 also says which lines of a help text can be wider than the terminal, that an example keeps each of its characters, what `help` displays, and that `help` and `man` take the name of a nested command. Section 10 names two children that its rules leave out. Golangci-lint and tests check rules 1 and 3 of section 14, which says what those checks miss.
+
+**State:** Specified 2026-08-28 against `aws`, `az`, `docker`, `gcloud`, and `kubectl`. All four programs register the common set on the shared root, `star` since 2026-09-03 ([#743](https://github.com/NobleFactor/devlore-cli/issues/743)).
 
 ## Completion
 
@@ -72,7 +76,9 @@ and three of four programs landed by 2026-09-01. `devlore-test`, `lore` and `wri
   registering its own output flag or shadowing an inherited one (`CheckNoOwnOutputFlag`, from every root
   test), every root the shared root and no private rendering (`CheckSharedSetOnRoot`,
   `TestNoPrivatePipeline_InScope`). Each shown red on a fixture; the first was red on the shared package's
-  own thirteen writes at phase 1 and green at phase 2. The epic's convention box is closed.
+  own thirteen writes at phase 1 and green at phase 2. That closed the epic's convention box. Since 2026-12-26
+  golangci-lint and `TestOutOrStdout_HasOneUser` check the first and the last of these, in place of the two tests named for them
+  ([the plan of #795](../plans/fix/795-shared-root-conformance.md), phase 8).
 
 **Revised 2026-09-22 (#913):** §3.1 opens with the ruling that the four lifecycle operations are defined by what each
 does to the record, and the lifetime model -- a deploy opens one, its receipts stack and fold, a later deploy

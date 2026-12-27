@@ -7,7 +7,7 @@
 #   - No redundant code
 #   - Clean formatting
 #
-# Copy this file to any Go repo root.
+# Copy this file to any Go repo root, without depguard, forbidigo and nolintlint: they hold rules of devlore-cli's own.
 
 version: "2"
 
@@ -51,6 +51,12 @@ linters:
     # Style
     - revive
     - whitespace
+
+    # What a result goes through (docs/architecture/10-command-line-interface.md, section 14). A test in cmd/internal/cli
+    # pins every setting that bears on these three, and lists every exception from them.
+    - depguard
+    - forbidigo
+    - nolintlint
 
   settings:
     gocyclo:
@@ -103,6 +109,38 @@ linters:
     misspell:
       locale: US
 
+    # Only the shared package renders results. A `$` ends the exact path, and a slash starts what is below it.
+    depguard:
+      rules:
+        results:
+          files:
+            - "!$test"
+            - "!${base-path}/cmd/internal/cli/*.go"
+          deny:
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result$
+              desc: return the result to cli.Emit, which renders it
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result/
+              desc: return the result to cli.Emit, which renders it
+
+    # Whatever gets stdout can write to it, so its name is enough. TestOutOrStdout_HasOneUser, in cmd/internal/cli, looks
+    # for the name that Cobra gives it: a call through an interface doesn't show this linter whose method it is.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^\w+\.(Stdout|STD_OUTPUT_HANDLE)$
+          pkg: ^(os|syscall|golang\.org/x/sys/(unix|windows)|github\.com/NobleFactor/devlore-cli/pkg/sink)$
+          msg: a result reaches stdout through cli.Emit, and a child through cli.RunInteractive
+        - pattern: ^fmt\.Print(f|ln)?$
+          pkg: ^fmt$
+          msg: return the result to cli.Emit, or narrate through the sink
+
+    # A `//nolint` names its linter and gives its reason. Nothing checks whether it's still needed: some serve one system
+    # alone, and some older ones serve none.
+    nolintlint:
+      allow-unused: true
+      require-explanation: true
+      require-specific: true
+
     errcheck:
       check-type-assertions: true
       check-blank: true
@@ -112,7 +150,7 @@ linters:
         - (io.Closer).Close
 
   exclusions:
-    generated: lax
+    generated: strict
     rules:
       # NobleFactor style requires a blank line after every function signature;
       # the whitespace linter's leading-newline check flags exactly that blank
@@ -130,21 +168,16 @@ linters:
           - errcheck
           - gosec
 
+      # Tests, and the tools of the build, print what they like
+      - path: (_test\.go$|^cmd/devlore-(docs|index|inventory)/)
+        linters:
+          - forbidigo
+
       # Provider packages intentionally named after stdlib packages
       - path: pkg/op/provider/(json|yaml)/
         linters:
           - revive
         text: "var-naming.*conflict with Go standard library"
-
-      # Generated files
-      - path: \.pb\.go$
-        linters:
-          - all
-
-    paths:
-      - vendor
-      - testdata
-      - .git
 
 output:
   formats:

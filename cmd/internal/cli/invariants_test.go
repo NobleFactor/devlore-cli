@@ -7,86 +7,12 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
-
-// inScopeDirs are the packages the convention governs: the shared package and the four programs
-// (10-command-line-interface.md §2). The developer tools -- devlore-docs, devlore-index,
-// devlore-inventory -- are not yet in scope and join the walk when they join the suite.
-func inScopeDirs(t *testing.T) []string {
-	t.Helper()
-	root := filepath.Join("..", "..", "..")
-	var dirs []string
-	for _, dir := range []string{"cmd/internal/cli", "cmd/devlore-test", "cmd/lore", "cmd/star", "cmd/writ"} {
-		dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
-	}
-	return dirs
-}
-
-// TestNoDirectStdout_IsRedOnTheFixture shows the walk can fail: the fixture has six writes and two reads,
-// and the walk reports the six by line.
-func TestNoDirectStdout_IsRedOnTheFixture(t *testing.T) {
-
-	violations, err := NoDirectStdout(filepath.Join("testdata", "direct_stdout"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(violations) != 6 {
-		t.Fatalf("expected 6 writes reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
-	}
-	for _, unwanted := range []string{"Fd()", "Stat()", "Stderr"} {
-		for _, v := range violations {
-			if strings.Contains(v, unwanted) {
-				t.Errorf("a read or a stderr write was reported: %s", v)
-			}
-		}
-	}
-}
-
-// TestNoDirectStdout_InScope is invariant 1 over the real tree. It is committed red: on 2026-09-03 the shared
-// package itself has thirteen writes -- config get, list, path, schema and validate print their results,
-// man prints its install notes, and self install prints its prompt. Phase 2 of 776-output-enforcement.md
-// turns it green.
-func TestNoDirectStdout_InScope(t *testing.T) {
-
-	violations, err := NoDirectStdout(inScopeDirs(t)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(violations) > 0 {
-		t.Errorf("%d direct writes to stdout in in-scope packages:\n%s", len(violations), strings.Join(violations, "\n"))
-	}
-}
-
-// TestNoPrivatePipeline_IsRedOnTheFixture shows the walk can fail.
-func TestNoPrivatePipeline_IsRedOnTheFixture(t *testing.T) {
-
-	violations, err := NoPrivatePipeline(filepath.Join("testdata", "private_pipeline"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(violations) != 1 {
-		t.Fatalf("expected the one import reported, got %d:\n%s", len(violations), strings.Join(violations, "\n"))
-	}
-}
-
-// TestNoPrivatePipeline_InScope is invariant 3's source half over the real tree: only cmd/internal/cli
-// imports pkg/result.
-func TestNoPrivatePipeline_InScope(t *testing.T) {
-
-	violations, err := NoPrivatePipeline(inScopeDirs(t)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(violations) > 0 {
-		t.Errorf("pkg/result imported outside cmd/internal/cli:\n%s", strings.Join(violations, "\n"))
-	}
-}
 
 // TestCheckNoOwnOutputFlag_IsRedOnASyntheticTree shows the tree checker can fail, on each shape it guards.
 func TestCheckNoOwnOutputFlag_IsRedOnASyntheticTree(t *testing.T) {

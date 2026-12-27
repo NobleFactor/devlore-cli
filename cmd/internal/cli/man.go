@@ -33,30 +33,53 @@ type ManHeader struct {
 	Manual  string
 }
 
-// NewManCmd creates the man command for displaying/installing man pages.
+// NewManCmd creates the man command, which displays or installs the man pages.
+//
 // Usage:
 //
-//	tool man              # display man page with pager
-//	tool man --install    # install to ~/.local/share/man/man1/
-//	tool man deploy       # display man page for subcommand
+//	tool man                       # display man page with pager
+//	tool man config get            # display man page for subcommand
+//	tool man --install             # install to $XDG_DATA_HOME/man/man1
+//	tool man --install <directory> # install to a directory of the user's choice
+//
+// The directory is an operand, because a destination is never a flag (10-command-line-interface.md §4). The command is
+// listed with the others the shared root carries, since it's how a user gets the pages (§12). [NewHelpCmd] displays the
+// same page to a user who has installed it.
+//
+// Parameters:
+//   - `rootCmd`: the program's root command.
+//   - `header`: the man page header metadata.
+//
+// Returns:
+//   - `*cobra.Command`: the command.
 func NewManCmd(rootCmd *cobra.Command, header ManHeader) *cobra.Command {
+
 	var install bool
-	var installPath string
 
 	cmd := &cobra.Command{
-		Use:   "man [command]",
+		Use:   "man [<command>...]",
 		Short: "Display or install man pages",
 		Long: `Generate and display man pages for ` + rootCmd.Name() + ` commands.
 
-By default, displays the man page using your system pager.
-Use --install to install man pages to a directory.
+By default, displays the page of the command that you name, using your system
+pager. Without a name, that is the page of the program.
+Use --install to install the pages, into $XDG_DATA_HOME/man/man1 or the
+directory that you name. A directory is an absolute path.
 
 Examples:
-  ` + rootCmd.Name() + ` man              # display main man page
-  ` + rootCmd.Name() + ` man deploy       # display man page for deploy command
-  ` + rootCmd.Name() + ` man --install    # install all man pages
+  ` + rootCmd.Name() + ` man                          # display main man page
+  ` + rootCmd.Name() + ` man config get               # display the page of config get
+  ` + rootCmd.Name() + ` man --install                # install the man pages
+  ` + rootCmd.Name() + ` man --install /opt/man/man1  # install them to a directory
 `,
-		Args: cobra.MaximumNArgs(1),
+		// This runs before the root's own pre-run, so a wrong name is refused whatever state the configuration is in.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if install {
+				return cobra.MaximumNArgs(1)(cmd, args)
+			}
+			_, err := commandNamed(rootCmd, args)
+			return err
+		},
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			h := &doc.GenManHeader{
 				Title:   header.Title,
@@ -67,10 +90,15 @@ Examples:
 			}
 
 			if install {
-				// The command owns the root: --path lets the operator name any directory, and OpenTree
-				// because it need not exist yet (#405, phase 2b). An operator naming a relative path is
-				// refused rather than resolved against the working directory.
-				manRoot, err := OpenTree(installPath)
+				directory := devlore.ManPath()
+				if len(args) == 1 {
+					directory = args[0]
+				}
+
+				// The command owns the root: the operator can name any directory, and OpenTree because it need not
+				// exist yet (#405, phase 2b). An operator naming a relative path is refused rather than resolved
+				// against the working directory.
+				manRoot, err := OpenTree(directory)
 				if err != nil {
 					return err
 				}
@@ -79,32 +107,45 @@ Examples:
 				return installManPages(rootCmd, h, manRoot)
 			}
 
-			// Find the command to document
-			targetCmd := rootCmd
-			if len(args) == 1 {
-				var err error
-				targetCmd, _, err = rootCmd.Find(args)
-				if err != nil || targetCmd == nil {
-					return fmt.Errorf("unknown command: %s", args[0])
-				}
+			targetCmd, err := commandNamed(rootCmd, args)
+			if err != nil {
+				return err
 			}
 
 			err = DisplayManPage(targetCmd, h)
 			if errors.Is(err, ErrManNotAvailable) {
-				return fmt.Errorf("man command not available on this system; use '%s help %s' instead", rootCmd.Name(), targetCmd.Name())
+				return fmt.Errorf("man command not available on this system; use '%s --help' instead",
+					targetCmd.CommandPath())
 			}
 			return err
 		},
 	}
 
-	defaultPath := devlore.ManPath()
-	cmd.Flags().BoolVar(&install, "install", false, "Install man pages to directory")
-	cmd.Flags().StringVar(&installPath, "path", defaultPath, "Installation directory for man pages")
-
-	// Hide from help output (like Cobra's built-in completion command)
-	cmd.Hidden = true
+	cmd.Flags().BoolVar(&install, "install", false, "Install the man pages to a directory")
 
 	return cmd
+}
+
+// commandNamed returns the command that has a name of one or more words, one for each level, such as `config get`.
+//
+// Cobra's own search stops at the last word that it knows, and returns the rest. Here the rest makes the name unknown,
+// because nobody asked for the command that the search stopped at.
+//
+// Parameters:
+//   - `rootCmd`: the program's root command.
+//   - `words`: the name; with none, it is the root's.
+//
+// Returns:
+//   - `*cobra.Command`: the command.
+//   - `error`: no command has that name. It reads as the program's own refusal does ([ValidateCommandLine]).
+func commandNamed(rootCmd *cobra.Command, words []string) (*cobra.Command, error) {
+
+	found, rest, err := rootCmd.Find(words)
+	if err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("%w%s\n%s", cobra.NoArgs(found, rest), suggestionsFor(found, rest[0]), usageHint(found))
+	}
+
+	return found, nil
 }
 
 // DisplayManPage generates a man page and displays it with the system pager.
@@ -221,10 +262,10 @@ func isManAvailable() bool {
 	return err == nil
 }
 
-// installManPages installs man pages for all commands into the directory `manRoot` anchors.
+// installManPages installs the man pages into the directory that `manRoot` anchors.
 //
-// The root is received, never constructed (#405, phase 2b): the command owns it, because `--path` lets the
-// operator name any directory.
+// There is one for each command but `help` and those that are hidden, as [doc.GenManTree] chooses them. The root is
+// received, never constructed (#405, phase 2b): the command owns it, because its operand can be any directory.
 //
 // Parameters:
 //   - `rootCmd`: the command tree to generate pages for.

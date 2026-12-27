@@ -20,10 +20,13 @@ type Console struct {
 }
 
 // New creates a new Console with default settings.
+//
+// Returns:
+//   - `*Console`: the console, on the process's own stdin and stdout.
 func New() *Console {
 	return &Console{
 		input:  os.Stdin,
-		output: os.Stdout,
+		output: os.Stdout, //nolint:forbidigo // an interactive session owns the terminal
 		styles: DefaultStyles(),
 	}
 }

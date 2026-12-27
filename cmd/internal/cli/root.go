@@ -6,8 +6,10 @@ package cli
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -201,21 +203,27 @@ func initRootConfig(cmd *cobra.Command, name string) error {
 
 // helpMinimumTextWidth is the narrowest column of text worth hanging under.
 //
-// Below it, honoring a hanging indent leaves a sliver too narrow to read, so the line falls back to its
-// leading indent and gives the text the whole width instead.
+// Below it, honoring a hanging indent leaves a sliver too narrow to read, so the text goes on the line below its name
+// instead, [helpBelowIndent] further in than the name is.
 const helpMinimumTextWidth = 24
 
-// wrapHelp makes flag usage and a command's `Long` wrap to the terminal, keeping any structure the text has.
+// helpBelowIndent is how much further in than its name a description starts when it goes on the line below.
+const helpBelowIndent = 4
+
+// helpTabStop is the distance between the stops of a terminal's tabs.
+const helpTabStop = 8
+
+// wrapHelp makes flag usage, a list of commands and a command's `Long` wrap to the terminal, and keeps their structure.
 //
-// Cobra's default template calls [pflag.FlagSet.FlagUsages], which is `FlagUsagesWrapped(0)`, and zero means
-// no wrapping at all -- so without this every line's width is the author's to maintain by hand, correct only
-// on a terminal at least as wide as the constant they guessed (#755). Its help template prints `Long` verbatim
-// the same way (#759); [wrapLong] reflows it under one convention: an unindented line is prose and reflows
-// with its neighbors, an indented line is structure and keeps its break.
+// Cobra's default template calls [pflag.FlagSet.FlagUsages], which is `FlagUsagesWrapped(0)`, and zero means no
+// wrapping at all -- so without this every line's width is the author's to maintain by hand, correct only on a terminal
+// at least as wide as the constant they guessed (#755). Its help template prints `Long` verbatim the same way (#759);
+// [wrapLong] reflows it under one convention: an unindented line is prose and reflows with its neighbors, an indented
+// line is structure and keeps its break, and one below `Examples:` stays as written.
 //
-// pflag's own wrapping is not the answer either. It indents every continuation to the flag's description
-// column, having one indent level and no notion of structure, so a two-column usage -- `--output`'s ten
-// renderings, each a name and a sentence under its group's heading -- collapses the moment it wraps:
+// pflag's own wrapping is not the answer either. It indents every continuation to the flag's description column, having
+// one indent level and no notion of structure, so a two-column usage -- `--output`'s ten renderings, each a name and a
+// sentence under its group's heading -- collapses the moment it wraps:
 //
 //	csv            quoted and parseable; when
 //	a spreadsheet or a data tool reads it
@@ -233,37 +241,134 @@ func wrapHelp(cmd *cobra.Command) {
 	template := cmd.UsageTemplate()
 	template = strings.ReplaceAll(template, ".LocalFlags.FlagUsages", "wrappedFlagUsages .LocalFlags")
 	template = strings.ReplaceAll(template, ".InheritedFlags.FlagUsages", "wrappedFlagUsages .InheritedFlags")
-	cmd.SetUsageTemplate(template)
+
+	// Each command has a line in a list: its name, then its description. The line can't go through [wrapUsageLine],
+	// which finds the text by the two spaces before it: the longest name in a list has one. No author can keep a
+	// description short enough, either, because the names beside it set the room it has.
+	cobra.AddTemplateFunc("wrappedCommand", func(name string, padding int, description string) string {
+		return hangDescription(fmt.Sprintf("  %-*s ", padding, name), description, displayWidth())
+	})
+	template = strings.ReplaceAll(template, "  {{rpad .Name .NamePadding }} {{.Short}}",
+		"{{wrappedCommand .Name .NamePadding .Short}}")
+	template = strings.ReplaceAll(template, "  {{rpad .CommandPath .CommandPathPadding}} {{.Short}}",
+		"{{wrappedCommand .CommandPath .CommandPathPadding .Short}}")
 
 	cobra.AddTemplateFunc("wrappedLong", func(long string) string {
 		return wrapLong(long, displayWidth())
 	})
+	template = strings.ReplaceAll(template,
+		`Use "{{.CommandPath}} [command] --help" for more information about a command.`,
+		`{{printf "Use \"%s [command] --help\" for more information about a command." .CommandPath | wrappedLong}}`)
+	cmd.SetUsageTemplate(template)
 
 	help := cmd.HelpTemplate()
-	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}", "{{. | wrappedLong | trimTrailingWhitespaces}}")
+	help = strings.ReplaceAll(help, "{{. | trimTrailingWhitespaces}}", "{{. | wrappedLong}}")
 	cmd.SetHelpTemplate(help)
 }
 
+// hangDescription lays out a name and its description within width.
+//
+// The description starts beside the name, with every continuation under its start, if the columns there are as many as
+// [roomFor] says. Otherwise it goes on the line below the name, [helpBelowIndent] further in, or less where it needs
+// the room. A name of several words that is wider than the terminal wraps too, unless it's a flag's: a reader copies a
+// flag, and a break would change it. So no line is wider than width, unless one word is by itself, or a flag with the
+// indent before it.
+//
+// Parameters:
+//   - `name`: the name with the indent before it and the padding after it, or an indent alone.
+//   - `description`: the text; runs of whitespace collapse to one space.
+//   - `width`: the column count to wrap to.
+//
+// Returns:
+//   - `string`: the lines.
+func hangDescription(name, description string, width int) string {
+
+	hang, room := lipgloss.Width(name), roomFor(description)
+	if width-hang < room {
+		if bare := strings.TrimSpace(name); bare != "" {
+			indent, _, _ := strings.Cut(name, bare)
+			hang = len(indent) + helpBelowIndent
+			if !flagName.MatchString(bare) {
+				indent = strings.Repeat(" ", max(0, min(len(indent), width-widestWord(bare))))
+				bare = strings.Join(wrapProse(bare, width-len(indent)), "\n"+indent)
+			}
+			name = indent + bare + "\n"
+		} else {
+			name = ""
+		}
+		hang = max(0, min(hang, width-room))
+		name += strings.Repeat(" ", hang)
+	}
+
+	lines := wrapProse(description, width-hang)
+	return strings.TrimRight(name+strings.Join(lines, "\n"+strings.Repeat(" ", hang)), " \n")
+}
+
+// roomFor returns how many columns a description needs: [helpMinimumTextWidth], or as many as its widest word takes.
+//
+// Parameters:
+//   - `description`: the text.
+//
+// Returns:
+//   - `int`: the columns.
+func roomFor(description string) int {
+
+	return max(helpMinimumTextWidth, widestWord(description))
+}
+
+// widestWord returns how many columns the widest word of a text takes.
+//
+// Parameters:
+//   - `text`: the text.
+//
+// Returns:
+//   - `int`: the columns.
+func widestWord(text string) int {
+
+	widest := 0
+	for _, word := range strings.Fields(text) {
+		widest = max(widest, lipgloss.Width(word))
+	}
+
+	return widest
+}
+
+// flagName matches a text that names one flag and no more, such as `-o, --output string`.
+//
+// It takes each form of the flag, then the word for its value.
+var flagName = regexp.MustCompile(`^--?\w[^\s,]*(, --?\w[^\s,]*)*( \S+)?$`)
+
 // wrapUsage wraps pflag's laid-out usage block to width, line by line.
 //
-// The input is pflag's own output with no wrapping applied, so the flag-name column and the description
-// column are already aligned; only the over-long lines need breaking.
+// The input is pflag's own output with no wrapping applied, so the flag-name column and the description column are
+// already aligned; only the over-long lines need breaking.
+//
+// A usage of more than one line, such as `--output`'s list of renderings, continues in the description column. Where
+// the flag's own description doesn't fit there, those lines move left too, to [helpBelowIndent] behind the start of the
+// name.
 //
 // Parameters:
 //   - `usage`: pflag's rendered usage block.
-//   - `width`: the column count to wrap to; zero or less leaves the block untouched.
+//   - `width`: the column count to wrap to.
 //
 // Returns:
 //   - `string`: the wrapped block, newline-terminated as pflag's is.
 func wrapUsage(usage string, width int) string {
 
-	if width <= 0 {
-		return usage
-	}
+	lines := strings.Split(strings.TrimRight(unixLines(usage), "\n"), "\n")
+	column := usageTextColumn(lines[0])
+	start := column
 
-	lines := strings.Split(strings.TrimRight(usage, "\n"), "\n")
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
+		leading, text := len(line)-len(strings.TrimLeft(line, " ")), usageTextColumn(line)
+		if leading >= column {
+			line = strings.Repeat(" ", start) + line[column:]
+		} else if room := roomFor(line[text:]); width-lipgloss.Width(line[:text]) >= room {
+			start = column
+		} else {
+			start = max(0, min(leading+helpBelowIndent, width-room))
+		}
 		wrapped = append(wrapped, wrapUsageLine(line, width))
 	}
 
@@ -272,9 +377,10 @@ func wrapUsage(usage string, width int) string {
 
 // wrapUsageLine breaks one line at width, hanging continuations under the text they continue.
 //
-// The hanging indent is where the line's text begins, which is after its leading whitespace and after any
-// name column the line carries -- see [usageTextColumn]. Widths are measured in runes rather than bytes, so
-// a description containing a multi-byte character wraps where it looks like it should.
+// The hanging indent is where the line's text begins, which is after its leading whitespace and after any name column
+// the line carries -- see [usageTextColumn]; [hangDescription] says what a narrow terminal changes. Widths are the
+// columns that a terminal gives a text, not its bytes or characters: `é` takes one, `東` takes two, and a tab takes
+// those up to its next stop, so spaces take the place of each tab.
 //
 // Parameters:
 //   - `line`: one line of pflag's usage block.
@@ -284,37 +390,13 @@ func wrapUsage(usage string, width int) string {
 //   - `string`: the line, broken across as many lines as it needs.
 func wrapUsageLine(line string, width int) string {
 
-	if len([]rune(line)) <= width {
+	line = expandTabs(line)
+	if lipgloss.Width(line) <= width {
 		return line
 	}
 
-	hang := usageTextColumn(line)
-	if width-hang < helpMinimumTextWidth {
-		hang = len(line) - len(strings.TrimLeft(line, " "))
-	}
-	if width-hang < helpMinimumTextWidth {
-		return line
-	}
-
-	indent := strings.Repeat(" ", hang)
-	current := line[:hang]
-	first := true
-
-	var wrapped []string
-	for _, word := range strings.Fields(line[hang:]) {
-		switch {
-		case first:
-			current += word
-			first = false
-		case len([]rune(current))+1+len([]rune(word)) > width:
-			wrapped = append(wrapped, strings.TrimRight(current, " "))
-			current = indent + word
-		default:
-			current += " " + word
-		}
-	}
-
-	return strings.Join(append(wrapped, strings.TrimRight(current, " ")), "\n")
+	column := usageTextColumn(line)
+	return hangDescription(line[:column], line[column:], width)
 }
 
 // usageTextColumn returns the column at which a usage line's prose begins.
@@ -347,28 +429,60 @@ func usageTextColumn(line string) int {
 	return leading
 }
 
+// expandTabs replaces each tab in a line with the spaces that a terminal shows for it.
+//
+// Parameters:
+//   - `line`: the line, with its indent.
+//
+// Returns:
+//   - `string`: the line without a tab.
+func expandTabs(line string) string {
+
+	for {
+		before, after, found := strings.Cut(line, "\t")
+		if !found {
+			return line
+		}
+		line = before + strings.Repeat(" ", helpTabStop-lipgloss.Width(before)%helpTabStop) + after
+	}
+}
+
+// unixLines ends each line of a text with a line feed alone, as every rule of the layout expects.
+//
+// Parameters:
+//   - `text`: the text, which may have the line endings of Windows.
+//
+// Returns:
+//   - `string`: the text.
+func unixLines(text string) string {
+
+	return strings.ReplaceAll(text, "\r\n", "\n")
+}
+
 // wrapLong reflows a command's `Long` to width under the help convention (#759).
 //
-// A `Long` is blocks separated by blank lines. Within a block, a line whose first character is not whitespace
-// is prose: consecutive prose lines are one paragraph, joined on single spaces and wrapped to width. A line that
-// begins with whitespace is structure -- a policy ladder, a table, a list, an example -- and keeps its break and
-// its indent; only when it is itself too long does it wrap, as [wrapUsageLine] wraps a usage line. Authored
-// breaks in prose are therefore not load-bearing, which is the point: an author who wants a line kept indents it.
+// A `Long` is blocks separated by blank lines. Within a block, a line whose first character is not whitespace is prose:
+// consecutive prose lines are one paragraph, joined on single spaces and wrapped to width. A line that begins with
+// whitespace is structure -- a policy ladder, a table, a list -- and keeps its break and its indent; only when it is
+// itself too long does it wrap, as [wrapUsageLine] wraps a usage line. Authored breaks in prose are therefore not
+// load-bearing, which is the point: an author who wants a line kept indents it.
+//
+// What a reader copies goes below a line that says `Examples:` or `Example:`. Every line there that starts with a space
+// or a tab keeps each of its characters, even if it has nothing else, up to the next line of text without an indent. So
+// does every other line that starts with a tab and says something, which is how cobra writes the commands in the help
+// of its own `completion`.
 //
 // Parameters:
 //   - `long`: the command's `Long`, as authored.
-//   - `width`: the column count to wrap to; zero or less leaves the text untouched.
+//   - `width`: the column count to wrap to.
 //
 // Returns:
-//   - `string`: the reflowed text, with every line right-trimmed.
+//   - `string`: the text, with no empty line at its end. Every line but those that stay as written is right-trimmed.
 func wrapLong(long string, width int) string {
-
-	if width <= 0 {
-		return long
-	}
 
 	var lines []string
 	var paragraph []string
+	examples := false
 	flush := func() {
 		if len(paragraph) > 0 {
 			lines = append(lines, wrapProse(strings.Join(paragraph, " "), width)...)
@@ -376,25 +490,29 @@ func wrapLong(long string, width int) string {
 		}
 	}
 
-	for _, line := range strings.Split(long, "\n") {
-		line = strings.TrimRight(line, " \t")
+	for _, written := range strings.Split(unixLines(long), "\n") {
+		line := strings.TrimRight(written, " \t")
 		switch {
+		case strings.HasPrefix(line, "\t"), examples && strings.TrimLeft(written, " \t") != written:
+			flush()
+			lines = append(lines, written)
 		case line == "":
 			flush()
 			lines = append(lines, "")
-		case line[0] == ' ' || line[0] == '\t':
+		case line[0] == ' ':
 			flush()
 			lines = append(lines, wrapUsageLine(line, width))
 		default:
+			examples = line == "Examples:" || line == "Example:"
 			paragraph = append(paragraph, line)
 		}
 	}
 	flush()
 
-	return strings.Join(lines, "\n")
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
-// wrapProse word-wraps one paragraph to width, measuring in runes.
+// wrapProse word-wraps one paragraph to width, measuring in the columns of a terminal.
 //
 // Parameters:
 //   - `text`: the paragraph; runs of whitespace collapse to one space.
@@ -411,7 +529,7 @@ func wrapProse(text string, width int) []string {
 		switch {
 		case current == "":
 			current = word
-		case len([]rune(current))+1+len([]rune(word)) > width:
+		case lipgloss.Width(current)+1+lipgloss.Width(word) > width:
 			lines = append(lines, current)
 			current = word
 		default:

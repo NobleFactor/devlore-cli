@@ -38,8 +38,11 @@ func TestGitCloneResumeThenFail_RollsBack_ViaPublicAPI(t *testing.T) {
 	}
 }
 
-// gitCloneResumeThenFail runs the resume-then-fail rollback scenario for git.clone with the trace saved and reloaded in
-// `format`.
+// gitCloneResumeThenFail runs the resume-then-fail rollback scenario for git.clone.
+//
+// Parameters:
+//   - `t`: the test harness.
+//   - `format`: the codec in which the trace is saved and reloaded, `json` or `yaml`.
 func gitCloneResumeThenFail(t *testing.T, format string) {
 	t.Helper()
 
@@ -47,7 +50,7 @@ func gitCloneResumeThenFail(t *testing.T, format string) {
 
 	// A local bare repo to clone from (no network); an empty bare repo clones fine.
 	bare := filepath.Join(tmp, "bare.git")
-	if out, err := exec.Command("git", "init", "--bare", bare).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "--bare", bare).CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v\n%s", err, out)
 	}
 

@@ -42,6 +42,7 @@ graph through the engine, and verifies expectations against the results.
 The result goes to stdout as JSON; narration goes to stderr; the definition
 and its traces go to the execution store.
 
+Examples:
   devlore-test run test.star
   devlore-test run -o yaml test.star
   devlore-test run --store ./run test.star

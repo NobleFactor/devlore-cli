@@ -547,6 +547,14 @@ Use --native-only to search only the native package manager.`,
 	return cmd
 }
 
+// runSearch searches the registry for packages, and emits what it finds.
+//
+// Parameters:
+//   - `cmd`: the running command, with its flags.
+//   - `args`: the operands: the query.
+//
+// Returns:
+//   - `error`: the registry can't be opened or searched, or the result can't be rendered.
 func runSearch(cmd *cobra.Command, args []string) error {
 	query := args[0]
 
@@ -575,11 +583,11 @@ func runSearch(cmd *cobra.Command, args []string) error {
 
 	if len(results) == 0 {
 		cli.Note("No packages found matching %q", query)
-		return nil
 	}
 
-	// The results are the result. The shared table aligns by rune and truncates nothing, which is where
-	// #741's byte-count cut goes away; `installed` is a column rather than an asterisk glued to the name.
+	// The results are the result, an empty list as much as a long one: a script that counts them needs a list to count.
+	// The shared table aligns by rune and truncates nothing, which is where #741's byte-count cut goes away;
+	// `installed` is a column rather than an asterisk glued to the name.
 	return cli.Emit(cmd, searchRows(results))
 }
 

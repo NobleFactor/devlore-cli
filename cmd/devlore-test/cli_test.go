@@ -321,6 +321,16 @@ func TestCLI_UnknownOutputFormat(t *testing.T) {
 	assertExit(t, 64, code)
 }
 
+// TestCLI_UnknownConfigKey pins the code for data that the program can't use, EX_DATAERR.
+//
+// A script tells it apart from a general failure.
+func TestCLI_UnknownConfigKey(t *testing.T) {
+
+	_, stderr, code := run("config", "get", "no-such-key")
+	assertExit(t, 65, code)
+	assertContains(t, stderr, "no-such-key")
+}
+
 // --- Shared commands ---
 
 // TestCLI_Version pins the version as a result rather than text (#795): the default rendering is json, it
@@ -351,6 +361,44 @@ func TestCLI_HelpRun(t *testing.T) {
 	stdout, _, code := run("help", "run")
 	assertExit(t, 0, code)
 	assertContains(t, stdout, "<script.star>")
+}
+
+// TestCLI_HelpFindsACommand pins that help takes a command's whole name and the program's flags.
+//
+// It does so whatever the configuration holds, and both help and man refuse a name that no command has.
+func TestCLI_HelpFindsACommand(t *testing.T) {
+
+	for _, line := range [][]string{
+		{"help", "config", "get"},
+		{"--silent", "help", "config", "get"},
+		{"--config", "no-such-file.yaml", "help", "config", "get"},
+	} {
+		stdout, stderr, code := run(line...)
+		assertExit(t, 0, code)
+		assertContains(t, stdout, "devlore-test config get <key>")
+		if stderr != "" {
+			t.Errorf("%v writes to stderr:\n%s", line, stderr)
+		}
+	}
+
+	for _, command := range []string{"help", "man"} {
+		stdout, stderr, code := run("--config", "no-such-file.yaml", command, "config", "no-such-verb")
+		assertExit(t, 64, code)
+		assertContains(t, stderr, `unknown command "no-such-verb" for "devlore-test config"`)
+		if stdout != "" {
+			t.Errorf("%s on an unknown command prints a page all the same:\n%s", command, stdout)
+		}
+	}
+}
+
+// TestCLI_NoResultNoRendering pins that a line which renders no result ignores an unknown rendering.
+func TestCLI_NoResultNoRendering(t *testing.T) {
+
+	for _, line := range [][]string{{"help"}, {"config", "get", "--help"}, {"config"}, {"--version"}} {
+		stdout, _, code := run(append(line, "--output", "no-such-rendering")...)
+		assertExit(t, 0, code)
+		assertContains(t, stdout, "devlore-test")
+	}
 }
 
 func TestCLI_ConfigPath(t *testing.T) {

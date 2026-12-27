@@ -21,6 +21,7 @@ package status
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/NobleFactor/devlore-cli/pkg/sink"
 )
@@ -50,7 +51,8 @@ const (
 // program rename) requires constructing a new Narrator and replacing the runtime environment's Status reference.
 //
 // Color decoration is keyed off [sink.Sink.IsTTY] at construction — true → wrap symbols in ANSI codes, false → plain
-// bytes. To suppress all output, construct with [sink.Discard] as the sink.
+// bytes. `NO_COLOR`, set and not empty, turns it off on a terminal too (10-command-line-interface.md §10). To suppress
+// all output, construct with [sink.Discard] as the sink.
 type Narrator struct {
 	programName string
 	sink        sink.Sink
@@ -70,7 +72,7 @@ func NewNarrator(programName string, s sink.Sink) *Narrator {
 	return &Narrator{
 		programName: programName,
 		sink:        s,
-		color:       s.IsTTY(),
+		color:       s.IsTTY() && os.Getenv("NO_COLOR") == "",
 	}
 }
 

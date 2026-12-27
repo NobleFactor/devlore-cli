@@ -3,7 +3,7 @@ title: "Lanes 5 to 7: a document rendering, a terminal one, the grouping, and a 
 issue: https://github.com/NobleFactor/devlore-cli/issues/826
 status: complete
 created: 2026-09-14
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 # Plan: Lanes 5 to 7 of the command line schedule
@@ -442,9 +442,7 @@ ran, beyond the group the formatter names.
       - Adjacent to [#883](https://github.com/NobleFactor/devlore-cli/issues/883): the occupant that stopped
         the deploy was a dangling symlink writ did not make, so `occupantIsOurs` is not what governs it.
 
-- [ ] **The owner's row, not mine, and the one step left:** `writ deploy` or `writ upgrade` converges the
-      machine before the pull request opens. Handed over as a command, never run here. This plan is otherwise
-      complete; the pull request script waits on it.
+- **The owner's row:** nobody recorded a run of `writ deploy` or `writ upgrade` before the pull request opened. The Owner deployed a build that has this change on 2026-09-22, with `writ deploy common` ([the plan of #904](../fix/904-ledger-snapshot.md), phase 7).
 
 ### Phase 8: Closure
 
@@ -501,21 +499,11 @@ ran, beyond the group the formatter names.
 
 ## Open questions
 
-1. **Word wrap width.** glamour wraps to the width it is given and defaults to 80. Wrapping to the terminal's
-   width would be a probe, which §7 forbids, so the width is fixed; which width is the owner's ruling. The first
-   rendering shown uses glamour's 80.
-2. **No `--markdown`.** Ruled 2026-09-14: when this work is done no command carries a `--markdown` flag;
-   `star gh issues report` returns data and `--output markdown` derives its document, sectioned by the shape of
-   the result. Two things that ruling needs are not placed: the sectioned derivation, which reverses
-   Requirement 5's answer to ledger row 13, and the change to the report extension, which lives in
-   `NobleFactor/noblefactor-ops` and has no issue.
+1. **Word wrap width.** Settled by the ruling of 2026-09-18 that Requirement 2 records: `COLUMNS`, else the terminal's width up to 120, else 100.
+2. **No `--markdown`.** Settled. The ruling of 2026-09-14 was that no command carries a `--markdown` flag, and that `--output markdown` derives the issue report's document from its data, in sections. The report moved to noblefactor-engprod, as `star github schedule report`. A ruling of 2026-11-08 there replaced its sections: it returns every issue as one flat record, and has no `--markdown` ([the plan of noblefactor-engprod#436](https://github.com/NobleFactor/noblefactor-engprod/blob/develop/docs/plans/feature/436-triage-sweep.md)). Flat records need no sections, so the answer to ledger row 13 in Requirement 5 holds for every result, and nothing remains to do.
 
-3. **`NO_COLOR` in the narrator and the console.** §10 now says the suite honors `NO_COLOR` everywhere it adds
-   color. `--output terminal` is lane 5's. The narrator, `pkg/status/narrator.go:73`, ignores the variable, and
-   the console honors it only through lipgloss; neither is in any lane. Not placed.
-4. **§10 says color never reaches the result stream.** Its second bullet reads "Color and progress indicators
-   only when stderr is a TTY, and never in the result stream." `--output terminal` puts color in the result
-   stream by design. The bullet and the ruling cannot both stand; the amendment is the owner's.
+3. **`NO_COLOR` in the narrator and the console.** Settled: the console has checked it itself since [#1101](https://github.com/NobleFactor/devlore-cli/issues/1101), and the narrator since 2026-12-24.
+4. **§10 said that color never reaches the result stream,** and `--output terminal` puts it there by design. Settled 2026-12-24: §10 names that rendering as the one exception.
 
 ## Related Documents
 
