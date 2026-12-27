@@ -490,7 +490,7 @@ is addressed through the index, by the shared root's `workflow` group, identical
 - **`list`** reads the index and returns one record per workflow: `tool`, `scope`, the definition's checksum, the
   run count and the latest run's time. A result like any other: `-o table` for a person, `--jq` to select.
 - **`verify`** selects documents from the index and verifies each: the definition and every execution trace of
-  the selected workflows, one [Report] per document. `--kind` narrows to one kind; `--latest` keeps only the
+  the selected workflows, one [VerifyReport] per document. `--kind` narrows to one kind; `--latest` keeps only the
   newest trace per definition. The signing-policy ladder and `--allowed-signers` are the verifier's and are
   unchanged.
 - **Selectors default to the invoking program.** `writ workflow list` lists writ's workflows; `--tool lore` asks
@@ -862,9 +862,11 @@ message.
 output -- `git`, `shellcheck`, anything a provider executes -- is captured, always, and never sees the
 terminal; executing a graph never needs a TTY, and the only thing a graph may do with the terminal is a
 prompt under the rule above. A child launched for the user to drive -- `$EDITOR` under `config edit`,
-`man` under `man`, and no other -- receives the three standard streams through one seam,
+`man` under `man` and `help`, and no other -- receives the three standard streams through one seam,
 [RunInteractive], which refuses when stdin or stdout is not a terminal and names what to do instead. The
 first rule of §14 covers every other use of `os.Stdout`.
+
+Two children fall between those rules. The pager of a long result reads the result from a pipe, and gets stdout and stderr ([Paging](#paging)). The `git clone` of `writ repo set` writes its progress to stderr, so a question about a password reaches the user.
 
 An interactive command -- onboarding and migration first -- works the way an agent's terminal does. `writ migrate` doesn't yet: it takes `--non-interactive`, and [#762](https://github.com/NobleFactor/devlore-cli/issues/762) brings it here.
 
@@ -1053,9 +1055,17 @@ rule segments do not -- override the root of a builtin that resolves here, never
 Help text is the specification a user reads. It states what the command does, what its flags mean, and what
 its output is — including, for a multi-artifact command, the names of the artifacts it writes.
 
-**Help wraps to the terminal, and an indent keeps its line.** Flag usage and a list of commands wrap to the width the program reports, with continuations hanging under the text they continue ([#755](https://github.com/NobleFactor/devlore-cli/issues/755)). That width is `COLUMNS`, else the terminal capped at 120, else 100. Where a name leaves its description fewer than 24 columns, the description goes on the line below, four columns further in than the name. A name, a usage line and an example never break, because readers copy them. A command's `Long` wraps under one convention ([#759](https://github.com/NobleFactor/devlore-cli/issues/759)). A line without an indent is prose and joins its neighbors into a paragraph. An indented line is structure, such as a policy ladder, a table or a list: it keeps its break and its indent, and wraps only when it's too long itself. What a reader copies goes below a line that says `Examples:` or `Example:`. Every indented line there stays exactly as its author wrote it, up to the next line without an indent. So does a line that starts with a tab, which is how Cobra writes the help of its own `completion`. So an author's breaks in prose carry no meaning, and an author who wants to keep a line indents it. Man pages and the generated reference read `Long` as its author wrote it.
+**Help wraps to the terminal, and an indent keeps its line.** Flag usage and a list of commands wrap to the width the program reports, with continuations hanging under the text they continue ([#755](https://github.com/NobleFactor/devlore-cli/issues/755)). That width is `COLUMNS`, else the terminal capped at 120, else 100. It counts the columns of a terminal: `é` takes one, and `東` takes two. Where a name leaves its description fewer than 24 columns, the description goes on the line below, unless it's the line of a flag and fits. There it stands four columns further in than the name, or less where that would leave it fewer than 24 again.
 
-**`man` is the one route to man pages (ruled 2026-09-02).** The shared `man [<command>...]` from [NewRootCmd] generates the pages and displays one: the program's own, or that of the command it names, such as `man config get`. `man --install [<directory>]` installs them all. Both are the same on all four programs. The help of each program lists it. `self install` writes the pages under the prefix. `star docs man` duplicated that route and `star docs markdown` duplicated `make docs`; [#743](https://github.com/NobleFactor/devlore-cli/issues/743) removed both. `star docs starlark`, the authoring guide, is star's own and stays.
+A command's `Long` wraps under one convention ([#759](https://github.com/NobleFactor/devlore-cli/issues/759)):
+
+- A line without an indent is prose. It joins its neighbors into a paragraph, so an author's breaks there carry no meaning.
+- An indented line is structure, such as a policy ladder, a table or a list. It keeps its break, and wraps only when it's too long itself. It keeps its indent too, except that a line that wraps moves left where the indent would leave it fewer than 24 columns. In a row of a table, the text after the first column wraps under its own start. A first column wraps too, if it's a phrase wider than the terminal.
+- What a reader copies goes below a line that says `Examples:` or `Example:`. Every indented line there keeps each of its characters, the spaces at its end among them, up to the next line of text without an indent. So does a line that starts with a tab, wherever it stands, which is how Cobra writes the help of its own `completion`. A command that a sentence or a table names elsewhere wraps like the words around it.
+
+A reader copies the name of a flag, a usage line, an alias and an example, so none of these ever breaks. Neither does a single word, nor a heading that Cobra writes, such as `Available Commands:`. These lines, and only these, can be wider than the terminal. Man pages and the generated reference read `Long` as its author wrote it.
+
+**`man` is the one route to man pages (ruled 2026-09-02).** The shared `man [<command>...]` from [NewRootCmd] generates a page and displays it: the program's own, or that of the command it names, such as `man config get`. `man --install [<directory>]` writes the page of every command but `help` and `completion`, to `$XDG_DATA_HOME/man/man1` unless it gets another directory. Both are the same on all four programs. The help of each program lists it. `self install` writes the pages under the prefix. `help [<command>...]` displays what `man` displays, where the page of the command stands in `$XDG_DATA_HOME/man/man1` and there's a terminal for the pager. Otherwise it prints what `--help` prints. Like `--help`, it reads no configuration, so it works with a broken configuration file. `star docs man` duplicated the route and `star docs markdown` duplicated `make docs`; [#743](https://github.com/NobleFactor/devlore-cli/issues/743) removed both. `star docs starlark`, the authoring guide, is star's own and stays.
 
 `devlore-docs` generates `docs/cli/**` from the command trees of all four programs. It builds each tree in-process from the program's `NewRootCmd`, star's with its extensions, since [#787](https://github.com/NobleFactor/devlore-cli/issues/787) made star's root an importable package like the other three. `make build` runs it on every build, so a checkout that has built has a current reference. **Git ignores the folder, and CI publishes from it**: `.github/workflows/docs-publish.yaml` runs `make docs` on every push to `develop`, `main`, or `release/*`, copies `docs/guides/` and the reference of `writ`, `lore` and `star` into `NobleFactor/devlore.noblefactor.com`, and **opens and merges** the site PR unattended. Those three are the programs that ship. The pages of `devlore-test` stay in the checkout that generated them ([#956](https://github.com/NobleFactor/devlore-cli/issues/956)).
 
@@ -1116,13 +1126,13 @@ all, so the two are indistinguishable and both surface as corruption.
 
 ## 14. Conformance and enforcement
 
-A test or the linter holds each rule below, except the sixth, which takes a reader. These are the reason the document is worth writing.
+A test or the linter checks each rule below, except the sixth, which takes a reader. These are the reason the document is worth writing.
 
 | # | Invariant | Enforced by |
 | --- | --- | --- |
-| 1 | No code writes to stdout directly: neither to `os.Stdout`, nor through `cmd.OutOrStdout()`, which is the same stream under another name ([#794](https://github.com/NobleFactor/devlore-cli/issues/794)). A result goes through [Emit], and a child that needs the terminal through [RunInteractive]. Any other line that has to name stdout, such as one that asks for its width, says why in a `//nolint:forbidigo` comment | golangci-lint's `forbidigo`, on Linux, macOS and Windows (`make lint-all`). `.golangci.yaml` lists what it refuses: every mention of `os.Stdout`, of the same name in `syscall` and `pkg/sink`, of `OutOrStdout` and `fmt.Print*`, and the builtins `print` and `println`. It goes by what a name means, whatever a file calls the package. It reads the files that a build for one of the three systems includes, and passes over tests, generated code and the tools that build this repository. It can't see a writer that somebody opens by the stream's number, 1 |
+| 1 | No code writes to stdout directly: neither to `os.Stdout`, nor through `cmd.OutOrStdout()`, which is the same stream under another name ([#794](https://github.com/NobleFactor/devlore-cli/issues/794)). A result goes through [Emit], and a child that needs the terminal through [RunInteractive]. Any other line that has to name stdout, such as one that asks for its width, says why in a `//nolint:forbidigo` comment | golangci-lint's `forbidigo`, on Linux, macOS and Windows (`make lint-all`); `TestOutOrStdout_HasOneUser` in `cmd/internal/cli`. The list below this table says what they see and what they miss |
 | 2 | No command registers `--output`, `--store`, or `--json` itself, and no command shadows any flag it inherits, by name or shorthand | [CheckNoOwnOutputFlag], called from every program's root test |
-| 3 | All four in-scope roots are the shared root, which registers the common set once; nothing outside `cmd/internal/cli` builds a rendering of a command's result. The runtime environment in `pkg/op` has a result channel of its own, which the control plane keeps for what a command it runs writes ([2.7](2.7-control-plane.md)) | [CheckSharedSetOnRoot] from every root test; golangci-lint's `depguard`, which refuses to import `pkg/result` in the whole repository but for the shared package's own folder and the runtime's two files, by their exact paths. It passes over tests |
+| 3 | All four in-scope roots are the shared root, which registers the common set once; nothing outside `cmd/internal/cli` builds a rendering of a command's result. The runtime environment in `pkg/op` has a result channel of its own, which the control plane keeps for what a command it runs writes ([2.7](2.7-control-plane.md)) | [CheckSharedSetOnRoot] from every root test; golangci-lint's `depguard`, which refuses to import `pkg/result`, or a package below it, outside the shared package's own folder. The runtime's two files say why at the import |
 | 4 | `--store` relocates both subdirectories and the run index together | `TestStoreRoot_RelocatesTheWholeStore` in `cmd/internal/cli`; `TestCommandLineScenario` in `cmd/scenario`, where `lore`, `star` and `writ` each read the index of another store |
 | 5 | Narration is absent from stdout under every format | `TestCommandLineScenario` for `lore`, `star` and `writ`, and `TestOutputFormats_EveryFormatRenders` for `devlore-test`. Each runs the program under every format and captures both streams. The first compares stdout with what `--silent` gives, byte for byte |
 | 6 | Help strings read as published prose; they ship unreviewed | `make docs` and read it, in the flag-changing work |
@@ -1130,7 +1140,17 @@ A test or the linter holds each rule below, except the sixth, which takes a read
 | 8 | A group refuses a verb it doesn't have, exiting 64 (§3, §9) | every program calls `cli.ValidateCommandLine` before Cobra's `Execute`; `TestValidateCommandLine_*` in `cmd/internal/cli` pin the refusal, the bare group, and the flag that isn't a verb; `TestCommandLineScenario` asks `lore`, `star` and `writ` |
 | 9 | Each program exits with the codes of §9 when a script runs it: `64` for a bad flag, an unknown command and a bad `--output`, `65` for a configuration key that doesn't exist | `TestCommandLineScenario` for `lore`, `star` and `writ`; the `TestCLI_Unknown*` tests in `cmd/devlore-test` for its own |
 
-Invariants 1 to 3 are the ones that prevent regression, because all three are mechanical. Invariants 1 and 2
+**What checks invariants 1 and 3, and what it misses.** These checks catch a slip. They don't prove that nothing else writes to stdout.
+
+1. The linter goes by the import path of a name's package, whatever a file calls that package. It refuses `Stdout` of `os`, `syscall`, `golang.org/x/sys/unix`, `golang.org/x/sys/windows` and `pkg/sink`. It also refuses `Print`, `Printf` and `Println` of `fmt`, and `STD_OUTPUT_HANDLE`, which names stdout to Windows.
+2. The test refuses the word `OutOrStdout`, in a name or in a string, in every Go file but the one that has [Emit]. The linter can't tell whose method a call through an interface reaches. A call on a command, on an interface or on a type that embeds a command spells that word, and so does a look-up of the method by its name, so the test looks for the word alone. So no field and no function in this repository can have that name.
+3. An exception from these rules names its linter and gives a reason. The linter also reports an exception that its rule doesn't need, so each one shows, on every run, that the rule still refuses that line. `TestLinterRules_NameStdoutAndTheRenderer` fails when one of the linters is off, when a rule lets a name of the first item pass, or when it refuses a harmless one, such as `Stdout` of another package named `os`.
+4. The linter reads the files that a plain build for Linux, macOS or Windows includes, on the processor of the machine that runs it. It passes over tests and generated code, and lets the developer tools of section 2 print what they like: `devlore-docs`, `devlore-index` and `devlore-inventory`. `TestLinterExclusions_SpareTestsAndTools` fails when `.golangci.yaml` spares any other file. That test and the one of the third item also fail when the file has a setting that they don't judge. The test of the second item reads every Go file but the tests and their data, whatever system it's for.
+5. All of them miss a stream that a program reaches by its number or its path, such as `os.NewFile(1, "")` or `/dev/stdout`. They miss what a library from elsewhere writes by itself. They miss what goes through a line that has an exception: `console.New()` and the runtime's own result channel write to stdout for whoever calls them.
+6. After an import that gives a package no name, such as `import . "os"`, the first rule misses a method of `Stdout`. Golangci-lint's `revive` refuses such an import.
+7. For invariant 3, the linter checks imports and nothing else. It misses a rendering that a command builds by hand, such as a table that it passes to [Emit] as text, and one that it gets from [BuildPipeline].
+
+Invariants 1 to 3 are the ones that prevent regression, because a machine checks them on every change. Invariants 1 and 2
 were red when this was written; they went green with #774, #775 and #743, and invariant 1 went red once more
 on the shared package's own `config` and `man` commands before #776 closed it. Each checker was shown red on
 a fixture before it was trusted.
@@ -1343,3 +1363,19 @@ instead (§10, ruled 2026-10-19): the answer is read from stdin whether or not i
 No. A script that pipes `y` keeps working, and a script that pipes nothing changes nothing.
 
 Everything else follows clig.dev, and where this document is silent, clig.dev is the answer.
+
+[BuildPipeline]: ../../cmd/internal/cli/output.go
+[CheckGroupsTakeNoAction]: ../../cmd/internal/cli/invariants.go
+[CheckNoOwnOutputFlag]: ../../cmd/internal/cli/invariants.go
+[CheckSharedSetOnRoot]: ../../cmd/internal/cli/invariants.go
+[cli.ValidateCommandLine]: ../../cmd/internal/cli/groups.go
+[Emit]: ../../cmd/internal/cli/output.go
+[ExitCode]: ../../cmd/internal/cli/output.go
+[ExitWith]: ../../cmd/internal/cli/output.go
+[FormatterByName]: ../../pkg/result/selection.go
+[HasHeaders]: ../../pkg/result/delimited.go
+[NewRootCmd]: ../../cmd/internal/cli/root.go
+[Pipeline.Emit]: ../../pkg/result/pipeline.go
+[RunInteractive]: ../../cmd/internal/cli/interactive.go
+[TableFormatter]: ../../pkg/result/table.go
+[VerifyReport]: ../../cmd/internal/cli/verify.go

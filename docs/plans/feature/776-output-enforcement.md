@@ -3,7 +3,7 @@ title: "Enforcement: the tests that fail when a command leaves the output conven
 issue: https://github.com/NobleFactor/devlore-cli/issues/776
 status: complete
 created: 2026-09-01
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Plan: Enforce the output convention
@@ -24,7 +24,7 @@ tests arrive green, and the first arrives **red on the shared package itself**. 
 `config` and `man` commands, which every program now carries, print their results and their narration
 with `fmt.Print`. The convention's enforcer found the convention's home first.
 
-**Since this plan:** golangci-lint holds the first and the third invariant, since 2026-12-25. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, took the place of the source walks `NoDirectStdout` and `NoPrivatePipeline`, their tests and their fixtures. [The plan of #795](../fix/795-shared-root-conformance.md) says why, in phase 8.
+**Since this plan:** golangci-lint and one test check the first and the third invariant, since 2026-12-26. The rules `forbidigo` and `depguard`, in `.golangci.yaml`, and `TestOutOrStdout_HasOneUser` took the place of the source walks `NoDirectStdout` and `NoPrivatePipeline`, their tests and their fixtures. [The plan of #795](../fix/795-shared-root-conformance.md) says why, in phase 8.
 
 ## Goals
 

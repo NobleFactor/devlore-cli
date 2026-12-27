@@ -594,7 +594,7 @@ func Emit(cmd *cobra.Command, value any) error {
 		return fmt.Errorf("%s: the root was not built by cli.NewRootCmd, so it carries no common set to render with", cmd.CommandPath())
 	}
 
-	out := cmd.OutOrStdout() //nolint:forbidigo // the one place that every result goes through
+	out := cmd.OutOrStdout()
 	writer, err := emitWriter(out, *opts, cmd.Root().Name())
 	if err != nil {
 		return err

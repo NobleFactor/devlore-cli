@@ -68,6 +68,11 @@ func checkExitCodes(t *testing.T, binary string, environment []string) {
 		{"an unknown rendering", []string{"version", "--output", "no-such-rendering"}, cli.ExitUsage},
 		{"an unknown configuration key", []string{"config", "get", "no-such-key"}, cli.ExitDataErr},
 		{"a command that succeeds", []string{"version"}, cli.ExitOK},
+		{"help on a command", []string{"help", "config", "get"}, cli.ExitOK},
+		{"help after a flag", []string{"--silent", "help", "config", "get"}, cli.ExitOK},
+		{"help without a configuration to read", []string{"--config", "no-such-file.yaml", "help", "config", "get"}, cli.ExitOK},
+		{"help on an unknown command", []string{"help", "no-such-command"}, cli.ExitUsage},
+		{"help on an unknown verb", []string{"help", "config", "no-such-verb"}, cli.ExitUsage},
 	} {
 		if code, _, stderr := runApart(t, binary, environment, line.args...); code != line.want {
 			t.Errorf("%s exits %d, want %d:\n%s", line.name, code, line.want, stderr)

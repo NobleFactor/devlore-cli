@@ -727,7 +727,7 @@ linters:
         - (io.Closer).Close
 
   exclusions:
-    generated: lax
+    generated: strict
     rules:
       # NobleFactor style requires a blank line after every function signature;
       # the whitespace linter's leading-newline check flags exactly that blank
@@ -744,16 +744,6 @@ linters:
           - gocognit
           - errcheck
           - gosec
-
-      # Generated files
-      - path: \.pb\.go$
-        linters:
-          - all
-
-    paths:
-      - vendor
-      - testdata
-      - .git
 
 output:
   formats:

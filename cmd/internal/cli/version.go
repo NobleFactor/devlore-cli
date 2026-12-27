@@ -57,6 +57,9 @@ func AddVersionFlag(rootCmd *cobra.Command, info VersionInfo) {
 	// value here is a build stamp, and a stamp containing "{{" is not a case worth defending against.
 	rootCmd.SetVersionTemplate(fmt.Sprintf("%s version %s%s, build %s\n",
 		rootCmd.Name(), info.Version, channelQualifier(info), info.Commit))
+
+	// Cobra adds the flag only when the root itself runs, and a page that `man` or `help` generates would leave it out.
+	rootCmd.InitDefaultVersionFlag()
 }
 
 // NewVersionCmd creates the version command, whose result is the build detail.

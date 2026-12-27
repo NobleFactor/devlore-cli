@@ -3,7 +3,7 @@ title: "Lanes 1 to 4: a version result, a complete walk, silence before argv, an
 issue: https://github.com/NobleFactor/devlore-cli/issues/795
 status: complete
 created: 2026-09-13
-updated: 2026-12-25
+updated: 2026-12-26
 documents:
   - kind: "Design"
     path: "docs/architecture/10-command-line-interface.md"
@@ -139,7 +139,7 @@ lanes 1 through 4.
 
 ### Phase 3: Lane 2
 
-- [x] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture. Golangci-lint reports it since 2026-12-25 (phase 8).
+- [x] `NoDirectStdout` reports `OutOrStdout()` outside `cli.Emit`, red on a fixture. `TestOutOrStdout_HasOneUser` reports it since 2026-12-26 (phase 8).
 - [x] `repo add`, `repo remove` and `repo list` emit results; their tests assert the JSON. #791 has since renamed the first two to `set` and `unset`.
 - [x] The walk is green on the real tree.
 
@@ -169,7 +169,8 @@ lanes 1 through 4.
 
 The last check before #887 closed compared each promise with the code. Rows 3, 6, 7 and 8 of the test plan had no test, although the behavior was right on every program. One pull request, for NobleFactor/noblefactor-engprod#746, adds them:
 
-- [x] Golangci-lint refuses every mention of stdout, `OutOrStdout()` among them, whatever a file calls the package (rows 3 and 4). It also refuses to import `pkg/result` outside the shared package. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, take the place of two source walks, `NoDirectStdout` and `NoPrivatePipeline` ([the plan of #776](../feature/776-output-enforcement.md)). Such a walk has to work out what each name means, on three systems, and every review found another way past it. The linter knows that already. A line that has to name stdout says why in a `//nolint:forbidigo` comment.
+- [x] Golangci-lint refuses the names of stdout, whatever a file calls their package, and the import of `pkg/result` outside the shared package. Its rules `forbidigo` and `depguard`, in `.golangci.yaml`, take the place of two source walks, `NoDirectStdout` and `NoPrivatePipeline` ([the plan of #776](../feature/776-output-enforcement.md)). Such a walk has to work out what each name means, on three systems, and every review found another way past it. The linter knows most of that already. It can't tell whose method a call through an interface reaches, so `TestOutOrStdout_HasOneUser` looks for the word `OutOrStdout`, which only the file of `cli.Emit` may have (rows 3 and 4). A line that has to name stdout says why in a `//nolint:forbidigo` comment. These checks catch a slip, and prove no more than that: [section 14](../../architecture/10-command-line-interface.md#14-conformance-and-enforcement) of the design says what they miss.
+- [x] A setting that loosens these checks fails a test. `TestLinterRules_NameStdoutAndTheRenderer` fails when one of the three linters is off, when a rule lets a name of stdout pass, or when it refuses a harmless one. `TestLinterExclusions_SpareTestsAndTools` fails when the settings spare anything but tests and developer tools. Both fail when `.golangci.yaml` has a setting that they don't judge. `nolintlint` reports an exception that no rule needs, so a rule that stops refusing a line fails the gate wherever that line has an exception. The settings had spared every path with `git` in it, such as the git provider. Other linters have 28 older findings in those files, and the settings name the linters until somebody settles them.
 - [x] `TestCommandLineScenario` runs `lore`, `star` and `writ`. It checks the exit code of a bad flag, an unknown command, a bad `--output` and an unknown configuration key, and that `--silent` leaves stderr empty and the result as it was (rows 6 to 8). `cmd/devlore-test` checks the same codes for its own program, and `make test` runs those tests every time. They build the program themselves, which Go's test cache doesn't see, so it gave the result for an older one.
 
 ## Test Plan
@@ -185,7 +186,7 @@ The last check before #887 closed compared each promise with the code. Rows 3, 6
 | 7 | 4 | A bad flag, an unknown command and a bad `--output` exit 64 on each program | subprocess, four | the mapping is absent |
 | 8 | 4 | `config get nosuchkey` still exits 65 | subprocess, `writ` | the change broke what worked |
 
-Golangci-lint holds rows 3 and 4 since 2026-12-25 (phase 8).
+`TestOutOrStdout_HasOneUser` and golangci-lint check rows 3 and 4 in place of the walk (phase 8). The test has samples that it must refuse, and samples that it must not.
 
 ## Files to Create/Modify
 

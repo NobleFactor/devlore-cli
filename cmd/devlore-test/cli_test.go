@@ -361,6 +361,31 @@ func TestCLI_HelpRun(t *testing.T) {
 	assertContains(t, stdout, "<script.star>")
 }
 
+// TestCLI_HelpFindsACommand pins that help takes a command's whole name and the program's flags, whatever the configuration
+// holds, and refuses a name that no command has.
+func TestCLI_HelpFindsACommand(t *testing.T) {
+
+	for _, line := range [][]string{
+		{"help", "config", "get"},
+		{"--silent", "help", "config", "get"},
+		{"--config", "no-such-file.yaml", "help", "config", "get"},
+	} {
+		stdout, stderr, code := run(line...)
+		assertExit(t, 0, code)
+		assertContains(t, stdout, "devlore-test config get <key>")
+		if stderr != "" {
+			t.Errorf("%v writes to stderr:\n%s", line, stderr)
+		}
+	}
+
+	stdout, stderr, code := run("help", "config", "no-such-verb")
+	assertExit(t, 64, code)
+	assertContains(t, stderr, `unknown command "no-such-verb" for "devlore-test config"`)
+	if stdout != "" {
+		t.Errorf("help on an unknown command prints a page all the same:\n%s", stdout)
+	}
+}
+
 func TestCLI_ConfigPath(t *testing.T) {
 	stdout, _, code := run("config", "path")
 	assertExit(t, 0, code)

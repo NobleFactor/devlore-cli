@@ -7,7 +7,7 @@
 #   - No redundant code
 #   - Clean formatting
 #
-# Copy this file to any Go repo root, without depguard and forbidigo: their settings name the packages of devlore-cli.
+# Copy this file to any Go repo root, without depguard, forbidigo and nolintlint: they hold rules of devlore-cli's own.
 
 version: "2"
 
@@ -55,6 +55,7 @@ linters:
     # What a result goes through (docs/architecture/10-command-line-interface.md, section 14)
     - depguard
     - forbidigo
+    - nolintlint
 
   settings:
     gocyclo:
@@ -107,29 +108,35 @@ linters:
     misspell:
       locale: US
 
-    # Only the shared package renders results. The runtime environment holds the pipeline that it gives a program.
+    # Only the shared package renders results. A `$` ends the exact path, and a slash starts what is below it.
     depguard:
       rules:
         results:
           files:
             - "!$test"
             - "!${base-path}/cmd/internal/cli/*.go"
-            - "!${base-path}/pkg/op/runtime_environment.go"
-            - "!${base-path}/pkg/process/runner.go"
           deny:
-            - pkg: github.com/NobleFactor/devlore-cli/pkg/result
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result$
+              desc: return the result to cli.Emit, which renders it
+            - pkg: github.com/NobleFactor/devlore-cli/pkg/result/
               desc: return the result to cli.Emit, which renders it
 
-    # Nothing else writes to stdout. Whatever gets the stream can write to it, so a mention is enough.
+    # Whatever gets stdout can write to it, so its name is enough. TestOutOrStdout_HasOneUser, in cmd/internal/cli, looks
+    # for the name that Cobra gives it: a call through an interface doesn't show this linter whose method it is.
     forbidigo:
       analyze-types: true
       forbid:
-        - pattern: ^(os|sink|syscall)\.Stdout$
+        - pattern: ^\w+\.(Stdout|STD_OUTPUT_HANDLE)$
+          pkg: ^(os|syscall|golang\.org/x/sys/(unix|windows)|github\.com/NobleFactor/devlore-cli/pkg/sink)$
           msg: a result reaches stdout through cli.Emit, and a child through cli.RunInteractive
-        - pattern: ^cobra\.Command\.OutOrStdout$
-          msg: that is stdout under another name; a result reaches it through cli.Emit
-        - pattern: ^(fmt\.Print(f|ln)?|print|println)$
+        - pattern: ^fmt\.Print(f|ln)?$
+          pkg: ^fmt$
           msg: return the result to cli.Emit, or narrate through the sink
+
+    # An exception names its linter and gives its reason, and one that a rule doesn't need is reported (see exclusions).
+    nolintlint:
+      require-explanation: true
+      require-specific: true
 
     errcheck:
       check-type-assertions: true
@@ -140,7 +147,7 @@ linters:
         - (io.Closer).Close
 
   exclusions:
-    generated: lax
+    generated: strict
     rules:
       # NobleFactor style requires a blank line after every function signature;
       # the whitespace linter's leading-newline check flags exactly that blank
@@ -158,26 +165,38 @@ linters:
           - errcheck
           - gosec
 
+      # An exception from another linter isn't judged here: some serve one system alone, and older ones serve none. One from
+      # depguard or forbidigo is, so each shows, on every run, that the rule still refuses that line.
+      - linters:
+          - nolintlint
+        text: is unused for linter "(bodyclose|errcheck|gocognit|gocritic|gosec|nilerr|revive|unconvert|unused)"
+
       # Tests, and the tools of the build, print what they like
       - path: (_test\.go$|^cmd/devlore-(docs|index|inventory)/)
         linters:
           - forbidigo
+
+      # Until 2026-12-26 an exclusion hid every path with `git` in it. These linters have findings there that nobody has
+      # settled yet. The rules on stdout and on the renderer hold there like anywhere else.
+      - path: ^(internal/registry/git\.go|pkg/gitignore/|pkg/op/provider/git/|pkg/op/provider/plan/git_)
+        linters:
+          - gocritic
+          - gocyclo
+          - gosec
+          - nilerr
+          - noctx
+          - staticcheck
+          - unparam
+      - path: ^pkg/op/provider/git/
+        linters:
+          - revive
+        text: should have a package comment
 
       # Provider packages intentionally named after stdlib packages
       - path: pkg/op/provider/(json|yaml)/
         linters:
           - revive
         text: "var-naming.*conflict with Go standard library"
-
-      # Generated files
-      - path: \.pb\.go$
-        linters:
-          - all
-
-    paths:
-      - vendor
-      - testdata
-      - .git
 
 output:
   formats:

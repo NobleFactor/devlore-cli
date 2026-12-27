@@ -14,45 +14,47 @@ import (
 	"github.com/spf13/cobra/doc"
 )
 
-// NewHelpCmd creates a help command that prefers man pages when available.
-// This follows git's model: if man pages are installed, display them via pager;
-// otherwise fall back to console text output.
+// NewHelpCmd creates the help command. It does what `man` does for a user who has installed the man page of the command, and
+// prints what `--help` prints for everyone else.
+//
+// It also prints that where the system has no `man`, and where there is no terminal for the pager: a script that pipes the
+// help gets the text.
+//
+// Parameters:
+//   - `rootCmd`: the program's root command.
+//   - `header`: the man page header metadata.
+//
+// Returns:
+//   - `*cobra.Command`: the command.
 func NewHelpCmd(rootCmd *cobra.Command, header ManHeader) *cobra.Command {
+
 	return &cobra.Command{
-		Use:   "help [command]",
+		Use:   "help [<command>...]",
 		Short: "Help about any command",
 		Long: `Display help for ` + rootCmd.Name() + ` commands.
 
-If man pages are installed (via self install or man --install), displays
-the man page using your system pager. Otherwise, displays console text help.
-
-This follows git's model: rich documentation when available, with graceful
-fallback to built-in help.
+In a terminal, this displays the man page of the command if that is installed
+in $XDG_DATA_HOME/man/man1, where man --install puts it. Otherwise it prints
+what the command prints for --help.
 
 Examples:
-  ` + rootCmd.Name() + ` help           # help for ` + rootCmd.Name() + ` itself
-  ` + rootCmd.Name() + ` help deploy    # help for the deploy command
+  ` + rootCmd.Name() + ` help               # help for ` + rootCmd.Name() + ` itself
+  ` + rootCmd.Name() + ` help config get    # help for config get
 `,
-		Args:               cobra.MaximumNArgs(1),
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			// Find target command
-			targetCmd := rootCmd
-			if len(args) > 0 {
-				var err error
-				targetCmd, _, err = rootCmd.Find(args)
-				if err != nil || targetCmd == nil {
-					// Unknown command - show root help
-					return rootCmd.Help()
-				}
+		// `--help` reads no configuration, and neither does this: a reader may need it to repair a broken file.
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(_ *cobra.Command, args []string) error {
+			targetCmd, err := commandNamed(rootCmd, args)
+			if err != nil {
+				return err
 			}
 
-			// Build man page path
+			// Cobra gives a command its `--help` when it runs, and this one doesn't.
+			targetCmd.InitDefaultHelpFlag()
+
 			manPath := manPagePath(rootCmd.Name(), targetCmd, rootCmd)
 
-			// Check if man page exists
-			if _, err := os.Stat(manPath); err == nil {
-				// Man page exists - try to display it via pager
+			if _, err := os.Stat(manPath); err == nil && hasTerminal() {
 				h := &doc.GenManHeader{
 					Title:   header.Title,
 					Section: header.Section,
@@ -60,18 +62,11 @@ Examples:
 					Source:  header.Source,
 					Manual:  header.Manual,
 				}
-				err := DisplayManPage(targetCmd, h)
-				if err == nil {
-					return nil
+				if err := DisplayManPage(targetCmd, h); !errors.Is(err, ErrManNotAvailable) {
+					return err
 				}
-				// If man is not available, fall back to console help
-				if errors.Is(err, ErrManNotAvailable) {
-					return targetCmd.Help()
-				}
-				return err
 			}
 
-			// Fall back to Cobra's built-in help
 			return targetCmd.Help()
 		},
 	}
